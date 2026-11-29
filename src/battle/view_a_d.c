@@ -106,14 +106,13 @@ s32 Bt4_DiosTubeValidOutfit(s32 chara,s32 costume) {
 s32 Bt4_ModelFile(s32 chara, s32 costume, s32 damaged) {
     s32 i, file = 0x1612;
 #ifdef BT4_TAG_TEAM_EXPANDED
-    if (Bt4_GokuSharedOutfits(chara) && costume >= 0 && costume < BT4_GOKU_OUTFIT_COUNT &&
+    /* Super Saiyan 1–3 already have all six outfits on disc, including their
+     * damaged textures, facial tracks and transformation lighting. */
+    if ((chara == BT4_GOKU_INSTINCT_SIGN || chara == BT4_GOKU_MASTERED_INSTINCT) &&
+        costume >= 0 && costume < BT4_GOKU_OUTFIT_COUNT &&
         Bt4_ExtraFormsAllowed() && Port_GokuCostumesReady()) {
-        if (chara == BT4_GOKU_INSTINCT_SIGN || chara == BT4_GOKU_MASTERED_INSTINCT)
-            return BT4_GOKU_COSTUME_FILE_FIRST + costume * 4 +
-                   (chara == BT4_GOKU_MASTERED_INSTINCT ? 2 : 0) + (damaged != 0);
-        if (chara > BT4_GOKU_END)
-            return BT4_GOKU_COSTUME_FILE_FIRST + BT4_GOKU_COSTUME_SUPER_FIRST +
-                   (chara - BT4_GOKU_END - 1) * BT4_GOKU_OUTFIT_COUNT * 2 + costume * 2 + (damaged != 0);
+        return BT4_GOKU_COSTUME_FILE_FIRST + costume * 4 +
+               (chara == BT4_GOKU_MASTERED_INSTINCT ? 2 : 0) + (damaged != 0);
     }
 #endif
     for (i = 0; i < chara; i++) file += 2 * Bt4_Costumes(i);
@@ -128,9 +127,6 @@ s32 Bt4_CharaFromModelFile(s32 id) {
         s32 outfit = (id - BT4_GOKU_COSTUME_FILE_FIRST) / 4;
         s32 source = outfit < 6 ? 0 : outfit < 10 ? 1 : 2;
         s32 target = ((id - BT4_GOKU_COSTUME_FILE_FIRST) / 2) % 2;
-        if (id >= BT4_GOKU_COSTUME_FILE_FIRST + BT4_GOKU_COSTUME_SUPER_FIRST)
-            return BT4_GOKU_END + 1 + (id - BT4_GOKU_COSTUME_FILE_FIRST - BT4_GOKU_COSTUME_SUPER_FIRST) /
-                   (BT4_GOKU_OUTFIT_COUNT * 2);
         return forms[target + (target >= source)];
     }
 #endif
@@ -199,6 +195,23 @@ ChrViewSlot *ChrView_GetCur(void) {
     return gChrView->cur;
 }
 
+#ifdef PORT
+void ChrView_AngleProbe(f32 yaw) {
+    OrbitCam_SetAngles(0.0f, yaw, 0.0f);
+}
+
+void ChrView_MouthProbe(s32 shape) {
+    extern void BtlObj_SetSubState(u8 *obj, s32 mode, s32 arg);
+    extern s32 BtlObj_GetSubState(u8 *obj);
+    ChrViewSlot *slot = ChrView_GetCur();
+    if (slot != NULL) {
+        u8 *obj = BtlObj_Get(slot->obj);
+        BtlObj_SetSubState(obj, 4 + shape, 0);
+        printf("mouth probe: shape index %d\n", BtlObj_GetSubState(obj));
+    }
+}
+#endif
+
 void ChrView_SetCur(ChrViewSlot *slot) {
     gChrView->cur = slot;
 }
@@ -217,20 +230,33 @@ void ChrView_SetupCamera(s32 chara) {
     ChrViewInfo *info = ChrView_GetCharaInfo(chara);
 
     if (info != NULL) {
+        f32 targetY = info->targetY;
+        f32 dist = info->dist;
+#ifdef PORT
+        if (getenv("BT4_RENDER_TEST") && getenv("BT4_CHARREF_NECK_TEST")) {
+            targetY -= 5.0f;
+            dist *= 0.46f;
+        }
+#endif
         OrbitCam_Reset();
         OrbitCam_SetFloorClamp(1);
-        OrbitCam_SetTarget(0.0f, info->targetY, 0.0f);
+        OrbitCam_SetTarget(0.0f, targetY, 0.0f);
 #ifdef PORT
-        if (getenv("BT4_RENDER_TEST") && getenv("BT4_CHARREF_VIEW_SIDE")) {
+        if (getenv("BT4_RENDER_TEST") && getenv("BT4_CHARREF_VIEW_BACK")) {
+            OrbitCam_SetAngles(0.0f, 0.0f, 0.0f);
+        } else if (getenv("BT4_RENDER_TEST") && getenv("BT4_CHARREF_MOUTH_TEST")) {
+            OrbitCam_SetTarget(0.0f, info->targetY + 0.48f, 0.0f);
+            OrbitCam_SetAngles(0.0f, 3.14159265f, 0.0f);
+        } else if (getenv("BT4_RENDER_TEST") && getenv("BT4_CHARREF_VIEW_SIDE")) {
             OrbitCam_SetAngles(0.0f, 2.09439510f, 0.0f);
         } else
 #endif
             OrbitCam_SetAngles(0.0f, 3.14159265f, 0.0f);
-        OrbitCam_SetDist(info->dist);
+        OrbitCam_SetDist(dist);
         if (gChrView->zoom != 0) {
             OrbitCam_SetDistRange(PORT_V(3.0f, *(f32 *)((u8 *)info + 0x38)), 100.0f);
         } else {
-            OrbitCam_SetDistRange(info->dist, info->dist);
+            OrbitCam_SetDistRange(dist, dist);
         }
         OrbitCam_SetPitchLimit(0.78539816f);
     }

@@ -48,6 +48,11 @@ static const u16 sTboSize[TBO_ART_COUNT][3] = {
     {64, 64, 0}, /* btn_xbox_rb */
     {64, 64, 0}, /* btn_xbox_rt */
     {64, 64, 0}, /* btn_xbox_rs */
+    [TBO_FUKKATSU_TITLE] = {3176, 1982, 0},
+    [TBO_FUKKATSU_BEERUS] = {1024, 1536, 0},
+    [TBO_FUKKATSU_VEGETA] = {1024, 1536, 0},
+    [TBO_FUKKATSU_FRIEZA] = {1086, 1448, 0},
+    [TBO_FUKKATSU_GOKU] = {1087, 1447, 0},
 };
 
 #endif

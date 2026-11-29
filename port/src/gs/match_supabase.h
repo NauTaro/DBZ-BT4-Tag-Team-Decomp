@@ -38,7 +38,7 @@ typedef struct Bt4RankedView {
     int topState;
     char season[40],updated[40];
     Bt4RankedEntry top[5];
-    int streakScoring,streakWins,streakPoints;
+    int streakScoring,streakWins,streakPoints,rankedV2;
     int monthlyReset,dragonBalls,collectionPosition;
     char nextReset[40];
     int forfeitPenalty; /* server-advertised policy; zero for older/default routes */
@@ -48,6 +48,8 @@ void Port_RankedView(Bt4RankedView *out);
 int Port_RankedTopTen(Bt4RankedEntry out[10]);
 void Port_RankedPage(int direction);
 void Port_RankedSearch(int selected);
+int Port_RankedTakePerformanceCancel(void);
+void Port_RankedSearchFilter(int points,int localRegion);
 int Port_RankedActive(void);
 int Port_RankedRivalPoints(const char *name);
 unsigned Port_RankedRockSeed(void);
@@ -60,11 +62,13 @@ int Port_RankedResult(int *rating,int *delta); /* 2 applied, 3 held for review *
 void Port_RankedDisconnected(int peerGone);
 int Port_RankedTakeSettlement(int *rating,int *delta); /* 0 none, 1 applied, 2 held */
 enum {
-    BT4_NICKNAME_LOADING, BT4_NICKNAME_READY, BT4_NICKNAME_REQUIRED, BT4_NICKNAME_DISABLED,
+    BT4_NICKNAME_BANNED = 100,
+    BT4_NICKNAME_LOADING = 0, BT4_NICKNAME_READY, BT4_NICKNAME_REQUIRED, BT4_NICKNAME_DISABLED,
     BT4_NICKNAME_SAVING, BT4_NICKNAME_TAKEN, BT4_NICKNAME_INVALID, BT4_NICKNAME_UNAVAILABLE,
     BT4_NICKNAME_OPTIONAL
 };
 void Port_OnlineNicknameBegin(void);
+void Port_OnlineBanReason(char *out,unsigned size);
 int Port_OnlineNicknameView(char name[20]);
 int Port_OnlineNicknameSubmit(const char *name);
 #ifdef __cplusplus

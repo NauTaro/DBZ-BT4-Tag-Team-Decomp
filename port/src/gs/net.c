@@ -137,6 +137,11 @@ int Port_NetRankedRequeueSupported(void) {
     return sRankedRequeueSupported && Port_RankedActive();
 }
 
+void Port_NetRequestRankedRematch(void) {
+    extern int Port_RankedPrepareRematch(void);
+    if (Port_RankedPrepareRematch()) sRankedRequeue = 1;
+}
+
 void Port_NetRequestRankedRequeue(void) {
     if (Port_NetRankedRequeueSupported()) sRankedRequeue = 1;
 }
@@ -3062,6 +3067,10 @@ static void ranked_outcome(unsigned tick){
         int abortPad=bits&8?Port_RankedPauseAbortPad():-1;
         Port_RankedObserve(state,bits,tick,sRollMax>0?sChecked:tick,sResim||gPortResim,abortPad<0?-1:abortPad==sMe);
         if(!sResim&&!gPortResim){
+            if(Port_RankedTakePerformanceCancel()){
+                NetIo_End(3,"Ranked match cancelled because the game could not maintain 60 FPS.");
+                return;
+            }
             int rating=0,delta=0,result=Port_RankedResult(&rating,&delta);
             if(result!=2&&result!=3)notified=0;
             else if(result==2&&!notified){

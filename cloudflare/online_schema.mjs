@@ -20,6 +20,27 @@ CREATE INDEX IF NOT EXISTS online_rooms_expiry ON online_rooms(expires);
 CREATE TABLE IF NOT EXISTS online_members(user_id TEXT PRIMARY KEY, room TEXT NOT NULL REFERENCES online_rooms(id) ON DELETE CASCADE, peer INTEGER NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, udp TEXT, UNIQUE(room,peer));
 CREATE TABLE IF NOT EXISTS online_queue(user_id TEXT PRIMARY KEY, mode TEXT NOT NULL, wire TEXT NOT NULL, content TEXT NOT NULL, rules TEXT NOT NULL, name TEXT NOT NULL, expires INTEGER NOT NULL, made INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS online_queue_matching ON online_queue(mode,wire,content,rules,made);
+CREATE TABLE IF NOT EXISTS ranked_queue_preferences(
+    user_id TEXT PRIMARY KEY REFERENCES online_queue(user_id) ON DELETE CASCADE,
+    points TEXT NOT NULL, region TEXT NOT NULL, region_only INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ranked_v2_matches(match_id TEXT PRIMARY KEY REFERENCES ranked_matches(id));
+CREATE TABLE IF NOT EXISTS ranked_v2_performance(
+    match_id TEXT NOT NULL REFERENCES ranked_matches(id), user_id TEXT NOT NULL, observed INTEGER NOT NULL,
+    PRIMARY KEY(match_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS ranked_v2_rematches(
+    match_id TEXT PRIMARY KEY REFERENCES ranked_matches(id), prior TEXT UNIQUE NOT NULL REFERENCES ranked_matches(id),
+    round INTEGER NOT NULL CHECK(round BETWEEN 2 AND 3)
+);
+CREATE TABLE IF NOT EXISTS ranked_queue_rematches(
+    user_id TEXT PRIMARY KEY REFERENCES online_queue(user_id) ON DELETE CASCADE,
+    prior TEXT NOT NULL REFERENCES ranked_matches(id)
+);
+CREATE TABLE IF NOT EXISTS online_sanctions(
+    user_id TEXT PRIMARY KEY REFERENCES online_users(id),
+    reason TEXT NOT NULL, expires INTEGER, updated INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS online_signals(id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL, generation TEXT NOT NULL, recipient TEXT NOT NULL, body TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS online_signals_recipient ON online_signals(recipient,id);
 CREATE TABLE IF NOT EXISTS online_presence(user_id TEXT PRIMARY KEY, expires INTEGER NOT NULL);

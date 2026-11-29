@@ -191,8 +191,21 @@ void BtlObjMdl_BindFiles(ObjMdlObj *obj) {
         mdl->model->tbp2 = 0x3D40;
         mdl->model->unk68 = 0x3E40;
         mdl->model->alphaRow = BtlObjVis_AllocFreeBit();
+#ifdef PORT
+        {
+            u32 base = 0x7FFFFFFF;
+            /* Repacked meshes and uploads share explicit offsets from zero. */
+            const u32 *textureHeader = (const u32 *)mdl->texFile;
+            if (textureHeader != NULL && textureHeader[1] >= 8 &&
+                textureHeader[7] == 0x5A575458u) {
+                base = 0;
+            }
+            MdlTex_RebaseChain(0, mdl->meshes, mdl->model->tbp, mdl->model->cbp, 0x3D40, mdl->model->cbp2, base, base);
+        }
+#else
         MdlTex_RebaseChain(0, mdl->meshes, mdl->model->tbp, mdl->model->cbp, 0x3D40, mdl->model->cbp2, 0x7FFFFFFF,
                            0x7FFFFFFF);
+#endif
         for (i = 0; i < 8; i++) {
             if (obj->mdl.extra[i] != NULL) {
                 MdlTex_RebaseChain(1, obj->mdl.extra[i], mdl->model->tbp, mdl->model->cbp, 0x3D40, mdl->model->cbp2,

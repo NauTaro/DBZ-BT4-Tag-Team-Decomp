@@ -11,6 +11,12 @@ packages.
   into `btn_leftright.png`.
 - **Dragon Radar** (`radar.png`): fan art by **chestergreen**. Adapted into a scaled animation sheet for the port.
 
+- **Fukkatsu no F title artwork** (`fukkatsu_*.png`): source illustrations and
+  rocky landscape provided by **NauTaro** for this event. Character images
+  were adapted to transparent backgrounds.
+- **Fukkatsu no F title music** (`tbo/audio/fukkatsu/ost.mp3`): **“F” by Maximum the Hormone**.
+  The title also reuses the project's previous English, Spanish and Japanese Freeza recordings.
+
 After replacing an image with one of a different size, run:
 
 ```sh

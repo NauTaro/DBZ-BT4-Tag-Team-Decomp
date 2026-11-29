@@ -2717,7 +2717,7 @@ static const char *const kEmoteNames[] = {
             "16  Dance 04", "17  Dance 05", "18  Pose 5", "19  Habilidad 3", "20  Muerte",
             "21  Bingo 01", "22  Bingo 02", "23  Female Standing Pose",
             "24  Dancing", "25  Step Hip Hop Dance", "26  Silly Dancing", "27  Rumba Dancing",
-            "28  Celebrate Me"
+            "28  Celebrate Me", "29  Head Spinning", "30  Jazz Dancing", "31  Flair"
 };
 static_assert(IM_ARRAYSIZE(kEmoteNames) == BTL_EMOTE_COUNT + 1, "One label per emote");
 

@@ -915,7 +915,8 @@ void Port_TagPoll(void){
 
             for(j=0;j<159&&client.in[16+j];++j){unsigned char c=client.in[16+j];text[j]=c>=32&&c<127?c:'?';}text[j]=0;
 
-            if(seat>=0){if(chat_count==6){memmove(chat_lines,chat_lines+1,5*sizeof(chat_lines[0]));--chat_count;}
+            extern int PortChat_PlayerMuted(const char *);
+            if(seat>=0&&!PortChat_PlayerMuted(state.players[seat].name)){if(chat_count==6){memmove(chat_lines,chat_lines+1,5*sizeof(chat_lines[0]));--chat_count;}
 
                 snprintf(chat_lines[chat_count++],192,"%s: %s",state.players[seat].name,text);}
 

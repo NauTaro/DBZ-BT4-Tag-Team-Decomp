@@ -76,6 +76,7 @@ int PortSongs_SelectorTrack(const int *ids, int count) {
 #include "adx_loop.h"
 #include "spatial_audio.h"
 #include "game_profile.h"
+#include "../../../include/menu/bt4_title_event.h"
 #ifdef BT4_TAG_TEAM_EXPANDED
 #include "../../include/bt4_jiren_voice.h"
 #endif
@@ -823,7 +824,62 @@ static int jiren_scream_path(int partition, int *file, char *path, size_t size) 
 }
 #endif
 
+int Port_TitleEventPath(int asset, int japanese, char *path, int size) {
+    const char *base = SDL_GetBasePath();
+    const char *language = japanese ? "japanese" : Port_GameProfileEnglish() ? "english" : "spanish";
+    char relative[96];
+    FILE *fp;
+    int location;
+
+    switch (asset) {
+    case BT4_TITLE_ART:
+        SDL_strlcpy(relative, "tbo/ui/fukkatsu_title.png", sizeof(relative));
+        break;
+    case BT4_TITLE_BEERUS:
+    case BT4_TITLE_VEGETA:
+    case BT4_TITLE_FRIEZA:
+    case BT4_TITLE_GOKU: {
+        const char *const cast[] = {"beerus", "vegeta", "frieza", "goku"};
+        SDL_snprintf(relative, sizeof(relative), "tbo/ui/fukkatsu_%s.png", cast[BT4_TITLE_BEERUS - asset]);
+        break;
+    }
+    case BT4_TITLE_OST:
+        SDL_strlcpy(relative, "tbo/audio/fukkatsu/ost.mp3", sizeof(relative));
+        break;
+    case BT4_TITLE_GREETING:
+    case BT4_TITLE_CONFIRM:
+        SDL_snprintf(relative, sizeof(relative), "tbo/audio/fukkatsu/%s-%s.wav", language,
+                     asset == BT4_TITLE_GREETING ? "greeting" : "confirm");
+        break;
+    default:
+        return 0;
+    }
+    for (location = 0; location < 3; ++location) {
+        const char *prefix = location == 0 ? base : location == 1 ? "" : "port/";
+        if (!prefix || SDL_snprintf(path, (size_t)size, "%s%s", prefix, relative) >= size) continue;
+        fp = fopen(path, "rb");
+        if (fp) {
+            fclose(fp);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Start the title event's assets on the normal BGM and voice buses. */
+int Port_TitleEventPlay(void *adxt, int asset, int japanese) {
+    char path[512];
+    if (!adxt || !Port_TitleEventPath(asset, japanese, path, sizeof(path))) return 0;
+    start(adxt, path);
+    view_start(adxt, path, 1);
+    return 1;
+}
+
 void ADXT_StartAfs(void *adxt, int patid, int fid) {
+    if (patid == -1 && fid == BT4_TITLE_OST) {
+        Port_TitleEventPlay(adxt, fid, 0);
+        return;
+    }
     char path[512];
 
     if (adxt != NULL) {

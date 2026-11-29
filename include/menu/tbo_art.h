@@ -53,7 +53,12 @@
     X(TBO_DIOS_CLIPS, "dios_tube_clips") \
     X(TBO_DIOS_CRT, "dios_tube_crt") \
     X(TBO_DIOS_STUDIO, "dios_tube_studio") \
-    X(TBO_DIOS_BADGES, "dios_tube_badges")
+    X(TBO_DIOS_BADGES, "dios_tube_badges") \
+    X(TBO_FUKKATSU_TITLE, "fukkatsu_title") \
+    X(TBO_FUKKATSU_BEERUS, "fukkatsu_beerus") \
+    X(TBO_FUKKATSU_VEGETA, "fukkatsu_vegeta") \
+    X(TBO_FUKKATSU_FRIEZA, "fukkatsu_frieza") \
+    X(TBO_FUKKATSU_GOKU, "fukkatsu_goku")
 
 /* The game and renderer exchange these IDs in GS packets. Appending PNGs
    must not renumber the IDs used by existing menu objects. */

@@ -8,6 +8,7 @@
 #include "update_sign.h"
 #include "voice_platform.inc"
 #include "voice.h"
+#include "net_chat.h"
 #include "supabase_signal.h"
 #include "spatial_audio.h"
 #include "../../third_party/voice/rtc/rtc.h"
@@ -296,7 +297,7 @@ static int voiceThread(void *){
             p.gain+=(proximity-p.gain)*.12f;if(fabsf(proximity-p.gain)<.0005f)p.gain=proximity;proximity=p.gain;
             {std::lock_guard<std::mutex>g(p.lock);
                 while(!p.packets.empty()&&now-p.packets.front().at>180)p.packets.pop_front();
-                if(p.muted){p.packets.clear();p.haveLast=false;}
+                if(p.muted||PortChat_PlayerMuted(p.name.c_str())){p.packets.clear();p.haveLast=false;}
                 else if(p.decoder&&!p.packets.empty()){
                     if(!p.start)p.start=now+40;
                     if(now>=p.start){auto q=std::move(p.packets.front());p.packets.pop_front();

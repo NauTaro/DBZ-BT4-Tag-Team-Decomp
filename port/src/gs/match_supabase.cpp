@@ -79,11 +79,18 @@ struct Discovery {
     unsigned outcomeTick=0,reportSerial=0;int outcomeBits=0,reportState=0;
     int resultRating=0,resultDelta=0;
     int replayPing=-1;
+    Uint64 performanceStart=0,performanceWindow=0,performanceNext=0;
+    unsigned performanceTick=0,performanceLowMs=0,performanceRequest=0;
+    bool performanceDone=false,performanceCancel=false;
     Uint64 reportAt=0;Dj report,characters;
     unsigned rockCandidate=0,rockCandidateTick=0;
     bool rockSubmitted=false,quick=false,rockRoundEnded=false;
 } d;
 bool rankedNext=false;
+int rankedPointsFilter=0;
+std::string rankedRematchNext;
+std::atomic<int> rankedRound{0};
+bool rankedRegionOnly=true;
 std::atomic<bool> rankedActive{false};
 std::atomic<bool> rankedRocksAvailable{false};
 std::atomic<unsigned> rankedRockSeed{0};
@@ -296,6 +303,7 @@ void error(const std::string &code){
         code=="UPDATE_REQUIRED"?"This is an old or incompatible version. Please update the complete BT4 launcher.":
         code=="AUTH_REQUIRED"?"Online sign-in failed. Check your connection and try again.":
         code=="NICKNAME_REQUIRED"?"Choose a nickname before playing online.":
+        code=="RANKED_REMATCH_UNAVAILABLE"?"The Ranked rematch is no longer available.":
         code=="ROOM_ROUTE_EXPIRED"?"This room code belongs to an older online route. Ask the host for a new code.":
         code=="ROUTE_CHANGED"||code=="ROUTE_REFRESH_REQUIRED"||code=="ROUTE_RECOVERING"?"The online room service is changing over. Wait a moment and try again.":
         code=="BAD_REQUEST"||code=="BAD_PROFILE"||code=="BAD_CAPACITY"?"The room settings are invalid. Review them and try again.":
@@ -368,7 +376,8 @@ bool takeSignal(const Dj &body){
 void metadata(const Dj &body){
     auto generation=text(body,"generation");if(generation.empty())return;
     if(d.descriptor.is_object()&&!text(d.descriptor,"generation").empty()&&generation!=text(d.descriptor,"generation"))return;
-    d.descriptor=body;d.waiting=false;auto members=body.find("members");if(members==body.end()||!members->is_array())return;
+    d.descriptor=body;d.waiting=false;
+    if(d.ranked)rankedRound=int(std::min(number(body,"ranked_round"),3u));auto members=body.find("members");if(members==body.end()||!members->is_array())return;
     if((d.ranked||d.quick)&&!d.rockRoundEnded){
         const unsigned seed=number(body,d.ranked?"ranked_rock_seed":"quick_rock_seed");
         if(seed && seed<=8388608)rankedRockSeed=seed;
@@ -432,6 +441,14 @@ void pump(){
                     d.turnState=Discovery::Finished;
                     if(d.descriptor.is_object()){auto current=d.descriptor;metadata(current);}
                 }
+                continue;
+            }
+            if(d.performanceRequest&&reply==d.performanceRequest){
+                d.performanceRequest=0;
+                const auto state=text(*body,"state");
+                d.performanceCancel=state=="cancelled";
+                d.performanceDone=d.performanceCancel||state=="expired"||state=="completed";
+                if(d.performanceCancel)watchFinish(false);
                 continue;
             }
             if(d.reportSerial&&reply==d.reportSerial){
@@ -502,13 +519,16 @@ extern "C" int Bt4Discovery_Begin(unsigned generation,int role,int protocol,uint
     Dj local=Dj::parse(addresses,nullptr,false);if(!local.is_array()||local.empty()||local.size()>4)return 0;
     d.generation=generation;d.on=true;d.waiting=false;d.status={};d.status.state=1;d.descriptor=Dj();d.addresses.clear();d.announced.clear();d.localAddresses=local;
     d.announcements.clear();d.retryAt.clear();d.earlySignals.clear();d.reconcile=0;d.reconcileAt=0;d.refreshRoom=false;
-    d.ranked=rankedNext&&role==3;rankedNext=false;d.sawFight=false;d.reportPending=false;
+    d.ranked=rankedNext&&role==3;rankedNext=false;rankedRound=0;d.sawFight=false;d.reportPending=false;
     rankedActive=d.ranked;
     rankedRockSeed=0;d.rockCandidate=d.rockCandidateTick=0;d.rockSubmitted=d.rockRoundEnded=false;
     d.quick=role==3&&!d.ranked;
     d.outcomeTick=d.reportSerial=0;d.outcomeBits=d.reportState=0;d.reportAt=0;d.report=Dj();d.characters=Dj();clipEpoch=0;
     d.resultRating=d.resultDelta=0;
     d.replayPing=-1;
+    d.performanceStart=d.performanceWindow=d.performanceNext=0;
+    d.performanceTick=d.performanceLowMs=d.performanceRequest=0;
+    d.performanceDone=d.performanceCancel=false;
     char hash[17];snprintf(hash,sizeof(hash),"%016llx",(unsigned long long)content);d.content=hash;d.wire="bt4-duel-"+std::to_string(protocol);
     if(d.ranked){
         d.wire+=":result2";
@@ -520,7 +540,15 @@ extern "C" int Bt4Discovery_Begin(unsigned generation,int role,int protocol,uint
         if(nextTournament)d.profile["rules"]="public-tournament";
         nextListed=nextTournament=false;
     }
-    if(d.ranked){d.profile["ruleset"]="solo";d.profile["rules"]="S";d.profile["abandonment_version"]=2;}
+    if(d.ranked){
+        static const char *const choices[]={"similar","higher","any"};
+        d.profile["ruleset"]="solo";d.profile["rules"]="S";
+        d.profile["abandonment_version"]=2;d.profile["ranked_version"]=2;
+        d.profile["points_filter"]=choices[rankedPointsFilter];
+        d.profile["region_filter"]=rankedRegionOnly;
+        if(!rankedRematchNext.empty())d.profile["rematch"]=rankedRematchNext;
+        rankedRematchNext.clear();
+    }
     if(d.quick)d.profile["rock_version"]=1;
     d.began=SDL_GetTicks();d.leaseAt=d.began+60000;
     if(!Bt4Signal_Open()){d.on=false;rankedActive=false;return 0;}
@@ -657,6 +685,18 @@ extern "C" int Bt4Discovery_TagCounts(uint64_t content,int out[3]){
     for(int i=0;i<3;++i)out[i]=d.tagCounts[i];return d.tagCountsKnown;
 }
 extern "C" void Port_RankedSearch(int selected){std::lock_guard<std::mutex> g(lock);rankedNext=selected!=0;}
+extern "C" void Port_RankedSearchFilter(int points,int localRegion){
+    std::lock_guard<std::mutex> guard(lock);
+    rankedPointsFilter=std::clamp(points,0,2);
+    rankedRegionOnly=localRegion!=0;
+}
+extern "C" int Port_RankedRematchRounds(void){return rankedRound.load();}
+extern "C" int Port_RankedPrepareRematch(void){
+    std::lock_guard<std::mutex> guard(lock);
+    if(!d.ranked||rankedRound<1||rankedRound>=3)return 0;
+    rankedRematchNext=text(d.descriptor,"generation");
+    return !rankedRematchNext.empty();
+}
 extern "C" int Port_RankedActive(void){return rankedActive.load();}
 extern "C" int Port_RankedRivalPoints(const char *name){
     if(!name||!*name)return -1;
@@ -750,6 +790,36 @@ static bool diosTubeRecording() {
            project.rfind("https://bt4-online-diostube-preview.", 0) == 0;
 }
 
+extern "C" int Port_RankedTakePerformanceCancel(void){
+    std::lock_guard<std::mutex> guard(lock);
+    const bool cancelled=d.performanceCancel;
+    d.performanceCancel=false;
+    return cancelled;
+}
+
+static void rankedPerformance(Uint64 now,unsigned tick){
+    if(rankedRound<1||d.performanceDone)return;
+    if(!d.performanceStart){
+        d.performanceStart=d.performanceWindow=now;
+        d.performanceTick=tick;
+        return;
+    }
+    if(now-d.performanceStart>45000){d.performanceDone=true;return;}
+    const Uint64 interval=now-d.performanceWindow;
+    if(interval>=2500&&now-d.performanceStart<=31000){
+        const unsigned frames=tick-d.performanceTick;
+        if(Uint64(frames)*10000 < interval*595)d.performanceLowMs+=unsigned(interval);
+        else d.performanceLowMs=0;
+        d.performanceWindow=now;
+        d.performanceTick=tick;
+    }
+    if(d.performanceLowMs<25000||d.performanceRequest||now<d.performanceNext)return;
+    const unsigned id=++serial;
+    if(rpc("ranked_performance",{{"match",text(d.descriptor,"generation")}},id))
+        d.performanceRequest=id;
+    d.performanceNext=now+2200;
+}
+
 extern "C" void Port_RankedObserve(int battleState,int bits,unsigned tick,unsigned confirmed,int resimulating,int localConcession){
     std::lock_guard<std::mutex> g(lock);
     if(!d.on||!d.ranked||resimulating||!d.descriptor.is_object())return;
@@ -773,6 +843,7 @@ extern "C" void Port_RankedObserve(int battleState,int bits,unsigned tick,unsign
             watchFight();
             if(diosTubeRecording())beginClip();
         }
+        rankedPerformance(now,tick);
         d.sawFight=true;d.outcomeBits=0;return;
     }
     if(!d.sawFight||battleState<4||battleState>6||!(bits&15)){d.outcomeBits=0;return;}
@@ -999,7 +1070,7 @@ unsigned rankedStatusRequest=0,rankedTopRequest=0,nicknameRequest=0,rankedSerial
 Uint64 nextRankedStatus=0,nextRankedTop=0,rankedStatusDeadline=0,rankedTopDeadline=0,nicknameDeadline=0;
 Uint64 nextNicknameCheck=0;
 int nicknameState=BT4_NICKNAME_LOADING;
-std::string nickname,profileProject;
+std::string nickname,profileProject,banReason;
 unsigned cardRequest=0;
 Uint64 cardDeadline=0;
 int cardState=0;
@@ -1044,7 +1115,7 @@ void profileRoute(){
     rankedView.nextReset[0]=0;
     rankedRocksAvailable=false;
     rankedView.season[0]=0;
-    nicknameState=BT4_NICKNAME_LOADING;nickname.clear();
+    nicknameState=BT4_NICKNAME_LOADING;nickname.clear();banReason.clear();rankedView.rankedV2=0;
     nextNicknameCheck=0;
 }
 unsigned profileRequest(const char *op,const char *args){
@@ -1150,6 +1221,9 @@ void profilePump(Uint64 now){
             if(state=="ready"){
                 nickname=text(*body,"name");
                 nicknameState=!nickname.empty()&&nickname.size()<=19?BT4_NICKNAME_READY:BT4_NICKNAME_UNAVAILABLE;
+            }else if(state=="banned"||error=="ACCOUNT_BANNED"){
+                banReason=text(*body,"reason");
+                nicknameState=BT4_NICKNAME_BANNED;
             }else if(state=="required")nicknameState=BT4_NICKNAME_REQUIRED;
             else if(state=="optional")nicknameState=BT4_NICKNAME_OPTIONAL;
             else if(state=="disabled"||(error=="BAD_REQUEST"&&nicknameState==BT4_NICKNAME_LOADING))nicknameState=BT4_NICKNAME_DISABLED;
@@ -1172,7 +1246,8 @@ void profilePump(Uint64 now){
             rankedView.rating=(int)std::min(100000u,number(*body,"rating"));
             rankedView.wins=(int)std::min(100000u,number(*body,"wins"));
             rankedView.losses=(int)std::min(100000u,number(*body,"losses"));
-            rankedView.streakScoring=text(*body,"scoring")=="streak";
+            rankedView.rankedV2=text(*body,"scoring")=="ranked_v2";
+            rankedView.streakScoring=rankedView.rankedV2||text(*body,"scoring")=="streak";
             rankedView.streakWins=(int)std::min(100000u,number(*body,"streak_wins"));
             rankedView.streakPoints=(int)std::min(100000u,number(*body,"streak_points"));
             rankedView.forfeitPenalty=(int)std::min(100u,number(*body,"forfeit_penalty"));
@@ -1557,6 +1632,10 @@ extern "C" int Port_OnlineNicknameView(char name[20]){
     }
     if(name)snprintf(name,20,"%s",nickname.c_str());
     return nicknameState;
+}
+extern "C" void Port_OnlineBanReason(char *out,unsigned size){
+    std::lock_guard<std::mutex> guard(rankedLock);
+    if(size)snprintf(out,size,"%s",banReason.c_str());
 }
 extern "C" int Port_OnlineNicknameSubmit(const char *name){
     std::lock_guard<std::mutex> guard(rankedLock);

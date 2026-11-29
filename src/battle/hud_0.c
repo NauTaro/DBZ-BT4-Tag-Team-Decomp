@@ -65,6 +65,15 @@ s32 PauseMenu_ConfirmedQuitPad(void) { return sRankedPauseQuitPad; }
 static s32 PauseMenu_RankedRequeue(s32 pad, s32 which, s32 id) {
     extern int Port_NetMe(void);
     extern void Port_NetRequestRankedRequeue(void);
+    extern int Port_RankedRematchRounds(void);
+    extern void Port_NetRequestRankedRematch(void);
+    if(which==1&&id==0x1E&&Port_RankedActive()){
+        const s32 winner=BattleResult_GetFlags()&3;
+        if((winner!=1&&winner!=2)||Port_NetMe()!=pad||Port_RankedRematchRounds()<1||Port_RankedRematchRounds()>=3)return 1;
+        Port_NetRequestRankedRematch();
+        BattleResult_Set(BTL_RESULT_ABORT,8);
+        return 1;
+    }
     if (which != 1 || id != 0x13 || !Port_RankedActive()) return 0;
     if (Port_NetMe() == pad) Port_NetRequestRankedRequeue();
     /* Return to the original Online search screen, never the rematch path. */
@@ -531,7 +540,8 @@ void PauseMenu_Init(void) {
             PauseMenu_PortRemove(&gPauseMenuResultVersus, 0x18);
             PauseMenu_PortRemove(&gPauseMenuResultVersus, 0x17);
             if(Port_RankedActive()){
-                extern int Port_NetRankedRequeueSupported(void);
+                extern int Port_NetRankedRequeueSupported(void),Port_RankedRematchRounds(void);
+                static BtlMenuItem rankedItems[12];
                 if (Port_NetRankedRequeueSupported()) {
                     for (s32 i = 0; i < gPauseMenuResultVersus.count; ++i) {
                         BtlMenuItem *item = &gPauseMenuResultVersus.items[i];
@@ -539,6 +549,18 @@ void PauseMenu_Init(void) {
                     }
                 } else {
                     PauseMenu_PortRemove(&gPauseMenuResultVersus,0x13);
+                }
+                if(Port_RankedRematchRounds()>0&&Port_RankedRematchRounds()<3&&gPauseMenuResultVersus.count<11){
+                    BtlMenu *menu=&gPauseMenuResultVersus;
+                    for(s32 n=0;n<menu->count;++n)rankedItems[n]=menu->items[n];
+                    for(s32 i=0;i<menu->count;++i)if(rankedItems[i].id==0x13){
+                        for(s32 k=menu->count;k>i;--k)rankedItems[k]=rankedItems[k-1];
+                        rankedItems[i].id=0x1E;
+                        rankedItems[i].text[0]=rankedItems[i].text[1]=3; /* Fight Again */
+                        ++menu->count;
+                        break;
+                    }
+                    menu->items=rankedItems;
                 }
                 PauseMenu_PortRemove(&gPauseMenuResultVersus,0xD);
                 PauseMenu_PortRemove(&gPauseMenuVersus,0xD);
@@ -704,6 +726,11 @@ s32 PauseMenu_Update(s32 pad, s32 which) {
         case 0xC:
             set(BTL_RESULT_ABORT, 0x8000);
             break;
+#ifdef PORT
+        case 0x1E:
+            PauseMenu_RankedRequeue(pad,which,item->id);
+            break;
+#endif
         case 0x13:
 #ifdef PORT
             if (PauseMenu_RankedRequeue(pad, which, item->id)) break;

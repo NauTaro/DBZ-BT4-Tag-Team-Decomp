@@ -86,6 +86,7 @@
 #include <sys/socket.h>
 #endif
 #include "net_lobby.h"
+#include "net_chat.h"
 #include "net_match.h"
 #include "match_supabase.h"
 #include "net_relay.h"
@@ -462,16 +463,20 @@ static void view_update(int force) {
     SDL_strlcpy(sView.note, sL.note, sizeof(sView.note));
     sView.noteSeq = sL.noteSeq;
     SDL_strlcpy(sView.error, sL.error, sizeof(sView.error));
-    sView.chatCount = sL.chatCount;
+    sView.chatCount = 0;
     for (i = 0; i < sL.chatCount; i++) {
-        SDL_strlcpy(sView.chatName[i], sL.chat[i].name, LOBBY_NAME);
-        SDL_strlcpy(sView.chatText[i], sL.chat[i].text, sizeof(sView.chatText[i]));
+        if(PortChat_PlayerMuted(sL.chat[i].name))continue;
+        int next=sView.chatCount++;
+        SDL_strlcpy(sView.chatName[next], sL.chat[i].name, sizeof(sView.chatName[next]));
+        SDL_strlcpy(sView.chatText[next], sL.chat[i].text, sizeof(sView.chatText[next]));
     }
-    sView.logCount = sL.logCount;
+    sView.logCount = 0;
     sView.logTotal = sL.logTotal;
     for (i = 0; i < sL.logCount; i++) {
-        SDL_strlcpy(sView.logName[i], sL.log[i].name, LOBBY_NAME);
-        SDL_strlcpy(sView.logText[i], sL.log[i].text, sizeof(sView.logText[i]));
+        if(PortChat_PlayerMuted(sL.log[i].name))continue;
+        int next=sView.logCount++;
+        SDL_strlcpy(sView.logName[next], sL.log[i].name, LOBBY_NAME);
+        SDL_strlcpy(sView.logText[next], sL.log[i].text, sizeof(sView.logText[next]));
     }
     sView.mode = sL.mode;
     sView.tour = sL.t.size >= 2 ? sL.t.state : 0;

@@ -278,8 +278,30 @@ def take_goku_costumes(out):
 def take_emote_audio(out):
     target = out / "tbo" / "emote-audio"
     target.mkdir(parents=True, exist_ok=True)
-    for clip in (ROOT / "port" / "assets" / "emote-audio").glob("[0-9][0-9].mp3"):
+    source = ROOT / "port" / "assets" / "emote-audio"
+    for clip in source.glob("[0-9][0-9].mp3"):
         shutil.copy2(clip, target / clip.name)
+    shutil.copy2(source / "celebrate-me.wav", target / "celebrate-me.wav")
+
+
+def take_title_event(out):
+    if not (out / "tbo/ui/fukkatsu_title.png").is_file():
+        return
+    for actor in ("beerus", "vegeta", "frieza", "goku"):
+        artwork = out / f"tbo/ui/fukkatsu_{actor}.png"
+        if not artwork.is_file():
+            raise FileNotFoundError(f"Missing title event artwork: {artwork}")
+    source = ROOT / "port/tbo/audio/fukkatsu"
+    tracks = ["ost.mp3"] + [f"{language}-{cue}.wav"
+                            for language in ("english", "spanish", "japanese")
+                            for cue in ("greeting", "confirm")]
+    for track in tracks:
+        if not (source / track).is_file():
+            raise FileNotFoundError(f"Missing title event audio: {source / track}")
+    dest = out / "tbo/audio/fukkatsu"
+    dest.mkdir(parents=True, exist_ok=True)
+    for track in tracks:
+        shutil.copy2(source / track, dest / track)
 
 
 def main_win():
@@ -322,6 +344,7 @@ def main_win():
     take_fonts(out, lic)
     take_tbo_art(out, lic)
     take_jiren_voice(out)
+    take_title_event(out)
     take_goku_costumes(out)
     take_emote_audio(out)
     (out / "textures").mkdir()

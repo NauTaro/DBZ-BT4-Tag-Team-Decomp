@@ -4,8 +4,7 @@
 /* A range outside the disc and the port's added stage and song files. */
 #define BT4_GOKU_COSTUME_PART_INDEX 131072
 #define BT4_GOKU_COSTUME_FILE_FIRST (0x20000 + BT4_GOKU_COSTUME_PART_INDEX)
-#define BT4_GOKU_COSTUME_SUPER_FIRST 56
-#define BT4_GOKU_COSTUME_FILE_COUNT 92
+#define BT4_GOKU_COSTUME_FILE_COUNT 56
 #define BT4_GOKU_OUTFIT_COUNT 6
 #define BT4_GOKU_COSTUME_PATH "tbo/goku-costumes/"
 /* Wardrobe assets can exceed the original 0xE7000-byte model buffers. */

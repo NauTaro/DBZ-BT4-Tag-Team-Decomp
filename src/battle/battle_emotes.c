@@ -52,8 +52,8 @@ int BtlEmote_Pose(int object, float *frame) {
     if (!state->selected) return 0;
     float framesPerTick = 2.0f;
     if (state->selected >= BTL_EMOTE_MIXAMO_FIRST) {
-        /* Celebrate Me's loop uses a 60 Hz timeline and battle input ticks at 30 Hz. */
-        const float tempo = state->selected == BTL_EMOTE_CELEBRATE_ME ? 2000.0f : 1000.0f;
+        /* The newer imports use a 60 Hz timeline. Battle input ticks at 30 Hz. */
+        const float tempo = state->selected >= BTL_EMOTE_CELEBRATE_ME ? 2000.0f : 1000.0f;
         framesPerTick = tempo / (float)Port_SpeedMilli();
     }
     *frame = state->steps * framesPerTick;

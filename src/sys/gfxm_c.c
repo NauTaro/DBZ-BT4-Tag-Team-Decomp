@@ -1522,6 +1522,21 @@ void FlashShape_Draw(FlashShape *shape, FlashProp *prop, Flash *flash) {
         quad.rgba[2] = (rec.rgba & 0xFF00) >> 8;
         quad.rgba[3] = rec.rgba & 0xFF;
         FlashDraw_TransformQuad(pq, &shape->mtx, &shape->cx, prop, flash->ofs);
+#ifdef PORT
+        if (rec.image == 23) {
+            extern int Port_TitleEventLogo(const void *flash);
+            if (Port_TitleEventLogo(flash)) {
+                extern int Port_MenusWide(void);
+                extern int Port_PageAspectMilli(void);
+                f32 scaleX = Port_MenusWide() ? 0.90f : 1200.0f / Port_PageAspectMilli();
+                s32 corner;
+                for (corner = 0; corner < 4; ++corner) {
+                    pq->pt[corner][0] = 256.0f + (pq->pt[corner][0] - 256.0f) * scaleX;
+                    pq->pt[corner][1] = pq->pt[corner][1] * 0.90f - 4.0f;
+                }
+            }
+        }
+#endif
         FlashDraw_Quad(tex, pq);
     }
 }

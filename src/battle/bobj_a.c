@@ -661,7 +661,7 @@ void BtlObjEmote_Draw(BobjObj *obj, void (*draw)(BobjObj *), int selected, f32 e
     BobjAnim *motion = (BobjAnim *)kBattleEmotes[selected - 1].data;
     const f32 frame = fmodf(elapsed, (f32)motion->length);
     const f32 t = frame / 6.0f;
-    const s32 bakedLoop = selected == BTL_EMOTE_CELEBRATE_ME && elapsed >= motion->length;
+    const s32 bakedLoop = selected >= BTL_EMOTE_CELEBRATE_ME && elapsed >= motion->length;
     const f32 mix = t < 1.0f && !bakedLoop ? t * t * (3.0f - 2.0f * t) : 1.0f;
     const BobjBone *hip = obj->mdl.nodes ? BtlObj_FindBound(obj, 2) : NULL;
     s32 count = 0;

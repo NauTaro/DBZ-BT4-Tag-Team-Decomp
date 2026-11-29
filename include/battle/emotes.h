@@ -1,7 +1,8 @@
 #ifndef BTL_EMOTES_H
 #define BTL_EMOTES_H
 
-enum { BTL_EMOTE_CELEBRATE_ME = 28, BTL_EMOTE_COUNT = BTL_EMOTE_CELEBRATE_ME,
+enum { BTL_EMOTE_CELEBRATE_ME = 28, BTL_EMOTE_HEAD_SPINNING = 29,
+       BTL_EMOTE_JAZZ_DANCING = 30, BTL_EMOTE_FLAIR = 31, BTL_EMOTE_COUNT = BTL_EMOTE_FLAIR,
        BTL_EMOTE_MIXAMO_FIRST = 23, BTL_EMOTE_PAD_BYTE = 16 };
 /* Older peers see the existing emote and consume the same taunt input. */
 enum { BTL_EMOTE_LEGACY_FALLBACK = 27, BTL_EMOTE_PAD_FLAGS = 17,
@@ -9,8 +10,10 @@ enum { BTL_EMOTE_LEGACY_FALLBACK = 27, BTL_EMOTE_PAD_FLAGS = 17,
 static inline int BtlEmote_Decode(const unsigned char *pad, int tag) {
     const int emote = pad[BTL_EMOTE_PAD_BYTE];
     const int variant = tag ? BTL_EMOTE_TAG_VARIANT : BTL_EMOTE_PAD_VARIANT;
-    return emote == BTL_EMOTE_LEGACY_FALLBACK && (pad[BTL_EMOTE_PAD_FLAGS] & variant)
-        ? BTL_EMOTE_CELEBRATE_ME : emote;
+    if (!(pad[BTL_EMOTE_PAD_FLAGS] & variant)) return emote;
+    if (emote == BTL_EMOTE_LEGACY_FALLBACK) return BTL_EMOTE_CELEBRATE_ME;
+    if (emote >= 24 && emote <= 26) return BTL_EMOTE_HEAD_SPINNING + emote - 24;
+    return emote;
 }
 enum { BTL_EMOTE_SLOTS = 4 };
 static const char *const kBattleEmoteSettings[BTL_EMOTE_SLOTS] = {

@@ -2,6 +2,7 @@ import {ONLINE_SCHEMA} from './online_schema.mjs';
 import {DIOS_TUBE_SCHEMA,diosTubeCommand,diosTubeRecordLimit,diosTubePreviewLimit,pruneDiosTubePreviews} from './dios_tube.mjs';
 import {activateExistingDonors,getProfileMedia,ownProfileCard,profileAnimationRequestLimit,profileCard,saveProfileMedia} from './online_profile_cards.mjs';
 import {migrateCharacters,characterSelection,saveRankedCharacters,mirrorRanked,reportOnlineMatch} from './online_characters.mjs';
+import {rankedV2,searchPreference,acceptsOpponent,scoreRankedWinner,FILTER_TIMEOUT_MS} from './ranked_v2.mjs';
 import {advanceRankedMonth,rankedCollection,rankedMonthAt,rankedMonthEnd,monthlyRanked} from './ranked_seasons.mjs';
 import {claimRankedRock,claimQuickRock,RANKED_ROCK_WIRE,rollRankedRock,rollQuickRock} from './ranked_rocks.mjs';
 import {admitAbandonment,abandonmentEnabled,abandonmentProof,confirmAbandonment,confirmedAbandonment,eloForfeitReward,ABANDONMENT_PENALTY,ABANDONMENT_GRACE_MS} from './ranked_abandonment.mjs';
@@ -22,6 +23,28 @@ export function seasonAt(now){
     return new Date(start).toISOString().slice(0,10);
 }
 export class OnlineCore {
+    banReason(user){
+        const sanction=this.one('SELECT reason FROM online_sanctions WHERE user_id=? AND (expires IS NULL OR expires>?)',user,this.now());
+        if(sanction)return sanction.reason;
+        const old=this.one("SELECT body FROM online_legacy WHERE table_name='banned_users' AND json_extract(body,'$.user_id')=? LIMIT 1",user);
+        if(!old)return null;
+        const reason=JSON.parse(old.body).reason;
+        return typeof reason==='string'&&reason.trim()?reason.trim().slice(0,240):'';
+    }
+
+    setBan({user,reason,expires=null}){
+        if(typeof user!=='string'||!UUID.test(user)||!this.one('SELECT 1 FROM online_users WHERE id=?',user))error('BAD_ACCOUNT');
+        if(typeof reason!=='string'||!reason.trim()||Array.from(reason).length>180||/\p{Cc}/u.test(reason))error('BAD_REASON');
+        if(expires!==null&&(!Number.isSafeInteger(expires)||expires<=this.now()))error('BAD_EXPIRY');
+        this.run('INSERT INTO online_sanctions VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET reason=excluded.reason,expires=excluded.expires,updated=excluded.updated',
+            user,reason.trim(),expires,this.now());
+        this.run('DELETE FROM online_queue WHERE user_id=?',user);
+        this.run('DELETE FROM online_presence WHERE user_id=?',user);
+        const m=this.member(user);
+        if(m){if(m.owner===user)this.close(m.room);else{this.run('DELETE FROM online_members WHERE user_id=?',user);this.changed(m.room);}}
+        return {state:'banned',expires};
+    }
+
     constructor(sql,now=()=>Date.now(),uuid=()=>crypto.randomUUID()){
         this.sql=sql;this.now=now;this.uuid=uuid;this.events=[];
         sql.exec('PRAGMA foreign_keys=ON');sql.exec(ONLINE_SCHEMA);sql.exec(DIOS_TUBE_SCHEMA);migrateCharacters(sql);
@@ -62,12 +85,14 @@ export class OnlineCore {
             LEFT JOIN ranked_players p ON p.user_id=m.user_id AND p.ruleset='solo' AND ?=1
             WHERE m.room=? ORDER BY m.peer`,ranked?1:0,r.id);
         const now=this.now();
+        const matchV2=ranked&&this.one('SELECT 1 FROM ranked_v2_matches WHERE match_id=?',r.generation);
+        const round=matchV2?(this.one('SELECT round FROM ranked_v2_rematches WHERE match_id=?',r.generation)?.round??1):0;
         const rock=r.wire.startsWith('ranked-v1:')&&r.wire.endsWith(RANKED_ROCK_WIRE)&&m.role==='player'
             ?this.one('SELECT seed FROM ranked_rock_rolls WHERE match_id=?',r.generation):null;
         const quick=m.role==='player'&&r.mode==='duel'&&!r.wire.startsWith('ranked-v1:')
             ? this.one('SELECT seed FROM quick_rock_matches WHERE match_id=? AND (a=? OR b=?)',r.generation,user,user) : null;
         return {version:1,room:r.id,code:r.code,generation:r.generation,mode:r.mode,wire:r.wire,content:r.content,
-            ...(rock?{ranked_rock_seed:rock.seed}:{}),
+            ...(rock?{ranked_rock_seed:rock.seed}:{}),...(round?{ranked_round:round}:{}),
             ...(quick?{quick_rock_seed:quick.seed}:{}),
             rules:r.rules,host:1,self:m.peer,capacity:r.capacity,joinable:!!r.joinable,expires_at:new Date(r.expires).toISOString(),
             members:members.map(member=>{
@@ -127,10 +152,23 @@ export class OnlineCore {
         this.run('UPDATE online_rooms SET next_peer=next_peer+1,expires=? WHERE id=?',this.now()+ROOM_LEASE_MS,r.id);
         this.run('DELETE FROM online_queue WHERE user_id=?',user);this.changed(r.id);return this.descriptor(user);
     }
-    queue(user,a,ranked=false){
+    queue(user,a,ranked=false,region=''){
         this.profile(a);if(ranked&&(a.ruleset!=='solo'||a.mode!=='duel'||a.rules!=='S'))error('BAD_RULESET');
         if(this.member(user)){const r=this.descriptor(user);if(r.mode===a.mode&&r.wire===(ranked?'ranked-v1:':'')+a.wire&&r.content===a.content&&r.rules===a.rules)return r;error('ALREADY_IN_ROOM');}
         const name=this.name(user);if(!name)error('NICKNAME_REQUIRED');
+        let rematch;
+        if(ranked&&a.rematch!==undefined){
+            if(!rankedV2(this)||typeof a.rematch!=='string'||!UUID.test(a.rematch))error('RANKED_REMATCH_UNAVAILABLE');
+            rematch=this.one(`SELECT m.*,coalesce(r.round,1) round
+                FROM ranked_matches m JOIN ranked_v2_matches v ON v.match_id=m.id
+                LEFT JOIN ranked_v2_rematches r ON r.match_id=m.id WHERE m.id=?`,a.rematch);
+            if(!rematch||![rematch.a,rematch.b].includes(user)||rematch.void||rematch.round>=3||
+                rematch.season!==this.rankedSeason()||this.one('SELECT match_id FROM ranked_v2_rematches WHERE prior=?',rematch.id))
+                error('RANKED_REMATCH_UNAVAILABLE');
+            if(!rematch.completed)return {version:1,state:'waiting'};
+            if(!rematch.winner||rematch.completed<this.now()-120000||rematch.digest.startsWith('forfeit:'))
+                error('RANKED_REMATCH_UNAVAILABLE');
+        }
         const wire=ranked?'ranked-v1:'+a.wire:a.wire;
         const desired=a.mode==='tag'?({'ffa6-114':6,'2v2-114':4,'5v5-114':10}[a.rules]||0):2;
         if(!desired)error('BAD_PROFILE');
@@ -144,7 +182,40 @@ export class OnlineCore {
             else this.run('DELETE FROM quick_rock_queue WHERE user_id=?',user);
         }
         let waiting;
-        if(ranked){
+        if(rematch){
+            this.run('INSERT OR IGNORE INTO ranked_queue_rematches VALUES(?,?)',user,rematch.id);
+            if(this.one('SELECT prior FROM ranked_queue_rematches WHERE user_id=?',user)?.prior!==rematch.id)
+                error('ALREADY_QUEUED');
+            const opponent=rematch.a===user?rematch.b:rematch.a;
+            const peer=this.one(`SELECT q.user_id FROM online_queue q
+                JOIN ranked_queue_rematches rq ON rq.user_id=q.user_id AND rq.prior=?
+                WHERE q.user_id=? AND q.mode=? AND q.wire=? AND q.content=? AND q.rules=? AND q.expires>?`,
+                rematch.id,opponent,a.mode,wire,a.content,a.rules,this.now());
+            waiting=peer?[{user_id:rematch.a},{user_id:rematch.b}]:[];
+        }else if(ranked&&rankedV2(this)){
+            if(this.one('SELECT 1 FROM ranked_queue_rematches WHERE user_id=?',user))error('ALREADY_QUEUED');
+            const preference=searchPreference(a.points_filter,a.region_filter,region);
+            this.run('INSERT OR IGNORE INTO ranked_queue_preferences VALUES(?,?,?,?)',
+                user,preference.points,region,a.region_filter?1:0);
+            const now=this.now(),initial=this.rankedScoring()==='streak'?0:1000;
+            const players=this.rows(`SELECT q.user_id,q.made,coalesce(p.rating,?) rating,
+                     coalesce(f.points,'similar') points,coalesce(f.region,'') region,
+                     coalesce(f.region_only,0) region_only
+                FROM online_queue q
+                LEFT JOIN ranked_players p ON p.user_id=q.user_id AND p.ruleset='solo'
+                LEFT JOIN ranked_queue_preferences f ON f.user_id=q.user_id
+                WHERE q.mode=? AND q.wire=? AND q.content=? AND q.rules=? AND q.expires>?
+                  AND NOT EXISTS (SELECT 1 FROM ranked_queue_rematches rm WHERE rm.user_id=q.user_id)
+                  AND (q.user_id=? OR NOT EXISTS (
+                      SELECT 1 FROM ranked_matches m WHERE m.completed>=? AND m.void=0
+                        AND ((m.a=? AND m.b=q.user_id) OR (m.b=? AND m.a=q.user_id))
+                  ))
+                ORDER BY q.made,q.user_id`,initial,a.mode,wire,a.content,a.rules,now,user,now-30000,user,user);
+            const me=players.find(row=>row.user_id===user);
+            const accepts=(x,y)=>acceptsOpponent({...x,region:x.region_only?x.region:''},y,now);
+            const opponent=players.find(row=>row.user_id!==user&&accepts(me,row)&&accepts(row,me));
+            waiting=opponent?[me,opponent].sort((a,b)=>a.made-b.made||a.user_id.localeCompare(b.user_id)):[];
+        }else if(ranked){
             const now=this.now();
             const streak=this.rankedScoring()==='streak';
             const initial=streak?0:1000;
@@ -178,6 +249,8 @@ export class OnlineCore {
             for(const u of [host,b])this.run("INSERT INTO ranked_players(user_id,ruleset,name,rating) VALUES(?,'solo',?,?) ON CONFLICT(user_id,ruleset) DO UPDATE SET name=excluded.name",u,this.name(u),streak?0:1000);
             this.run('INSERT INTO ranked_matches(id,season,a,b,admitted,seen_a,seen_b) VALUES(?,?,?,?,?,?,?)',first.generation,season,host,b,now,now,now);
             admitAbandonment(this,first.generation);
+            if(rankedV2(this))this.run('INSERT INTO ranked_v2_matches VALUES(?)',first.generation);
+            if(rematch)this.run('INSERT INTO ranked_v2_rematches VALUES(?,?,?)',first.generation,rematch.id,rematch.round+1);
             if(streak)this.run('INSERT INTO ranked_streak_matches VALUES(?)',first.generation);
             if(monthlyRanked(this)&&a.wire.endsWith(RANKED_ROCK_WIRE))rollRankedRock(this,first.generation);
         }else if(quickRocks&&waiting.every(player=>player.supports_rocks))rollQuickRock(this,first.generation,host,waiting[1].user_id);
@@ -213,14 +286,30 @@ export class OnlineCore {
             user,won?current.wins+1:0,won?current.points+delta:0);
         return delta;
     }
+    rankedV2Delta(m,winner,a,b,abandonment){
+        if(!winner)return [0,0];
+        const loser=winner===m.a?m.b:m.a, idx=winner===m.a?0:1, ratings=[a,b];
+        const streak=(this.one('SELECT wins FROM ranked_streaks WHERE user_id=?',winner)?.wins??0)+1;
+        const above=this.one("SELECT count(*) n FROM ranked_players WHERE ruleset='solo' AND (rating>? OR (rating=? AND user_id<?))",ratings[idx],ratings[idx],winner).n;
+        const score=scoreRankedWinner(ratings[idx],ratings[1-idx],streak,above<10);
+        this.run('INSERT INTO ranked_streaks VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET wins=excluded.wins,points=ranked_streaks.points+excluded.points',winner,streak,score.bonus);
+        this.run('INSERT INTO ranked_streaks VALUES(?,0,0) ON CONFLICT(user_id) DO UPDATE SET wins=0,points=0',loser);
+        const deltas=[0,0];
+        deltas[idx]=score.gain;
+        deltas[1-idx]=-Math.min(ratings[1-idx],abandonment?.penalty??score.loss);
+        if(abandonment)this.run('UPDATE ranked_abandonments SET penalty_applied=?,reward_applied=? WHERE match_id=?',-deltas[1-idx],score.gain,m.id);
+        return deltas;
+    }
     settlement(m,winner,digest){
         if(m.completed)return;
         const a=this.one("SELECT rating FROM ranked_players WHERE user_id=? AND ruleset='solo'",m.a).rating;
         const b=this.one("SELECT rating FROM ranked_players WHERE user_id=? AND ruleset='solo'",m.b).rating;
         const streak=!!this.one('SELECT 1 FROM ranked_streak_matches WHERE match_id=?',m.id);
         const abandonment=confirmedAbandonment(this,m,winner,digest);
+        const v2=!!this.one('SELECT 1 FROM ranked_v2_matches WHERE match_id=?',m.id);
         let deltas=[0,0];
-        if(abandonment){
+        if(v2)deltas=this.rankedV2Delta(m,winner,a,b,abandonment);
+        else if(abandonment){
             const wi=winner===m.a?0:1,li=1-wi,ratings=[a,b];
             deltas[wi]=streak?this.streakDelta(winner,ratings[wi],winner,ratings[li]):eloForfeitReward(ratings[wi],ratings[li]);
             deltas[li]=-Math.min(ratings[li],abandonment.penalty);
@@ -228,7 +317,7 @@ export class OnlineCore {
             this.run('INSERT INTO ranked_streaks VALUES(?,0,0) ON CONFLICT(user_id) DO UPDATE SET wins=0,points=0',abandonment.quitter);
             this.run('UPDATE ranked_abandonments SET penalty_applied=?,reward_applied=? WHERE match_id=?',-deltas[li],deltas[wi],m.id);
         }else if(streak)deltas=[this.streakDelta(m.a,a,winner,b),this.streakDelta(m.b,b,winner,a)];
-        if(!streak&&!abandonment){
+        if(!v2&&!streak&&!abandonment){
             const score=winner===m.a?1:winner===m.b?0:.5;
             const gain=Math.max(-a,b-100000,Math.min(b,100000-a,Math.round(32*(score-1/(1+10**((b-a)/400))))));
             deltas=[gain,-gain];
@@ -243,7 +332,7 @@ export class OnlineCore {
         this.run('UPDATE ranked_matches SET completed=?,winner=?,digest=? WHERE id=?',this.now(),winner,digest,m.id);
         mirrorRanked(this,this.one('SELECT * FROM ranked_matches WHERE id=?',m.id));
     }
-    ranked(user,op,a){
+    ranked(user,op,a,region){
         if(a.ruleset&&a.ruleset!=='solo')error('BAD_RULESET');
         advanceRankedMonth(this);const season=this.rankedSeason(),monthly=monthlyRanked(this);
         const paused=this.one("SELECT value FROM online_meta WHERE key='ranked_paused'")?.value==='1';
@@ -251,11 +340,15 @@ export class OnlineCore {
         // Legacy clients infer surrender from pause ownership. They must update
         // before a new match can use the fixed abandonment penalty.
         if(op==='queue'&&abandonmentEnabled(this)&&a.abandonment_version!==2)error('UPDATE_REQUIRED');
-        if(op==='queue')return this.queue(user,a,true);
+        if(op==='queue'){
+            if(rankedV2(this)&&a.ranked_version!==2)error('UPDATE_REQUIRED');
+            return this.queue(user,a,true,region);
+        }
         if(op==='status'){
             const scoring=this.rankedScoring();
-            const streak=scoring==='streak'?this.one('SELECT wins,points FROM ranked_streaks WHERE user_id=?',user):null;
-            return {version:1,enabled:!paused,season,scoring,normal_loss_policy:'opponent_rating_v1',forfeit_penalty:abandonmentEnabled(this)?ABANDONMENT_PENALTY:0,forfeit_grace_seconds:ABANDONMENT_GRACE_MS/1000,weekly_reset:false,monthly_reset:monthly,reset_period:monthly?'monthly':null,ranked_rocks:monthly,next_reset_at:monthly?new Date(rankedMonthEnd(this.now())).toISOString():null,
+            const v2=rankedV2(this);
+            const streak=v2||scoring==='streak'?this.one('SELECT wins,points FROM ranked_streaks WHERE user_id=?',user):null;
+            return {version:1,enabled:!paused,season,scoring:v2?'ranked_v2':scoring,filter_timeout_seconds:v2?FILTER_TIMEOUT_MS/1000:0,normal_loss_policy:'opponent_rating_v1',forfeit_penalty:abandonmentEnabled(this)?ABANDONMENT_PENALTY:0,forfeit_grace_seconds:ABANDONMENT_GRACE_MS/1000,weekly_reset:false,monthly_reset:monthly,reset_period:monthly?'monthly':null,ranked_rocks:monthly,next_reset_at:monthly?new Date(rankedMonthEnd(this.now())).toISOString():null,
                 ...rankedCollection(this,user),streak_wins:streak?.wins??0,streak_points:streak?.points??0,
                 ...(this.one("SELECT rating,wins,losses FROM ranked_players WHERE user_id=? AND ruleset='solo'",user)||{rating:scoring==='streak'?0:1000,wins:0,losses:0})};
         }
@@ -273,6 +366,22 @@ export class OnlineCore {
         if(typeof a.match!=='string'||!UUID.test(a.match))error('BAD_REQUEST');
         const m=this.one('SELECT * FROM ranked_matches WHERE id=?',a.match);if(!m||![m.a,m.b].includes(user))error('NOT_A_PARTICIPANT');
         if(op==='rock')return claimRankedRock(this,m,user,a.event);
+        if(op==='performance'){
+            if(!this.one('SELECT 1 FROM ranked_v2_matches WHERE match_id=?',m.id))error('BAD_REQUEST');
+            if(m.void)return {state:m.digest==='performance'?'cancelled':'expired'};
+            if(m.completed)return {state:'completed'};
+            const now=this.now();
+            if(this.one('SELECT 1 FROM ranked_reports WHERE match_id=?',m.id))return {state:'completed'};
+            const began=Math.max(m.started_a??now,m.started_b??now);
+            if(now-began<23000)return {state:'waiting'};
+            if(now-began>45000)return {state:'expired'};
+            this.run('INSERT OR IGNORE INTO ranked_v2_performance VALUES(?,?,?)',m.id,user,now);
+            const both=this.one('SELECT count(*) n FROM ranked_v2_performance WHERE match_id=?',m.id).n===2;
+            if(!both)return {state:'waiting'};
+            this.run("UPDATE ranked_matches SET void=1,digest='performance' WHERE id=? AND completed IS NULL",m.id);
+            this.run('DELETE FROM ranked_disconnect_claims WHERE match_id=?',m.id);
+            return {state:'cancelled'};
+        }
         const result=state=>({state,...(this.one('SELECT after_rating rating,delta FROM ranked_history WHERE match_id=? AND user_id=?',m.id,user)||{}),
             under_review:!!this.one('SELECT 1 FROM ranked_reviews WHERE match_id=?',m.id)});
         const selection=characterSelection(a);
@@ -316,7 +425,7 @@ export class OnlineCore {
         if(proof)confirmAbandonment(this,m,proof,now);
         this.settlement(m,winner,'forfeit:'+quitter);return result('applied');
     }
-    command(user,op,a={}){
+    command(user,op,a={},region=''){
         this.events=[];
         if(!UUID.test(user)||!this.one('SELECT id FROM online_users WHERE id=?',user))error('AUTH_REQUIRED');
         const limit=op==='dios_tube_preview_save'?diosTubePreviewLimit+128:op==='dios_tube_submit'?diosTubeRecordLimit:op!=='profile_media_save'?18000
@@ -346,7 +455,7 @@ export class OnlineCore {
             if(typeof a.match!=='string'||!UUID.test(a.match))error('BAD_REQUEST');
             return claimQuickRock(this,user,a);
         }
-        if(op.startsWith('ranked_'))return this.ranked(user,op.slice(7),a);
+        if(op.startsWith('ranked_'))return this.ranked(user,op.slice(7),a,region);
         if(op==='create')return this.create(user,a);
         if(op==='join')return this.join(user,a);
         if(op==='queue')return this.queue(user,a);

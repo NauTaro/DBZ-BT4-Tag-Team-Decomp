@@ -44,6 +44,7 @@ extern void PortTbo_PasteText(void);        /* the clipboard's plain characters,
 extern void PortTbo_CommunityBounds(int active, float left, float top, float right, float bottom);
 extern int PortTbo_CommunityTake(void);
 extern void PortTbo_OpenCommunity(void);
+extern int PortChat_PlayerMuted(const char *name),PortChat_PlayerMute(const char *name,int on);
 
 /* The game's windows of every menu (battle/view_a_b.c, view_a_c.c), made from the Duel menu's data as
    DuelMenu_Init makes them: the heading's window (IconWin: the cloud swirls in the corners and the line under the
@@ -343,6 +344,8 @@ extern const char *Port_TagPlayerName(int seat), *Port_TagCode(void), *Port_TagE
 #define TB_ROOM_PRIVACY 24
 #define TB_ROOM_MENU 25
 #define TB_DIOS_TUBE 26
+#define TB_ONLINE_RULES 27
+#define TB_BANNED 28
 #include "bt4_dios_tube.h"
 #include "bt4_replay_video.h"
 
@@ -359,7 +362,8 @@ extern const char *Port_TagPlayerName(int seat), *Port_TagCode(void), *Port_TagE
 #define HUB_PROFILE 6
 #define HUB_TRAINING 7
 #define HUB_DIOS_TUBE 8
-#define HUB_COUNT 9
+#define HUB_ONLINE_RULES 9
+#define HUB_COUNT 10
 
 /* Create Room's rows */
 #define CR_METHOD 0
@@ -521,8 +525,8 @@ static char *Tb_Fmt(char *format) {
     return Port_TrLine(format, buf[k], 160) ? buf[k] : format;
 }
 
-static char *sTbHubName[]={"Quick Match","Ranked","Create Match","Public Rooms","Tag Team","Tournament","Profile","Training","Dios Tube"};
-static const s32 sTbHubReady[]={1,1,1,1,1,1,1,1,1};
+static char *sTbHubName[]={"Quick Match","Ranked","Create Match","Public Rooms","Tag Team","Tournament","Profile","Training","Dios Tube","Online Rules"};
+static const s32 sTbHubReady[]={1,1,1,1,1,1,1,1,1,1};
 static char *sTbHubSay[]={
     "Search for an opponent in a public queue.",
     "View your competitive season, rating and the global leaderboard.",
@@ -1971,9 +1975,44 @@ static void Tb_OpenName(s32 required) {
     Tb_SetMode(TB_NAME);
 }
 
+static s32 sOnlineRule,sBanAction,sRankedPointsFilter,sRankedRegionFilter=1;
+static char *sRankedRatings[]={"Similar points","Higher points","No limit"};
+static const char *const sOnlineRules[][2]={
+    {"No cheating.","Mods, trainers, hex editing, macros or modified saves in online play result in a permanent ban from online services."},
+    {"No bug abuse.","Exploiting glitches for advantage is treated as cheating. Report bugs so they can be fixed."},
+    {"No connection manipulation.","Lag switching is prohibited and intentional disconnects count as losses."},
+    {"Fair play.","Win-trading, boosting and rank manipulation are prohibited."},
+    {"Respect opponents.","Harassment through emotes, taunts or messages is handled under the same standards as the server."},
+    {"Appropriate identity.","Player names must not contain offensive content or impersonate staff or other players."},
+    {"One account per player.","Alternate accounts used for evasion or matchmaking abuse are prohibited."},
+    {"Enforcement.","Violations can result in a warning, mute, kick, suspension or ban, depending on severity. Cheating always results in a permanent ban."},
+};
+static char *sBanActions[]={"Go to Discord","Exit Online"};
+
+static void Tb_OnlinePolicyUpdate(s32 live) {
+    Ps_Prompt(2,"Back");
+    if(!live)return;
+    if(sTb->mode==TB_ONLINE_RULES){
+        Ps_Move(&sOnlineRule,8);
+        if(Ps_Side())sOnlineRule=Ps_Wrap(sOnlineRule+Ps_Side(),0,7);
+        if(gPad[0].gamePressed&(PADG_TRIANGLE|PADG_CIRCLE))Tb_SetMode(TB_HUB);
+        return;
+    }
+    Ps_Prompt(0,"Enter");
+    Ps_Move(&sBanAction,2);
+    if((gPad[0].gamePressed&PADG_CROSS)&&sBanAction==0){PortTbo_OpenCommunity();return;}
+    if((gPad[0].gamePressed&(PADG_TRIANGLE|PADG_CIRCLE))||
+        ((gPad[0].gamePressed&PADG_CROSS)&&sBanAction==1)){
+        sTb->train=0;
+        sTb->leaving=1;
+        ColorFade_StartOut(0,0,0,20);
+    }
+}
+
 static s32 Tb_NicknameCanPlay(void) {
     if (getenv("BT4_RENDER_TEST") || sTb->nicknameState == BT4_NICKNAME_READY ||
         sTb->nicknameState == BT4_NICKNAME_DISABLED || sTb->nicknameState == BT4_NICKNAME_OPTIONAL) return 1;
+    if(sTb->nicknameState==BT4_NICKNAME_BANNED){sBanAction=0;Tb_SetMode(TB_BANNED);return 0;}
     if (sTb->nicknameState == BT4_NICKNAME_UNAVAILABLE) {
         Port_OnlineNicknameBegin();
         Tb_Note("Could not verify your nickname. Try again.");
@@ -2007,6 +2046,9 @@ static void Tb_HubUpdate(s32 live) {
     }
     Ps_Move(&sTb->hubCur, HUB_COUNT);
     if (pad->gamePressed & PADG_CROSS) {
+        if(sTb->hubCur==HUB_ONLINE_RULES){
+            sOnlineRule=0;Tb_SetMode(TB_ONLINE_RULES);Snd_PlaySe(1,1);return;
+        }
         if (sTb->hubCur != HUB_RANKED && sTb->hubCur != HUB_PROFILE && sTb->hubCur != HUB_TRAINING && !Tb_NicknameCanPlay()) return;
         switch (sTb->hubCur) {
         case HUB_QUICK:
@@ -2088,6 +2130,7 @@ static void Tb_RankedStart(void){
     Port_NetSpeedSet(Port_NetSpeedStandard());
     Port_NetRulesSet(0,0,3); // 240-second individual matches
     Port_NetAutomaticOptions();
+    Port_RankedSearchFilter(sRankedPointsFilter,sRankedRegionFilter);
     Port_LobbyQuickArea("any");Port_RankedSearch(1);
     state=Port_LobbyStartQuick(0);
     if(state<0){Port_RankedSearch(0);Tb_Note("THE NETWORK COULD NOT BE OPENED ON THIS PC");return;}
@@ -2111,6 +2154,14 @@ static void Tb_RankedUpdate(s32 live) {
             if(Ps_Side()) {Port_RankedPage(Ps_Side());Snd_PlaySe(1,0);}
         }
         return;
+    }
+    Bt4RankedView filters={0};
+    Port_RankedView(&filters);
+    if(filters.rankedV2){
+        Ps_Prompt(3,"Change");
+        if((gPad[0].gamePressed&PADG_L1)||(gPad[0].gamePressed&PADG_R1))
+            sRankedRegionFilter=!sRankedRegionFilter;
+        if(Ps_Side())sRankedPointsFilter=Ps_Wrap(sRankedPointsFilter+Ps_Side(),0,2);
     }
     Ps_Move(&sTb->rankedCur, 3);
     if (pad->gamePressed & PADG_CROSS) {
@@ -2503,6 +2554,7 @@ static void Tb_NicknameUpdate(s32 live) {
     char name[20];
     s32 previous=sTb->nicknameState;
     sTb->nicknameState=Port_OnlineNicknameView(name);
+    if(sTb->nicknameState==BT4_NICKNAME_BANNED){sBanAction=0;Tb_SetMode(TB_BANNED);return;}
     if(sTb->nicknameSaving&&sTb->nicknameState!=BT4_NICKNAME_SAVING&&sTb->nicknameState!=BT4_NICKNAME_LOADING){
         sTb->nicknameSaving=0;
         if(sTb->nicknameState==BT4_NICKNAME_READY){
@@ -2596,7 +2648,7 @@ static void Tb_Radar(f32 cx, f32 cy, f32 r) {
 }
 
 static f32 Tb_HubRowY(s32 i) {
-    return 68.0f + 24.5f * (f32)i; /* the last bar (under the cursor: to +27) ends above the box (y 326) */
+    return 57.0f + 24.5f * (f32)i; /* the last bar (under the cursor: to +27) ends above the box (y 326) */
 }
 
 static f32 Tb_HubRowEnd(s32 i) {
@@ -2703,7 +2755,7 @@ static void Tb_DrawHubText(void) {
     Ps_Copy(presence,(char*)PortOnline_Text("Fighters online: "),sizeof(presence));
     if(online<0)Ps_Cat(presence,"...",sizeof(presence));
     else {char value[16];sprintf(value,"%d",online);Ps_Cat(presence,value,sizeof(presence));}
-    Ps_Text(22,Tb_HubRowY(HUB_COUNT-1)+43.0f,presence,.68f,270,2);
+    Ps_Text(22,Tb_HubRowY(HUB_COUNT-1)+27.0f,presence,.68f,270,2);
 
     for (i = 0; i < HUB_COUNT; i++) {
         f32 y = Tb_HubRowY(i);
@@ -2787,7 +2839,26 @@ static f32 Tb_RankedRuleBlock(s32 slot,const char *heading,const char *original,
     for(i=0;i<count[slot];i++)Ps_TextRaw(28,y+18+14*i,lines[slot][i],.56f,258,0);
     return y+18+14*count[slot]+10;
 }
+static void Tb_DrawOnlinePolicyText(void){
+    char label[72];
+    if(sTb->mode==TB_ONLINE_RULES){
+        Ps_Text(28,77,"ONLINE GAME RULES",.76f,420,2);
+        snprintf(label,sizeof(label),"%d / 8",sOnlineRule+1);
+        Ps_TextRaw(29,108,label,.6f,420,3);
+        Tb_RankedRuleBlock(0,sOnlineRules[sOnlineRule][0],sOnlineRules[sOnlineRule][1],133);
+        Tb_RankedRuleBlock(1,"Enforcement.","Reports and questions: open a ticket or contact a staff member.",245);
+    }else{
+        char reason[768];
+        Port_OnlineBanReason(reason,sizeof(reason));
+        Ps_Text(28,78,"Online access blocked",.76f,420,2);
+        Tb_RankedRuleBlock(0,"You have been banned for:",reason[0]?reason:"No reason was recorded.",108);
+        Tb_RankedRuleBlock(1,"","If you believe this was unfair, please contact the official DBZ BT4 Decomp Discord.",217);
+        for(s32 i=0;i<2;i++)Ps_Text(36,260+27*i,sBanActions[i],.67f,420,i==sBanAction?1:0);
+    }
+}
+
 static const char *Tb_RankedGuideText(const Bt4RankedView *v,s32 section){
+    if(section==0&&v->rankedV2)return "Points depend on both ratings. The top 10 gains at least 10 points per win. From 20 wins in a row, wins award double points.";
     if(section==0&&v->forfeitPenalty==100)return v->streakScoring?
         "Wins earn +13, +15, +17... A normal defeat ends your streak and costs 1 to 32 points based on both ratings, with no percentage penalty. Confirmed abandonment costs 100 points, down to zero. Your opponent receives the normal win reward. Draws keep points and streaks.":
         "Points depend on your score and your opponent's. A confirmed abandonment costs 100 points, down to zero. The opponent receives the normal win reward. An unclear connection failure does not identify who left.";
@@ -2808,8 +2879,16 @@ static void Tb_DrawRankedText(void) {
     Tb_RankedUiView(&ranked);
     if (!sTb->rankedPage) {
         Ps_Text(28, 76, "COMPETITIVE SEASON", .72f, 258, 2);
-        Ps_Text(28, Ps_TextTop(132.0f, .62f), "Battle", .62f, 90, 0);
-        Ps_Align(2);Ps_Text(282,Ps_TextTop(132.0f, .62f),"One on One",.62f,160,3);Ps_Align(0);
+        if(ranked.rankedV2){
+            Ps_Text(28,126,"Rating filter",.50f,128,0);
+            Ps_Text(158,126,sRankedRatings[sRankedPointsFilter],.50f,126,3);
+            Ps_Text(28,139,"Connection filter",.50f,128,0);
+            Ps_Text(158,139,sRankedRegionFilter?"My region":"All regions",.50f,126,3);
+            Ps_Text(28,163,"Search filters expand after 90 seconds.",.43f,254,3);
+        }else{
+            Ps_Text(28, Ps_TextTop(132.0f, .62f), "Battle", .62f, 90, 0);
+            Ps_Align(2);Ps_Text(282,Ps_TextTop(132.0f, .62f),"One on One",.62f,160,3);Ps_Align(0);
+        }
         if(ranked.state==1){
             sprintf(line,Tb_Fmt("Rating: %d"),ranked.rating);
             Ps_Text(28,105,line,.62f,258,3);
@@ -4205,6 +4284,15 @@ static void Tb_LobbyUpdate(s32 live) {
     }
     if (!live) {
         return;
+    }
+    if(sTb->lbCol==0&&sTb->lbPlace>=0&&sTb->lbPlace<v->slots&&sTb->lbPlace!=v->me&&v->taken[sTb->lbPlace]){
+        const char *name=v->name[sTb->lbPlace];
+        const s32 muted=PortChat_PlayerMuted(name);
+        Ps_Prompt(6,muted?"Unmute player":"Mute player");
+        if(pad->gamePressed&PADG_L3){
+            if(PortChat_PlayerMute(name,!muted))Tb_Note(muted?"Player unmuted.":"Player muted.");
+            return;
+        }
     }
     if (!v->owner && sTb->lbRight < LB_BTN) {
         sTb->lbRight = LB_BTN;
@@ -5958,6 +6046,12 @@ static void Tb_Draw(void) {
     case TB_HUB:
         Tb_DrawHub();
         break;
+    case TB_ONLINE_RULES:
+    case TB_BANNED:
+        Ps_Panel(TBO_KIT_WINDOW,14.0f,62.0f,488.0f,319.0f,0x80);
+        if(sTb->mode==TB_BANNED)
+            Ps_Pill(TBO_KIT_SEL,24.0f,255.0f+27*sBanAction,467.0f,280.0f+27*sBanAction,0x80);
+        break;
     case TB_RANKED:
         Tb_DrawRanked();
         break;
@@ -6089,6 +6183,10 @@ static void Tb_DrawText(void) {
     switch (sTb->mode) {
     case TB_HUB:
         Tb_DrawHubText();
+        break;
+    case TB_ONLINE_RULES:
+    case TB_BANNED:
+        Tb_DrawOnlinePolicyText();
         break;
     case TB_RANKED:
         Tb_DrawRankedText();
@@ -6511,6 +6609,10 @@ s32 PortTbo_Run(void) {
             (!sTagHomeEntry||!Tb_TagShellUpdate(live))) switch (sTb->mode) {
         case TB_HUB:
             Tb_HubUpdate(live);
+            break;
+        case TB_ONLINE_RULES:
+        case TB_BANNED:
+            Tb_OnlinePolicyUpdate(live);
             break;
         case TB_RANKED:
             Tb_RankedUpdate(live);

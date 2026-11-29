@@ -3072,6 +3072,41 @@ static void menu_labels_apply(void) {
 /* Created (with SDL's video subsystem) before the device / the GL context: everything the user can choose
    about it (BT3_WINDOW, BT3_DISPLAY, BT3_FULLSCREEN, the saved settings, the aspect ratio) is decided here,
    so both back ends show the same window. `opengl` requests a window a GL context can be made current on. */
+#ifdef _WIN32
+/* The Windows caption normally enters a modal sizing loop inside the SDL event
+ * pump. A captured caption drag keeps processing the normal game loop. */
+static WNDPROC sGameWindowProc;
+static POINT sGameDragStart;
+static RECT sGameDragRect;
+static int sGameDragging;
+
+static LRESULT CALLBACK game_window_proc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam){
+    extern int Port_NetSession(void),Port_TagBattleRenderActive(void);
+    const int online=Port_NetSession()||Port_TagBattleRenderActive();
+    if(message==WM_NCLBUTTONDOWN&&wparam==HTCAPTION&&online&&!IsZoomed(hwnd)){
+        if(GetCursorPos(&sGameDragStart)&&GetWindowRect(hwnd,&sGameDragRect)){
+            sGameDragging=1;
+            SetCapture(hwnd);
+            return 0;
+        }
+    }
+    if(message==WM_SYSCOMMAND&&online&&((wparam&0xfff0)==SC_MOVE||(wparam&0xfff0)==SC_SIZE))return 0;
+    if(sGameDragging&&message==WM_MOUSEMOVE){
+        POINT cursor;
+        if(GetCursorPos(&cursor))SetWindowPos(hwnd,NULL,
+            sGameDragRect.left+cursor.x-sGameDragStart.x,sGameDragRect.top+cursor.y-sGameDragStart.y,
+            0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+        return 0;
+    }
+    if(sGameDragging&&(message==WM_LBUTTONUP||message==WM_CANCELMODE||message==WM_CAPTURECHANGED)){
+        sGameDragging=0;
+        if(GetCapture()==hwnd)ReleaseCapture();
+        if(message==WM_LBUTTONUP)return 0;
+    }
+    return CallWindowProcW(sGameWindowProc,hwnd,message,wparam,lparam);
+}
+#endif
+
 SDL_Window *GsDraw_WindowCreate(int opengl) {
     extern int Port_AspectMilli(void);
     float want = (float)Port_AspectMilli() / 1000.0f;
@@ -3137,6 +3172,11 @@ SDL_Window *GsDraw_WindowCreate(int opengl) {
         HINSTANCE module=GetModuleHandleW(NULL);
         HICON large=(HICON)LoadImageW(module,MAKEINTRESOURCEW(1),IMAGE_ICON,GetSystemMetrics(SM_CXICON),GetSystemMetrics(SM_CYICON),LR_SHARED);
         HICON small=(HICON)LoadImageW(module,MAKEINTRESOURCEW(1),IMAGE_ICON,GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED);
+        if(hwnd){
+            sGameDragging=0;
+            sGameWindowProc=(WNDPROC)GetWindowLongPtrW(hwnd,GWLP_WNDPROC);
+            if(sGameWindowProc)SetWindowLongPtrW(hwnd,GWLP_WNDPROC,(LONG_PTR)game_window_proc);
+        }
         if(hwnd&&large)SendMessageW(hwnd,WM_SETICON,ICON_BIG,(LPARAM)large);
         if(hwnd&&small)SendMessageW(hwnd,WM_SETICON,ICON_SMALL,(LPARAM)small);
         if(getenv("BT4_RENDER_TEST"))fprintf(stderr,"bt4 game icon: resource=1 large=%d small=%d window=%d\n",large!=NULL,small!=NULL,hwnd!=NULL);

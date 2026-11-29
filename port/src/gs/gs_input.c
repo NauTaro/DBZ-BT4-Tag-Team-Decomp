@@ -1279,9 +1279,12 @@ static int emote_wheel(int pad, unsigned *buttons, unsigned char *x, unsigned ch
 }
 
 static void set_emote_report(unsigned char *data, int emote) {
-    data[BTL_EMOTE_PAD_BYTE] = emote == BTL_EMOTE_CELEBRATE_ME ? BTL_EMOTE_LEGACY_FALLBACK : emote;
-    if (emote == BTL_EMOTE_CELEBRATE_ME)
-        data[BTL_EMOTE_PAD_FLAGS] |= BTL_EMOTE_PAD_VARIANT;
+    int fallback = emote;
+    if (emote == BTL_EMOTE_CELEBRATE_ME) fallback = BTL_EMOTE_LEGACY_FALLBACK;
+    else if (emote >= BTL_EMOTE_HEAD_SPINNING && emote <= BTL_EMOTE_FLAIR)
+        fallback = 24 + emote - BTL_EMOTE_HEAD_SPINNING;
+    data[BTL_EMOTE_PAD_BYTE] = fallback;
+    if (fallback != emote) data[BTL_EMOTE_PAD_FLAGS] |= BTL_EMOTE_PAD_VARIANT;
 }
 
 /* Hidden render fixtures play raw controller reports through the same wheel. */

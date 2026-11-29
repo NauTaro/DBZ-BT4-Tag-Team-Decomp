@@ -24,6 +24,8 @@ int PortChat_Enabled(void);         /* setting "chat" (on by default) */
 void PortChat_EnabledSet(int on);
 int PortChat_Muted(void);           /* the other player's lines are not kept (until the program ends) */
 void PortChat_MutedSet(int on);
+int PortChat_PlayerMuted(const char *name);
+int PortChat_PlayerMute(const char *name,int on);
 void PortChat_Reset(void);          /* clears all lines, outbox, and sequence tracking for a new session */
 
 /* The connection (game thread, net.c). */

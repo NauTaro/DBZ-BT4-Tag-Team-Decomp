@@ -1,5 +1,6 @@
 import {disallowedRequest,disallowedClient} from './online_access.mjs';
 import {OnlineCore,clientAtLeast} from './online_core.mjs';
+import {regionGroup} from './ranked_v2.mjs';
 import {verifyAccess,legacyProof,legacyBootstrap,createSession,sha256} from './online_auth.mjs';
 import {roomTurn} from './online_turn.mjs';
 import {importRows} from './online_migration.mjs';
@@ -39,7 +40,12 @@ export class OnlineCoordinator {
         if(row.n>maximum)throw new Error('RATE_LIMITED');
     }
     async user(request){return verifyAccess(bearer(request),this.env.AUTH_SECRET);}
-    async execute(user,op,args){
+    async execute(user,op,args,region=''){
+        const reason=this.core.banReason(user);
+        if(reason!==null){
+            if(op==='nickname_get')return {state:'banned',reason};
+            return {error:'ACCOUNT_BANNED',reason};
+        }
         if(op==='profile_checkout'){
             this.budget(user,op,3);
             if(!this.core.name(user)||
@@ -48,7 +54,7 @@ export class OnlineCoordinator {
             if (kofiEnabled(this.env)) return this.ctx.storage.transactionSync(()=>kofiCheckout(this.core,this.env,user));
             return profileCheckout(this.env,user);
         }
-        if(op!=='turn_credentials')return this.dispatch(user,op,args);
+        if(op!=='turn_credentials')return this.dispatch(user,op,args,region);
         const member=this.core.member(user);if(!member||member.generation!==args?.generation)throw new Error('NOT_A_MEMBER');
         const cached=this.core.one('SELECT body,expires FROM online_turn WHERE user_id=? AND generation=?',user,member.generation);
         if(cached&&cached.expires>Date.now()+120000)return JSON.parse(cached.body);
@@ -62,15 +68,14 @@ export class OnlineCoordinator {
         })().finally(()=>this.turnPending.delete(id));
         this.turnPending.set(id,pending);return pending;
     }
-    dispatch(user,op,args){
+    dispatch(user,op,args,region){
         if(ADMIT.has(op)&&disallowedClient(args?._client))throw new Error('CLIENT_NOT_ALLOWED');
         const committed=this.ctx.storage.transactionSync(()=>{
             this.budget(user,op,op==='signal'?300:op==='lease'||op==='get'?120:op==='profile_media_save'?8:60);
             if(ADMIT.has(op)&&this.core.one("SELECT value FROM online_meta WHERE key='admission'")?.value!=='open')throw new Error('MIGRATION_IN_PROGRESS');
             const minimum=this.core.one("SELECT value FROM online_meta WHERE key='minimum_client'")?.value;
             if(ADMIT.has(op)&&minimum&&(!clientAtLeast(args?._client?.version,minimum)||args?._client?.capability!==2))throw new Error('UPDATE_REQUIRED');
-            if(this.core.one("SELECT 1 n FROM online_legacy WHERE table_name='banned_users' AND json_extract(body,'$.user_id')=? LIMIT 1",user))throw new Error('ACCOUNT_UNAVAILABLE');
-            const reply=this.core.command(user,op,args);
+            const reply=this.core.command(user,op,args,region);
             if(op==='profile_card_get'||op==='profile_card_save'||op==='profile_media_save')
                 reply.checkout_available=kofiEnabled(this.env)||(profileCheckoutEnabled(this.env)&&!!this.env.STRIPE_PROFILE_RETURN_URL);
             return {reply,events:this.core.events};
@@ -144,6 +149,7 @@ export class OnlineCoordinator {
     async fetch(request){
         if(disallowedRequest(request))return json({error:'CLIENT_NOT_ALLOWED'},403);
         const url=new URL(request.url),path=url.pathname;
+        const region=regionGroup(request.cf?.continent);
         try{
             if(path.startsWith('/v5/profile/kofi/')){
                 if(!kofiEnabled(this.env))return json({error:'NOT_FOUND'},404);
@@ -174,6 +180,27 @@ export class OnlineCoordinator {
                 const releaseAdmin=this.env.RELEASE_ADMIN_SECRET&&safeEqual(bearer(request),this.env.RELEASE_ADMIN_SECRET);
                 if(!releaseAdmin&&(!this.env.ADMIN_SECRET||!safeEqual(bearer(request),this.env.ADMIN_SECRET)))return json({error:'AUTH_REQUIRED'},401);
                 const body=await readJson(request,1048576);
+                if(path==='/v5/admin/online-ban'&&request.method==='POST'){
+                    if(!this.env.ADMIN_SECRET||!safeEqual(bearer(request),this.env.ADMIN_SECRET))return json({error:'AUTH_REQUIRED'},401);
+                    if(body.state==='banned')return json(this.ctx.storage.transactionSync(()=>this.core.setBan(body)));
+                    if(body.state==='unbanned'){
+                        if(typeof body.user!=='string')throw new Error('BAD_ACCOUNT');
+                        this.core.run('DELETE FROM online_sanctions WHERE user_id=?',body.user);
+                        return json({state:'unbanned'});
+                    }
+                    throw new Error('BAD_REQUEST');
+                }
+                if(path==='/v5/admin/ranked-v2'&&request.method==='POST'){
+                    if(typeof body.enabled!=='boolean')throw new Error('BAD_REQUEST');
+                    this.ctx.storage.transactionSync(()=>{
+                        const active=this.core.one("SELECT value FROM online_meta WHERE key='ranked_v2'")?.value==='1';
+                        if(active!==body.enabled){
+                            this.core.run("INSERT INTO online_meta VALUES('ranked_v2',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",body.enabled?'1':'0');
+                            this.core.run("DELETE FROM online_queue WHERE wire LIKE 'ranked-v1:%'");
+                        }
+                    });
+                    return json({enabled:body.enabled,applies_to:'new_matches'});
+                }
                 if(path==='/v5/admin/profile-pass'&&request.method==='POST'){
                     if(!this.env.ADMIN_SECRET||!safeEqual(bearer(request),this.env.ADMIN_SECRET))
                         return json({error:'AUTH_REQUIRED'},401);
@@ -291,7 +318,7 @@ export class OnlineCoordinator {
                 if(request.headers.get('Upgrade')?.toLowerCase()!=='websocket')return json({error:'WEBSOCKET_REQUIRED'},426);
                 this.budget(request.headers.get('CF-Connecting-IP')||'local','ws',600);
                 const pair=new WebSocketPair(),client=pair[0],server=pair[1];
-                this.ctx.acceptWebSocket(server);server.serializeAttachment({user:null,expires:Date.now()+10000});
+                this.ctx.acceptWebSocket(server);server.serializeAttachment({user:null,expires:Date.now()+10000,region});
                 return new Response(null,{status:101,webSocket:client});
             }
             const user=await this.user(request);if(!user)return json({error:'AUTH_REQUIRED'},401);
@@ -311,7 +338,7 @@ export class OnlineCoordinator {
                 return json(await this.execute(user,body.op,body.args));
             }
             const body=await readJson(request);
-            if(path==='/v5/api'&&request.method==='POST')return json(await this.execute(user,body.op,body.args));
+            if(path==='/v5/api'&&request.method==='POST')return json(await this.execute(user,body.op,body.args,region));
             return json({error:'BAD_REQUEST'},400);
         }catch(e){const allowed=/^(AUTH_|BAD_|INVALID_|IMPORT|PROFILE_|MIGRATION_|NICKNAME_|NOT_|ROOM_|RATE_|ALREADY_|INCOMPATIBLE_|RANKED_|RESULT_|ACCOUNT_|UPDATE_|REPLAY_)/.test(e.message);
             return json({error:allowed?e.message:'SERVICE_UNAVAILABLE'},e.message==='AUTH_REQUIRED'?401:e.message==='RATE_LIMITED'?429:400);}
@@ -324,11 +351,11 @@ export class OnlineCoordinator {
             if(data.op==='authenticate'){
                 const user=await verifyAccess(data.access_token,this.env.AUTH_SECRET);if(!user){ws.close(1008,'Authentication required');return;}
                 // Re-accepting a socket is not supported: tag it via a serialized attachment and filter broadcasts.
-                ws.serializeAttachment({user,expires:Date.now()+900000});ws.send(JSON.stringify({event:'bt4.ready',body:{}}));return;
+                ws.serializeAttachment({user,expires:Date.now()+900000,region:session?.region??''});ws.send(JSON.stringify({event:'bt4.ready',body:{}}));return;
             }
             if(!session?.user||session.expires<Date.now()){ws.close(1008,'Authentication expired');return;}
             if(!Number.isSafeInteger(data.serial)||!Number.isInteger(data.consumer)||data.consumer<0||data.consumer>5)throw new Error('BAD_REQUEST');
-            const reply=await this.execute(session.user,data.op,data.args||{});
+            const reply=await this.execute(session.user,data.op,data.args||{},session.region);
             ws.send(JSON.stringify({event:'reply',serial:data.serial,consumer:data.consumer,body:reply}));
         }catch(e){try{ws.send(JSON.stringify({event:'reply',serial:data?.serial,consumer:data?.consumer,body:{error:/^[A-Z_]+$/.test(e.message)?e.message:'BAD_REQUEST'}}));}catch{}}
     }

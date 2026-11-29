@@ -93,6 +93,7 @@ def main(p,mac=False):
     (licenses/'curl.txt').write_text('curl license: https://curl.se/docs/copyright.html\n')
     p.take_fonts(out,licenses);p.take_tbo_art(out,licenses)
     p.take_jiren_voice(out)
+    p.take_title_event(out)
     p.take_goku_costumes(out)
     p.take_emote_audio(out)
     p.take_example_mods(out)

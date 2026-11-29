@@ -15029,6 +15029,7 @@ static const unsigned char kBattleEmote27[12676] =
     "\x13\x00\x15\x00\x18\x00\x20\x00\x24\x00\x27\x00\x2c\x00\x2e\x00\x2f\x00\x31\x00\x35\x00\x36\x00\x38\x00\x3b\x00\x42\x00\x44\x00"
     "\x47\x00\x00\x00";
 #include "battle_emote_celebrate_me.inc"
+#include "battle_emote_fbx.inc"
 
 static const struct { const unsigned char *data; s32 size; } kBattleEmotes[BTL_EMOTE_COUNT] = {
     { kBattleEmote01, sizeof(kBattleEmote01) },
@@ -15059,4 +15060,7 @@ static const struct { const unsigned char *data; s32 size; } kBattleEmotes[BTL_E
     { kBattleEmote26, sizeof(kBattleEmote26) },
     { kBattleEmote27, sizeof(kBattleEmote27) },
     { kBattleEmoteCelebrateMe, sizeof(kBattleEmoteCelebrateMe) },
+    { kBattleEmoteHeadSpinning, sizeof(kBattleEmoteHeadSpinning) },
+    { kBattleEmoteJazzDancing, sizeof(kBattleEmoteJazzDancing) },
+    { kBattleEmoteFlair, sizeof(kBattleEmoteFlair) },
 };

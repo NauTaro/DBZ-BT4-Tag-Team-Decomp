@@ -1033,6 +1033,49 @@ static const char *const kPracticeAndRoomsText[][3]={
     {"Pick four fighters and a stage to try these mechanics against the CPU.","Elige cuatro luchadores y un escenario para probar estas mec\u00e1nicas contra la CPU.","Escolha quatro lutadores e um cen\u00e1rio para testar essas mec\u00e2nicas contra a CPU."},
 };
 
+static const char *const kOnlineRulesText[][3]={
+    {"Online Rules","Reglas Online","Regras Online"},
+    {"Mute player","Mutear jugador","Silenciar jogador"},
+    {"Unmute player","Desmutear jugador","Reativar som do jogador"},
+    {"Player muted.","Jugador muteado.","Jogador silenciado."},
+    {"Player unmuted.","Jugador desmuteado.","Som do jogador reativado."},
+    {"Ranked match cancelled because the game could not maintain 60 FPS.","La partida clasificatoria se canceló porque el juego no pudo mantener 60 FPS.","A partida ranqueada foi cancelada porque o jogo não conseguiu manter 60 FPS."},
+    {"The Ranked rematch is no longer available.","La revancha de Clasificatorias ya no está disponible.","A revanche ranqueada não está mais disponível."},
+    {"ONLINE GAME RULES","REGLAS DEL JUEGO ONLINE","REGRAS DO JOGO ONLINE"},
+    {"No cheating.","Prohibido hacer trampas.","Proibido trapacear."},
+    {"Mods, trainers, hex editing, macros or modified saves in online play result in a permanent ban from online services.","Usar mods, trainers, edición hexadecimal, macros o partidas guardadas modificadas en partidas online conlleva un baneo permanente de los servicios online.","Usar mods, trainers, edição hexadecimal, macros ou saves modificados nas partidas online resulta em banimento permanente dos serviços online."},
+    {"No bug abuse.","Prohibido abusar de errores.","Proibido abusar de erros."},
+    {"Exploiting glitches for advantage is treated as cheating. Report bugs so they can be fixed.","Aprovechar errores para obtener ventaja se considera trampa. Repórtalos para que puedan corregirse.","Explorar falhas para obter vantagem é considerado trapaça. Denuncie os erros para que possam ser corrigidos."},
+    {"No connection manipulation.","Prohibido manipular la conexión.","Proibido manipular a conexão."},
+    {"Lag switching is prohibited and intentional disconnects count as losses.","Provocar lag intencionalmente está prohibido. Las desconexiones intencionales cuentan como derrotas.","É proibido provocar lag de propósito. Desconexões intencionais contam como derrotas."},
+    {"Fair play.","Juego limpio.","Jogo limpo."},
+    {"Win-trading, boosting and rank manipulation are prohibited.","Está prohibido pactar victorias, subir de rango con ayuda acordada o manipular la clasificación.","É proibido combinar vitórias, fazer boosting ou manipular a classificação."},
+    {"Respect opponents.","Respeta a tus oponentes.","Respeite seus adversários."},
+    {"Harassment through emotes, taunts or messages is handled under the same standards as the server.","El acoso mediante emotes, provocaciones o mensajes se sanciona según las mismas normas del servidor de Discord.","Assédio por emotes, provocações ou mensagens segue as mesmas regras do servidor do Discord."},
+    {"Appropriate identity.","Usa un nombre apropiado.","Use um nome apropriado."},
+    {"Player names must not contain offensive content or impersonate staff or other players.","Los nombres no pueden contener material ofensivo ni suplantar a moderadores u otros jugadores.","Nomes não podem conter conteúdo ofensivo nem se passar pela equipe ou por outros jogadores."},
+    {"One account per player.","Una cuenta por jugador.","Uma conta por jogador."},
+    {"Alternate accounts used for evasion or matchmaking abuse are prohibited.","Se prohíbe usar cuentas alternativas para evadir sanciones o abusar del matchmaking.","É proibido usar contas alternativas para burlar sanções ou abusar do pareamento."},
+    {"Enforcement.","Sanciones.","Sanções."},
+    {"Violations can result in a warning, mute, kick, suspension or ban, depending on severity. Cheating always results in a permanent ban.","Según la gravedad, una infracción puede resultar en advertencia, silencio, expulsión, suspensión o baneo. Hacer trampas siempre resulta en baneo permanente.","Dependendo da gravidade, uma infração pode resultar em aviso, silenciamento, expulsão, suspensão ou banimento. Trapaça sempre resulta em banimento permanente."},
+    {"Reports and questions: open a ticket or contact a staff member.","Para consultas o reportes, abre un ticket o contacta a un miembro del equipo.","Para dúvidas ou denúncias, abra um ticket ou contate um membro da equipe."},
+    {"Online access blocked","Acceso online bloqueado","Acesso online bloqueado"},
+    {"You have been banned for:","Has sido baneado por:","Você foi banido por:"},
+    {"No reason was recorded.","No se registró un motivo.","Nenhum motivo foi registrado."},
+    {"If you believe this was unfair, please contact the official DBZ BT4 Decomp Discord.","Si crees que fue una medida injusta, por favor dirígete al Discord oficial de DBZ BT4 Decomp.","Se você acredita que a medida foi injusta, entre em contato pelo Discord oficial do DBZ BT4 Decomp."},
+    {"Go to Discord","Ir al Discord","Ir ao Discord"},
+    {"Exit Online","Salir","Sair"},
+    {"Rating filter","Filtro de puntos","Filtro de pontuação"},
+    {"Similar points","Puntos similares","Pontuação similar"},
+    {"Higher points","Puntos más altos","Pontuação mais alta"},
+    {"No limit","Sin límite","Sem limite"},
+    {"Connection filter","Filtro de conexión","Filtro de conexão"},
+    {"My region","Mi región","Minha região"},
+    {"All regions","Todas las regiones","Todas as regiões"},
+    {"Search filters expand after 90 seconds.","Los filtros se amplían después de 90 segundos.","Os filtros são ampliados depois de 90 segundos."},
+    {"Points depend on both ratings. The top 10 gains at least 10 points per win. From 20 wins in a row, wins award double points.","Los puntos dependen de ambas puntuaciones. El top 10 gana al menos 10 puntos por victoria. A partir de 20 victorias seguidas, las victorias dan el doble de puntos.","Os pontos dependem das duas pontuações. O top 10 ganha ao menos 10 pontos por vitória. A partir de 20 vitórias seguidas, as vitórias rendem pontos em dobro."}
+};
+
 const char *PortOnline_Text(const char *text){
     unsigned i;int english=Port_GameProfileEnglish(),portuguese=Port_GameProfilePortuguese();
     /* Isolated render checks can exercise both UI catalogs with one test disc.
@@ -1042,6 +1085,8 @@ const char *PortOnline_Text(const char *text){
         portuguese=!strcmp(getenv("BT4_UI_LANGUAGE_TEST"),"pt");
     }
     if(!text||sRaw||english)return text;
+    for(i=0;i<sizeof(kOnlineRulesText)/sizeof(kOnlineRulesText[0]);i++)
+        if(!strcmp(text,kOnlineRulesText[i][0]))return kOnlineRulesText[i][portuguese?2:1];
     for(i=0;i<sizeof(kPracticeAndRoomsText)/sizeof(kPracticeAndRoomsText[0]);i++)
         if(!strcmp(text,kPracticeAndRoomsText[i][0]))return kPracticeAndRoomsText[i][portuguese?2:1];
     for(i=0;i<sizeof(kRankedText)/sizeof(kRankedText[0]);i++)

@@ -5,6 +5,8 @@
 #ifdef PORT
 extern void Port_MenuPage(int screen); /* port/src/gs_marker.c: widescreen menus */
 extern void Port_MenuFill(int on);
+extern void ChrView_AngleProbe(f32 yaw);
+extern void ChrView_MouthProbe(s32 shape);
 #endif
 
 CharRef *gCharRef = NULL; /* 0x3B4854 */
@@ -199,9 +201,17 @@ s32 CharRef_Run(s32 section) {
                 gCharRef->state = CHARREF_ST_VIEW_WAIT;
             }
             if (ChrView_IsVisible()) {
+                s32 angles = getenv("BT4_CHARREF_ANGLES_TEST") != NULL;
                 gCharRef->state = CHARREF_ST_VIEW;
-                if (++visible == 60 || visible == 90) {
-                    Port_TagUiCapture(visible == 60 ? 1 : 2);
+                if (angles && visible == 68)
+                    ChrView_AngleProbe(3.14159265f);
+                if (angles && visible == 100)
+                    ChrView_AngleProbe(2.09439510f);
+                if (getenv("BT4_CHARREF_MOUTH_TEST") && (visible == 57 || visible == 87)) {
+                    ChrView_MouthProbe(visible == 57 ? 1 : 3);
+                }
+                if (++visible == 60 || visible == 90 || (angles && visible == 120)) {
+                    Port_TagUiCapture(visible / 30 - 1);
                     printf("model viewer probe: chara=%s costume=%d visible=%d\n",
                             getenv("BT4_CHARREF_MODEL_TEST"), getenv("BT4_CHARREF_COSTUME_TEST") ? atoi(getenv("BT4_CHARREF_COSTUME_TEST")) : 0, visible);
                 }
