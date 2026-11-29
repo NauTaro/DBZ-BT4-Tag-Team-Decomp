@@ -217,6 +217,7 @@ int gPortTboTyping;
 static char sTboKeys[64];
 static unsigned sTboHead, sTboTail;
 static SDL_SpinLock sTboLock;
+static void zw_clipboard(void);
 static struct {
     float left, top, right, bottom;
     int active, clicked;
@@ -1159,6 +1160,7 @@ void PortInput_Fresh(void) {
    The controllers' and the keys' state the game's thread reads is then never more than a millisecond old. */
 void PortInput_Pump(void) {
     SDL_PumpEvents();
+    zw_clipboard();
 }
 
 /* BT3_LAG_LOG (plat_stub.c, Port_LagMark): how old a press is when the game first reads it. An event watch notes
@@ -1459,3 +1461,63 @@ int Port_PadRead(int socket, unsigned char *data) {
     set_emote_report(data, emote);
     return 18;
 }
+
+static char sZwClip[16384];
+static int sZwCopyDue, sZwPasteDue, sZwPasteReady;
+
+void PortZw_ClipCopy(const char *text) {
+    SDL_LockSpinlock(&sTboLock);
+    SDL_strlcpy(sZwClip, text != NULL ? text : "", sizeof(sZwClip));
+    sZwCopyDue = sZwClip[0] != '\0';
+    SDL_UnlockSpinlock(&sTboLock);
+}
+
+void PortZw_ClipAsk(void) {
+    SDL_LockSpinlock(&sTboLock);
+    sZwPasteDue = 1;
+    sZwPasteReady = 0;
+    SDL_UnlockSpinlock(&sTboLock);
+}
+
+/* The clipboard's text once it has been read (1), not yet (0). */
+int PortZw_ClipTake(char *out, int size) {
+    int ready;
+
+    SDL_LockSpinlock(&sTboLock);
+    ready = sZwPasteReady;
+    if (ready) {
+        SDL_strlcpy(out, sZwClip, (size_t)size);
+        sZwPasteReady = 0;
+    }
+    SDL_UnlockSpinlock(&sTboLock);
+    return ready;
+}
+
+static void zw_clipboard(void) {
+    static char text[sizeof(sZwClip)];
+    int copy, paste;
+
+    SDL_LockSpinlock(&sTboLock);
+    copy = sZwCopyDue;
+    paste = sZwPasteDue;
+    sZwCopyDue = sZwPasteDue = 0;
+    if (copy) {
+        memcpy(text, sZwClip, sizeof(text));
+    }
+    SDL_UnlockSpinlock(&sTboLock);
+    if (copy) {
+        SDL_SetClipboardText(text);
+    }
+    if (paste) {
+        char *clip = SDL_GetClipboardText();
+
+        SDL_LockSpinlock(&sTboLock);
+        SDL_strlcpy(sZwClip, clip != NULL ? clip : "", sizeof(sZwClip));
+        sZwPasteReady = 1;
+        SDL_UnlockSpinlock(&sTboLock);
+        SDL_free(clip);
+    }
+}
+
+void Port_TextMode(int on) { gPortTboTyping = on; }
+int Port_TextRead(void) { return PortTbo_TextRead(); }

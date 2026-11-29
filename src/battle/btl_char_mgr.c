@@ -403,6 +403,12 @@ void BtlChar_OnModelLoaded(BtlMgrChr *chr) {
     s32 healthBoost = 0;
 #endif
     const TagHealthRule *healthRule = TagBattle_HealthRule(chr->side);
+#ifdef PORT
+    extern s32 BtlZw_BalancedMember(void *fighter, s32 member);
+    extern s32 BtlZw_BalancedActive(void *fighter);
+    s32 balance = BtlZw_BalancedActive(chr);
+    s32 balancedHealth = BtlMember_GetActive(chr)->gauge.health;
+#endif
 
 #ifdef BT4_TAG_TEAM_EXPANDED
     TagFusion_BeforeModelLoaded(chr);
@@ -506,6 +512,13 @@ void BtlChar_OnModelLoaded(BtlMgrChr *chr) {
         other = BtlMember_Get(chr, chr->fusionMember);
         if (other != NULL) {
             og = &other->gauge;
+#ifdef PORT
+            if (balance || BtlZw_BalancedMember(chr, chr->fusionMember)) {
+                const s32 combinedMax = g->healthMax + og->healthMax;
+                balance = 1;
+                if (combinedMax > 0) balancedHealth = 40000.0f * (g->health + og->health) / combinedMax + 0.5f;
+            }
+#endif
             m->bonus[0] = BtlUtil_Clamp(m->bonus[0] + other->bonus[0], -20, 40);
             m->bonus[1] = BtlUtil_Clamp(m->bonus[1] + other->bonus[1], -20, 40);
             m->bonus[2] = BtlUtil_Clamp(m->bonus[2] + other->bonus[2], -20, 40);
@@ -542,6 +555,12 @@ void BtlChar_OnModelLoaded(BtlMgrChr *chr) {
         m->chara = chr->newChara;
         m->costume = chr->newCostume;
         g->unk20 = chr->new20;
+#ifdef PORT
+        if (balance || BtlZw_BalancedActive(chr)) {
+            g->healthMax = 40000;
+            g->health = BtlUtil_Clamp(balancedHealth, 0, 40000);
+        }
+#endif
         break;
     case 0x104:
     case 0x106:

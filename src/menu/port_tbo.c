@@ -3602,7 +3602,7 @@ static void Tb_DrawProfileText(void) {
    owner starts a match every copy goes into it from here, and comes back here when it ends (the game is put back to
    this moment: gs/state.c). */
 #define LB_ROWS LOBBY_CLASSIC_SLOTS
-#define LB_RULES 7
+#define LB_RULES 8
 #define LB_BTN LB_RULES /* The rule rows followed by two rows of buttons. */
 #define LB_POP_MEMBER 1
 #define LB_POP_LEAVE 2
@@ -3615,12 +3615,12 @@ static void Tb_DrawProfileText(void) {
 
 
 static char *sTbBattleName[5] = {"SINGLE BATTLE", "TEAM BATTLE", "DP BATTLE: 10 DP", "DP BATTLE: 15 DP", "DP BATTLE: 20 DP"};
-static char *sTbRuleName[LB_RULES] = {"Mode", "Battle", "Time Limit", "Game Speed", "Rollback", "Input Delay", "Beam Clash"};
+static char *sTbRuleName[LB_RULES] = {"Mode", "Battle", "Time Limit", "Game Speed", "Rollback", "Input Delay", "Beam Clash", "Balance Z Warriors"};
 /* The rule of the page's row i (the mode first, then the lobby's own in their order: LOBBY_RULE_). In Tournament
    the battle's row is the Entrants rule (a tournament's matches are single battles). */
 static s32 Tb_LbRule(s32 i) {
     return i == 0 ? LOBBY_RULE_MODE : i == 1 && sTbLv.mode ? LOBBY_RULE_ENTRANTS :
-        i == LB_RULES-1 ? LOBBY_RULE_BEAM_CLASH : i - 1;
+        i == 7 ? LOBBY_RULE_ZW_BALANCE : i == 6 ? LOBBY_RULE_BEAM_CLASH : i - 1;
 }
 
 static char *Tb_RuleName(s32 i) {
@@ -3630,7 +3630,7 @@ static char *Tb_RuleName(s32 i) {
 /* A rule row that cannot change now (the owner's): the entrants while a tournament is on. */
 static s32 Tb_RuleFixed(s32 i) {
     return (Tb_LbRule(i) == LOBBY_RULE_ENTRANTS && sTbLv.tour == 1) ||
-           (Tb_LbRule(i) == LOBBY_RULE_BEAM_CLASH && sTbLv.mode);
+           ((Tb_LbRule(i) == LOBBY_RULE_BEAM_CLASH || Tb_LbRule(i) == LOBBY_RULE_ZW_BALANCE) && sTbLv.mode);
 }
 /* What the lobby says, written by port/src/gs/net_lobby.c in English: here so that the translation file has them
    (a whole line is looked up where it is drawn; a line with a name in it is matched by its end, Tb_LobbyLine). */
@@ -3805,6 +3805,9 @@ static void Tb_RuleValue(char *out, s32 i) {
         break;
     case LOBBY_RULE_BEAM_CLASH:
         Ps_Copy(out, !v->mode && v->longBeamClash ? "Extended" : "Standard", 32);
+        break;
+    case LOBBY_RULE_ZW_BALANCE:
+        Ps_Copy(out, v->mode ? "Unavailable" : v->zwBalanceOff ? "Disabled" : "Enabled", 32);
         break;
     default:
         Tb_DelayText(out, v->delay - 1); /* (the lobby's 0 is automatic, else the frames + 1) */
@@ -4422,7 +4425,7 @@ static f32 Tb_LobbyRowY(s32 i) {
 }
 
 static f32 Tb_LobbyRuleY(s32 i) {
-    return 122.0f + 18.0f * (f32)i;
+    return 121.0f + 16.0f * (f32)i;
 }
 
 static void Tb_LobbyBtnBox(s32 k, f32 *x0, f32 *y0, f32 *x1, f32 *y1) {

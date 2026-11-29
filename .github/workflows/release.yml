@@ -51,7 +51,7 @@ jobs:
           project_match = re.search(r'^#define BT4_PROJECT_VERSION "([^"]+)"$', source, re.M)
           if project_match:
               project = project_match[1]
-              assert re.fullmatch(r'\d+\.\d+\.\d+\.\d+', project), 'Invalid BT4 project version'
+              assert re.fullmatch(r'\d+\.\d+\.\d+(?:\.\d+)?', project), 'Invalid BT4 project version'
               expected = project + ('-R' + suffix if revision else '')
               assert canonical == expected, 'BT4 project release identity is inconsistent'
               if revision == 0:

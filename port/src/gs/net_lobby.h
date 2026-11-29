@@ -125,11 +125,13 @@ typedef struct PortLobbyView {
     int entrants;               /* the player places: 2 in versus, up to LOBBY_TOUR in tournament */
     int entrantCount;           /* of them taken (a tournament started now has these) */
     int longBeamClash;
+    int zwBalanceOff;
 } PortLobbyView;
 
 enum { LOBBY_START = 1, LOBBY_BACK, LOBBY_LEAVE, LOBBY_KICK, LOBBY_MOVE, LOBBY_RULE, LOBBY_READY, LOBBY_OK,
        LOBBY_TOUR_NEW, LOBBY_TOUR_CALLOFF, LOBBY_TOUR_CHOOSE };
-enum { LOBBY_RULE_BATTLE = 0, LOBBY_RULE_TIME, LOBBY_RULE_SPEED, LOBBY_RULE_ROLLBACK, LOBBY_RULE_DELAY, LOBBY_RULE_MODE, LOBBY_RULE_ENTRANTS, LOBBY_RULE_BEAM_CLASH };
+enum { LOBBY_RULE_BATTLE = 0, LOBBY_RULE_TIME, LOBBY_RULE_SPEED, LOBBY_RULE_ROLLBACK, LOBBY_RULE_DELAY, LOBBY_RULE_MODE,
+       LOBBY_RULE_ENTRANTS, LOBBY_RULE_BEAM_CLASH, LOBBY_RULE_ZW_BALANCE };
 #define LOBBY_LONG_BEAM_CLASH (1u << 28)
 #define LOBBY_TOURNAMENT_RESULT (1u << 29)
 #define NET_RULE_RESTRICT_ITEMS (1u << 30)

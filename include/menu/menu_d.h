@@ -25,6 +25,7 @@ typedef struct MChrCell {
 #define MCHR_LOCKED 0xA2
 #define MCHR_CUSTOM 0xA3
 #define MCHR_EMPTY 0xA4
+#define MCHR_ZW 0x100 /* PC-only cell, past BT4's character IDs */
 #define MCHR_CELL_MAX 165
 #define MCHR_CUSTOM_MAX 14
 

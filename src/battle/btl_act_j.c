@@ -282,6 +282,11 @@ s32 BtlAct_QueueTransform(BtlActJChr *chr, s32 index) {
     s32 kind = BtlParam_GetSlotA4(chr, index);
     s32 unk24 = BtlParam_GetSlotA8(chr, index);
     s32 action;
+#ifdef PORT
+    extern s32 Port_FormSkin(void *param, s32 kind, s32 index);
+    extern void *BtlParam_Block(void *chr);
+    s32 skin = Port_FormSkin(BtlParam_Block(chr), 0, index);
+#endif
 #ifdef BT4_TAG_TEAM_EXPANDED
     s32 customOutfit = 0;
     s32 preserveDamage = 0;
@@ -333,13 +338,26 @@ s32 BtlAct_QueueTransform(BtlActJChr *chr, s32 index) {
     }
 #endif
     /* BT4 0x3BF0B4: per-source-costume target costume, four bytes per slot. */
+#ifdef PORT
+    if (skin >= 0) {
+        chr->form.costume = 8 + skin * 4;
+        chr->form.unk28 = chr->form.costume;
+        chr->form.variant = 0;
+    } else
+#endif
 #ifdef BT4_TAG_TEAM_EXPANDED
     if (!customOutfit)
 #endif
     {
         extern void *BtlChar_GetObj(BtlActJChr *chr);
         u8 *param = *(u8 **)((u8 *)BtlChar_GetObj(chr) + 0x91C);
-        s32 targetCostume = param[0xD4 + index * 4 + BtlMember_GetActive(chr)->costume];
+        s32 sourceCostume = BtlMember_GetActive(chr)->costume;
+#ifdef PORT
+        s32 targetCostume = param[0xD4 + index * 4 + (sourceCostume >= 8 ? (sourceCostume - 8) % 4 : sourceCostume)];
+        if (sourceCostume >= 8) chr->form.costume = targetCostume;
+#else
+        s32 targetCostume = param[0xD4 + index * 4 + sourceCostume];
+#endif
         chr->form.unk28 = targetCostume;
         if (unk24 >= 0x100) chr->form.unk24 = unk24 + targetCostume;
     }
@@ -402,6 +420,22 @@ s32 BtlAct_CanFuse(BtlActJChr *chr, s32 index, s32 needBlast, s32 needAllowed, s
     if (chara == 0xFF) {
         return 0;
     }
+#ifdef PORT
+    {
+        extern s32 Port_WarriorFusionPartner(void *, s32);
+        extern void *BtlParam_Block(void *);
+        extern s32 BtlMember_FindFusionPartner(BtlActJChr *, s32, s32);
+        extern s32 BtlMember_HasKi(BtlActJChr *, s32);
+        s32 skin = Port_WarriorFusionPartner(BtlParam_Block(chr), index);
+        if (skin >= -1) {
+            if (needBlast && !BtlMember_HasKi(chr, cost / 5)) return 0;
+            member = BtlMember_FindFusionPartner(chr, BtlParam_GetUnkBA(chr, index, 0), skin);
+            if (member < 0) return 0;
+            if (partner != NULL) *partner = member;
+            return 1;
+        }
+    }
+#endif
     if (!BattleSide_IsCharaUsable(chr->player, chara)) {
         return 0;
     }
@@ -469,6 +503,16 @@ s32 BtlAct_QueueFusion(BtlActJChr *chr, s32 index, s32 partner) {
     s32 unk24 = BtlParam_GetUnkB7(chr, index);
     s32 i;
     s32 action;
+#ifdef PORT
+    extern s32 Port_WarriorFusionPartner(void *, s32), Port_FormSkin(void *, s32, s32);
+    extern void *BtlParam_Block(void *);
+    void *param = BtlParam_Block(chr);
+    s32 warrior = Port_WarriorFusionPartner(param, index) >= -1;
+    if (warrior) {
+        if (!BtlAct_CanFuse(chr, index, 1, 0, &partner)) return 0;
+        cost = -1 - cost / 5;
+    }
+#endif
 
     if (partner < 0) {
         i = 0;
@@ -490,6 +534,16 @@ s32 BtlAct_QueueFusion(BtlActJChr *chr, s32 index, s32 partner) {
     chr->form.costume = 0;
     chr->form.partner = partner;
     chr->form.unk28 = BtlMember_Get(chr, partner)->costume;
+#ifdef PORT
+    {
+        s32 skin = Port_FormSkin(param, 1, index);
+        if (skin >= 0) chr->form.costume = 8 + skin * 4;
+        if (warrior) {
+            chr->form.unk24 = BtlMember_Get(chr, partner)->chara;
+            chr->form.unk30 = BtlMember_GetGauge(chr, partner)->variant;
+        }
+    }
+#endif
     chr->form.variant = BtlMember_GetActiveGauge(chr)->variant;
     chr->form.animChara = chara;
     chr->form.unk1C = chara;

@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include "bt4_goku_costumes.h"
 #include <stdio.h>
+#include "port_asset_bank.h"
 #include <stdlib.h>
 #include <string.h>
 #include "plat_stages.h"
@@ -37,6 +38,7 @@ char gPortMoviePath[512]; /* host path of the movie file opened last */
 int Port_FilePath(int ptid, int flid, const char *fname, char *out, int size);
 extern void *Port_LowAlloc(size_t size); /* plat_mem.c */
 extern void Port_LowFree(void *addr);
+extern const char *Port_ModRedirect(const char *rel); /* plat_mods.c */
 
 static const char *root(void) {
     const char *r = getenv("BT3_DATA");
@@ -136,9 +138,7 @@ int Port_FilePath(int ptid, int flid, const char *fname, char *out, int size) {
         snprintf(out, (size_t)size, "%s/%s", root(), rel);
         fp = fopen(out, "rb");
     }
-    if (fp == NULL) {
-        return 0;
-    }
+    if (fp == NULL) return Port_BankSize(out) >= 0;
     fclose(fp);
     return 1;
 }

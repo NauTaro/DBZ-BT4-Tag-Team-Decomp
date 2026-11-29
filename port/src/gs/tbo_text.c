@@ -18,12 +18,14 @@
 #include "menu_translation.h" /* the online menus' lines in the chosen language */
 #include "../../../include/menu/tbo_art.h"
 #include <SDL3/SDL.h>
+#include "zw_language.h"
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
 extern unsigned gGsFrame;
+extern const char *PortZw_Translate(const char *text);
 #define TEXT_MAX 128
 #define IDLE_MS 1000 /* a line not asked for that long gives its place to another */
 
@@ -40,10 +42,12 @@ typedef struct {
 static TboLine sLines[TBO_TEXT_SLOTS];
 static uint32_t sVersion;
 static pthread_mutex_t sLock = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t *sPic, sPicW, sPicH, sPicVersion;
 unsigned PortTbo_TextGeneration(void){return MenuText_LineGeneration();}
 
 /* The size the letters are drawn at, by kind (capitals, in pixels: the screens show them smaller, from smaller
    copies), and the outline's thickness: as the letter sheet had it, about a 16th of the capitals. */
+static int line_font(int kind) { return kind == 3 ? 1 : kind; }
 static int line_cap(int kind) { return kind == 0 ? 80 : 48; }
 static int line_outline(int kind) { return kind == 0 ? 3 : 2; }
 /* Keep the fill and outline on aligned, power-of-two rows. Otherwise their
@@ -56,37 +60,40 @@ static int line_measure(TboLine *l, uint32_t generation) {
     if (sVersion == 0) {
         l->version = sVersion = 1;
     }
-    if (l->kind == 2) {
+    if (l->kind == 2 || l->kind == 4) {
         l->outline = 0;
-        l->advance = MenuText_HeadingMeasure(l->text, &l->cap, &l->w, &l->h, &l->base, &l->pad);
+        l->advance = MenuText_HeadingMeasure( l->text, &l->cap, &l->w, &l->h, &l->base, &l->pad);
         return l->advance > 0;
     }
     l->cap = line_cap(l->kind);
     l->outline = line_outline(l->kind);
     l->pad = l->outline + 2;
-    l->advance = MenuText_LineMeasure(l->kind, l->text, l->cap, l->pad, &l->w, &l->h, &l->base);
+    l->advance = MenuText_LineMeasure(line_font(l->kind), l->text, l->cap, l->pad, &l->w, &l->h, &l->base);
     return l->advance > 0;
 }
 
 /* The number of a line (TBO_TEXT_BASE and on), -1 if it cannot be written (no font, no text, no room). */
+static const char *text_resolve(const char *text, int translate) {
+    const char *result;
+
+    if (!text || !translate) return text;
+    if (PortZw_LanguageActive()) return PortZw_Translate(text);
+    text = PortOnline_Text(text);
+    result = MenuTranslation_Line(text);
+    return result ? result : text;
+}
+
 static int text_id(const char *text, int kind, int translate) {
-    if(translate)text=PortOnline_Text(text);
+    text = text_resolve(text, translate);
     uint32_t generation = MenuText_LineGeneration();
     uint64_t now = SDL_GetTicks();
     int i, spare = -1, id = -1;
 
-    if (text == NULL || text[0] == '\0' || kind < 0 || kind > 2) {
+    if (text == NULL || text[0] == '\0' || kind < 0 || kind > 4) {
         return -1;
     }
-    {   /* a line of the menu in the chosen language (translations/port/<language>.json; as it is without one), here
-           where each is drawn and measured, so the two always agree */
-        const char *t = translate ? MenuTranslation_Line(text) : NULL;
-        if (t != NULL) {
-            text = t;
-        }
-    }
     pthread_mutex_lock(&sLock);
-    for (i = 0; i < TBO_TEXT_SLOTS; i++) {
+    for (i = 0; i < (TBO_TEXT_SLOTS - 1); i++) {
         TboLine *l = &sLines[i];
         if (l->version != 0 && l->kind == kind && strncmp(l->text, text, TEXT_MAX - 1) == 0) {
             l->askedMs = now; l->askedFrame = gGsFrame;
@@ -100,7 +107,7 @@ static int text_id(const char *text, int kind, int translate) {
             spare = i;
         }
     }
-    if (i == TBO_TEXT_SLOTS && spare >= 0) {
+    if (i == TBO_TEXT_SLOTS - 1 && spare >= 0) {
         TboLine *l = &sLines[spare];
         SDL_strlcpy(l->text, text, sizeof(l->text));
         l->kind = kind;
@@ -118,19 +125,13 @@ int PortTbo_TextIdLiteral(const char *text,int kind){return text_id(text,kind,0)
 /* How far the pen goes for a line, in thousandths of its capitals' height, without keeping it (for laying out:
    where to break a line). 0 without a font. */
 static int text_measure(const char *text, int kind, int translate) {
-    if(translate)text=PortOnline_Text(text);
+    text = text_resolve(text, translate);
     int w, h, base, cap, adv;
-    if (text == NULL || text[0] == '\0' || kind < 0 || kind > 1) {
+    if (text == NULL || text[0] == '\0' || kind < 0 || kind > 3 || kind == 2) {
         return 0;
     }
-    {
-        const char *t = translate ? MenuTranslation_Line(text) : NULL;
-        if (t != NULL) {
-            text = t;
-        }
-    }
     cap = line_cap(kind);
-    adv = MenuText_LineMeasure(kind, text, cap, 0, &w, &h, &base);
+    adv = MenuText_LineMeasure(line_font(kind), text, cap, line_outline(kind) + 2, &w, &h, &base);
     return (int)((int64_t)adv * 1000 / cap);
 }
 int PortTbo_TextMeasure(const char *text,int kind){return text_measure(text,kind,1);}
@@ -144,7 +145,7 @@ int PortTbo_TextInfo(int id, int what) {
     pthread_mutex_lock(&sLock);
     if (id >= TBO_TEXT_BASE && id < TBO_TEXT_BASE + TBO_TEXT_SLOTS) {
         const TboLine *l = &sLines[id - TBO_TEXT_BASE];
-        v = what == 0 ? l->advance : what == 1 ? (l->kind==2?l->w:line_extent(l->w)) : what == 2 ? (l->kind==2?l->h:line_extent(l->h)) : what == 3 ? l->base : what == 4 ? l->pad : 0;
+        v = what == 0 ? l->advance : what == 1 ? ((l->kind==2 || l->kind==4)?l->w:line_extent(l->w)) : what == 2 ? ((l->kind==2 || l->kind==4)?l->h:line_extent(l->h)) : what == 3 ? l->base : what == 4 ? l->pad : 0;
         r = l->cap > 0 ? (int)((int64_t)v * 1000 / l->cap) : 0;
     }
     pthread_mutex_unlock(&sLock);
@@ -155,7 +156,9 @@ int PortTbo_TextInfo(int id, int what) {
 uint32_t TboText_Version(uint32_t id) {
     uint32_t r = 0;
     pthread_mutex_lock(&sLock);
-    if (id >= TBO_TEXT_BASE && id < TBO_TEXT_BASE + TBO_TEXT_SLOTS) {
+    if (id == TBO_PICTURE) {
+        r = sPicVersion;
+    } else if (id >= TBO_TEXT_BASE && id < TBO_TEXT_BASE + TBO_TEXT_SLOTS) {
         r = sLines[id - TBO_TEXT_BASE].version;
     }
     pthread_mutex_unlock(&sLock);
@@ -175,13 +178,25 @@ uint32_t *TboText_Pixels(uint32_t id, uint32_t *version, uint32_t *w, uint32_t *
         return NULL;
     }
     pthread_mutex_lock(&sLock);
+    if (id == TBO_PICTURE) { /* (the game's picture: a copy) */
+        uint32_t *p = NULL;
+
+        *version = sPicVersion;
+        if (sPic != NULL && (p = malloc((size_t)sPicW * sPicH * 4)) != NULL) {
+            memcpy(p, sPic, (size_t)sPicW * sPicH * 4);
+            *w = sPicW;
+            *h = sPicH;
+        }
+        pthread_mutex_unlock(&sLock);
+        return p;
+    }
     l = sLines[id - TBO_TEXT_BASE];
     pthread_mutex_unlock(&sLock);
     *version = l.version;
     if (l.version == 0 || l.advance <= 0) {
         return NULL;
     }
-    if (l.kind == 2) {
+    if (l.kind == 2 || l.kind == 4) {
         px = (uint32_t *)(void *)MenuText_HeadingRender(l.text, &lw, &lh);
         if (px != NULL && (lw != l.w || lh != l.h)) {
             free(px);
@@ -191,7 +206,7 @@ uint32_t *TboText_Pixels(uint32_t id, uint32_t *version, uint32_t *w, uint32_t *
         *h = (uint32_t)lh;
         return px;
     }
-    cov = MenuText_LineRender(l.kind, l.text, l.cap, l.pad, &lw, &lh, &lb);
+    cov = MenuText_LineRender(line_font(l.kind), l.text, l.cap, l.pad, &lw, &lh, &lb);
     if (cov == NULL) {
         return NULL;
     }
@@ -235,3 +250,22 @@ uint32_t *TboText_Pixels(uint32_t id, uint32_t *version, uint32_t *w, uint32_t *
     *h = (uint32_t)th * 2;
     return px;
 }
+
+int PortTbo_SetPicture(const unsigned int *rgba, int w, int h) {
+    uint32_t *p = w > 0 && h > 0 && w <= 2048 && h <= 2048 ? malloc((size_t)w * h * 4) : NULL;
+
+    if (p == NULL) {
+        return 0;
+    }
+    memcpy(p, rgba, (size_t)w * h * 4);
+    pthread_mutex_lock(&sLock);
+    free(sPic);
+    sPic = p;
+    sPicW = (uint32_t)w;
+    sPicH = (uint32_t)h;
+    sPicVersion++;
+    pthread_mutex_unlock(&sLock);
+    return 1;
+}
+
+/* The version of a line's place (0: nothing there). */

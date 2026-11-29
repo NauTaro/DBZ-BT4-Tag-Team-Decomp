@@ -1,6 +1,7 @@
 /* Isolated native fixtures. Never enabled without the private render-test flag. */
 static s32 sFusionTestTick,sFusionTestFailed,sFusionTestStarted,sFusionTestPlayable,sFusionTestIndex=-1;
-static s32 sFusionTestCase,sFusionTestAt,sFusionTestSaved,sFusionTestInjected,sFusionTestClash;
+static s32 sFusionTestCase,sFusionTestAt,sFusionTestSaved,sFusionTestInjected,sFusionTestClash,sFusionTestPeer=-1;
+static s32 sFusionTestPad,sFusionTestPeerPad,sFusionTestChara,sFusionTestPeerChara;
 static s32 sCpuTestActor=-1,sCpuTestAlly=-1,sCpuTestInvites,sCpuTestPausing,sCpuTestCaptured;
 static s32 fusion_test_on(void){return getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_FUSION_TEST")&&BtlSeq_IsFighting();}
 static s32 fusion_test_allows_cpu(void){
@@ -82,26 +83,32 @@ static void fusion_test_pads(void){
         extern void BtlChar_Place(BtlMgrChr *,f32 *,f32 *,s32);
         extern s32 BtlStage_GetStartPlace(s32,f32 *,f32 *,s32),BtlStage_FindZoneNear(s32,f32 *);
         f32 p[4],r[4];
+        sFusionTestPeer=-1;
+        for(i=1;i<TagBattle_Count();++i)if(TagBattle_Allied(0,i)){sFusionTestPeer=i;break;}
+        if(sFusionTestPeer<0){fusion_check("allied_peer_present",0);fprintf(stderr,"tag fusion result: FAIL\n");exit(2);}
+        sFusionTestPad=BtlChar_Get(0)->pad;sFusionTestPeerPad=BtlChar_Get(sFusionTestPeer)->pad;
+        sFusionTestChara=BtlMember_GetActive(BtlChar_Get(0))->chara;
+        sFusionTestPeerChara=BtlMember_GetActive(BtlChar_Get(sFusionTestPeer))->chara;
         for(i=0;i<TagBattle_Count();++i){BtlMgrChr *c=BtlChar_Get(i);BtlMgrGauge *g=&BtlMember_GetActive(c)->gauge;
             g->healthMax=i==0?40000:60000;g->health=i==0?25000:35000;
             if(sFusionTestCase==10){g->healthMax*=100;g->health*=100;}
             g->ki=65000;g->blast=g->blastMax=500000;c->unk1300=1;
             BtlAct_ClearQueue(c);BtlAct_Request(c,0xB);
-            BtlStage_GetStartPlace(TagBattle_Allied(0,i)?0:1,p,r,0);if(i==1){p[0]+=25;}
+            BtlStage_GetStartPlace(TagBattle_Allied(0,i)?0:1,p,r,0);if(i==sFusionTestPeer){p[0]+=25;}
             BtlChar_Place(c,p,r,BtlStage_FindZoneNear(-1,p));
         }
-        if(sFusionTestCase==15){Battle_GetSetup()->sides[1].control=2;BtlChar_Get(1)->injectOn=1;}
+        if(sFusionTestCase==15&&sFusionTestPeer>=0){Battle_GetSetup()->sides[TagBattle_Team(sFusionTestPeer)].control=2;BtlChar_Get(sFusionTestPeer)->injectOn=1;}
     }
     if(sFusionTestTick==30){
         extern s32 BtlParam_GetUnkBA(BtlMgrChr *,s32,s32);
         for(i=0;i<3;++i){
-            fprintf(stderr,"tag fusion fixture: actor=0 index=%d result=%d sequence=%d cost=%d compatible=%d partners=",i,BtlParam_GetUnkB4(BtlChar_Get(0),i),BtlParam_GetUnkB1(BtlChar_Get(0),i),BtlParam_GetCostAE(BtlChar_Get(0),i),fusion_compatible(0,1,i));
+            fprintf(stderr,"tag fusion fixture: actor=0 peer=%d index=%d result=%d sequence=%d cost=%d compatible=%d partners=",sFusionTestPeer,i,BtlParam_GetUnkB4(BtlChar_Get(0),i),BtlParam_GetUnkB1(BtlChar_Get(0),i),BtlParam_GetCostAE(BtlChar_Get(0),i),sFusionTestPeer>=0&&fusion_compatible(0,sFusionTestPeer,i));
             for(j=0;j<4;++j)fprintf(stderr,"%d,",BtlParam_GetUnkBA(BtlChar_Get(0),i,j));fprintf(stderr,"\n");
-            if(fusion_compatible(0,1,i)&&(sFusionTestIndex<0||BtlParam_GetUnkB1(BtlChar_Get(0),i)==1))sFusionTestIndex=i;
+            if(sFusionTestPeer>=0&&fusion_compatible(0,sFusionTestPeer,i)&&(sFusionTestIndex<0||BtlParam_GetUnkB1(BtlChar_Get(0),i)==1))sFusionTestIndex=i;
         }
         fusion_check("native_compatible_pair",sFusionTestIndex>=0);
         if(sFusionTestCase==5||sFusionTestCase==12)sFusionTestIndex=0;
-        if(sFusionTestCase==3){extern void BtlChar_Place(BtlMgrChr *,f32 *,f32 *,s32);extern s32 BtlStage_FindZoneNear(s32,f32 *);f32 p[4],r[4]={0,0,0,0};BtlCharApi_GetBasePos(BattleSide_GetObjId(1),p);p[0]+=500;BtlChar_Place(BtlChar_Get(1),p,r,BtlStage_FindZoneNear(-1,p));}
+        if(sFusionTestCase==3&&sFusionTestPeer>=0){extern void BtlChar_Place(BtlMgrChr *,f32 *,f32 *,s32);extern s32 BtlStage_FindZoneNear(s32,f32 *);f32 p[4],r[4]={0,0,0,0};BtlCharApi_GetBasePos(BattleSide_GetObjId(sFusionTestPeer),p);p[0]+=500;BtlChar_Place(BtlChar_Get(sFusionTestPeer),p,r,BtlStage_FindZoneNear(-1,p));}
         if(sFusionTestCase==4)BtlMember_GetActive(BtlChar_Get(0))->gauge.blast=0;
         for(i=1;i<atoi(getenv("BT4_TAG_FUSION_TEST"));++i)BtlChar_Rand();
         if(sFusionTestIndex>=0&&sFusionTestCase!=14)TagFusion_Request(0,sFusionTestIndex);
@@ -110,7 +117,7 @@ static void fusion_test_pads(void){
             fusion_check("second_native_pair_invited",sFusion[2].state==F_INVITE);
         }
     }
-    if(sFusionTestTick==50&&sFusion[1].state==F_INVITE&&sFusionTestCase!=2){gPad[1].held=gPad[1].pressed=PAD_R3;}
+    if(sFusionTestTick==50&&sFusionTestPeer>=0&&sFusion[sFusionTestPeer].state==F_INVITE&&sFusionTestCase!=2&&BattleSide_GetControl(sFusionTestPeer)==BTL_CONTROL_PAD){Pad *pad=&gPad[BtlChar_Get(sFusionTestPeer)->pad];pad->held=pad->pressed=PAD_R3;}
     if(sFusionTestCase==14&&sFusionTestTick>=40&&sFusionTestTick<=54){gPad[0].held=PAD_R3|PAD_RIGHT;gPad[0].gameHeld=PADG_R3|PADG_RIGHT;}
     if(sFusionTestCase==14&&sFusionTestTick==80){gPad[1].held=gPad[1].pressed=PAD_R3;}
     if(sFusionTestPlayable&&sFusionTestCase==8&&sFusionTestTick==sFusionTestAt+20){
@@ -128,21 +135,21 @@ static void fusion_test_pads(void){
         if(sFusionTestTick==sFusionTestAt+20){sFusionTestSaved=sFusion[0].ticks;TagFusion_TestPause(1);}
         if(sFusionTestTick==sFusionTestAt+50){fusion_check("pause_freezes_fusion_timer",sFusion[0].ticks==sFusionTestSaved);TagFusion_TestPause(0);}
     }
-    if(sFusionTestTick%120==0){BtlMgrChr *c=BtlChar_Get(0);fprintf(stderr,"tag fusion fixture: tick=%d state=%d,%d action=%X char=%d hp=%d max=%d\n",sFusionTestTick,sFusion[0].state,sFusion[1].state,c->action,BtlMember_GetActive(c)->chara,BtlMember_GetActive(c)->gauge.health,BtlMember_GetActive(c)->gauge.healthMax);}
+    if(sFusionTestTick%120==0){BtlMgrChr *c=BtlChar_Get(0);fprintf(stderr,"tag fusion fixture: tick=%d state=%d,%d action=%X char=%d hp=%d max=%d\n",sFusionTestTick,sFusion[0].state,sFusionTestPeer>=0?sFusion[sFusionTestPeer].state:-1,c->action,BtlMember_GetActive(c)->chara,BtlMember_GetActive(c)->gauge.health,BtlMember_GetActive(c)->gauge.healthMax);}
     if(sFusionTestTick>1100){
-        if(sFusionTestCase>=2&&sFusionTestCase<=4)fusion_check("no_unconsented_or_invalid_fusion",!sFusionTestStarted&&!sFusion[0].state&&!sFusion[1].state);
+        if(sFusionTestCase>=2&&sFusionTestCase<=4)fusion_check("no_unconsented_or_invalid_fusion",!sFusionTestStarted&&!sFusion[0].state&&(sFusionTestPeer<0||!sFusion[sFusionTestPeer].state));
         else{
             fusion_check("native_playable",sFusionTestPlayable);
             {
-                BtlMgrChr *a=BtlChar_Get(0),*b=BtlChar_Get(1);BtlMgrGauge *x=&BtlMember_GetActive(a)->gauge,*y=&BtlMember_GetActive(b)->gauge;
+                BtlMgrChr *a=BtlChar_Get(0),*b=BtlChar_Get(sFusionTestPeer);BtlMgrGauge *x=&BtlMember_GetActive(a)->gauge,*y=&BtlMember_GetActive(b)->gauge;
                 s32 scale=sFusionTestCase==10?100:1;
-                fusion_check("separation_finished",!sFusion[0].state&&!sFusion[1].state);
-                fusion_check("both_original_slots_and_controllers",a->pad==0&&b->pad==1&&a->memberCount==1&&b->memberCount==1);
+                fusion_check("separation_finished",!sFusion[0].state&&(sFusionTestPeer<0||!sFusion[sFusionTestPeer].state));
+                fusion_check("both_original_slots_and_controllers",a->pad==sFusionTestPad&&b->pad==sFusionTestPeerPad&&a->memberCount==1&&b->memberCount==1);
                 fusion_check("separation_health_distribution",x->health==(sFusionTestCase==17?0:sFusionTestCase==6?13000:sFusionTestCase==7?33000:25000)*scale&&y->health==(sFusionTestCase==17?0:sFusionTestCase==6?17000:sFusionTestCase==7?47000:35000)*scale);
                 fusion_check("both_visible_and_vulnerable",!BtlChar_TestFlag(a,0xB)&&!BtlChar_TestFlag(b,0xB)&&!BtlChar_TestFlag(b,0x42));
             }
             if(sFusionTestCase==8)fusion_check("both_clash_inputs_tested",sFusionTestClash);
-            if(sFusionTestCase==15)fusion_check("cpu_partner_control_restored",BattleSide_GetControl(1)==2&&BtlChar_Get(1)->injectOn==1);
+            if(sFusionTestCase==15&&sFusionTestPeer>=0)fusion_check("cpu_partner_control_restored",BattleSide_GetControl(sFusionTestPeer)==2&&BtlChar_Get(sFusionTestPeer)->injectOn==1);
             if(sFusionTestCase==16)fusion_check("both_fusions_completed_and_separated",!sFusion[2].state&&!sFusion[3].state&&BtlMember_GetActive(BtlChar_Get(2))->chara==46&&BtlMember_GetActive(BtlChar_Get(3))->chara==44);
         }
         fprintf(stderr,"tag fusion result: %s\n",sFusionTestFailed?"FAIL":"PASS");exit(sFusionTestFailed?2:0);
@@ -206,7 +213,7 @@ static void fusion_test_cpu_after(void){
 static void fusion_test_after(void){
     if(!fusion_test_on())return;
     if(sFusionTestCase>=30){fusion_test_cpu_after();return;}
-    if(!sFusionTestStarted&&sFusion[0].state==F_NATIVE){sFusionTestStarted=1;fusion_check("ally_reserved_without_revival",TagFusion_Absent(1));}
+    if(!sFusionTestStarted&&sFusion[0].state==F_NATIVE){sFusionTestStarted=1;fusion_check("ally_reserved_without_revival",sFusionTestPeer>=0&&TagFusion_Absent(sFusionTestPeer));}
     if(!sFusionTestPlayable&&sFusion[0].state==F_FUSED){
         BtlMgrChr *c=BtlChar_Get(0);BtlMgrGauge *g=&BtlMember_GetActive(c)->gauge;
         s32 scale=sFusionTestCase==10?100:1;
@@ -215,9 +222,11 @@ static void fusion_test_after(void){
         fusion_check("native_fusion_cost_paid_once",g->blast>=sFusion[0].blast&&g->blast<=sFusion[0].blast+3000);
         fusion_check("no_ki_refill",g->ki<g->kiMax&&g->ki>=sFusion[0].ki&&g->ki<=sFusion[0].ki+10000);
         fusion_check("one_native_member",c->memberCount==1);
-        fusion_check("no_friendly_collision",!TagBattle_CanInteract(1,2));
-        fusion_check("partner_watches_fusion",TagFusion_ViewActor(1)==0);
-        fusion_check("random_controller_has_native_pad",c->pad==(sFusion[0].controller==0?0:1)&&BtlChar_Get(1)->pad==(c->pad^1));
+        fusion_check("no_friendly_collision",sFusionTestPeer>=0&&!TagBattle_CanInteract(0,sFusionTestPeer));
+        fusion_check("partner_watches_fusion",sFusionTestPeer>=0&&TagFusion_ViewActor(sFusionTestPeer)==0);
+        fusion_check("random_controller_has_native_pad",sFusionTestPeer>=0&&
+            ((sFusion[0].controller==0&&c->pad==sFusionTestPad&&BtlChar_Get(sFusionTestPeer)->pad==sFusionTestPeerPad)||
+             (sFusion[0].controller==sFusionTestPeer&&c->pad==sFusionTestPeerPad&&BtlChar_Get(sFusionTestPeer)->pad==sFusionTestPad)));
         if(atoi(getenv("BT4_TAG_FUSION_TEST"))==28)fusion_check("partner_wins_the_random_draw",sFusion[0].controller==1&&c->pad==1);
     }
     if(sFusionTestPlayable&&!sFusionTestInjected&&sFusionTestTick>=sFusionTestAt+10){
@@ -228,7 +237,7 @@ static void fusion_test_after(void){
         if(sFusionTestCase==17)BtlMember_Damage(BtlChar_Get(0),60000,0x1FB);
     }
     if(sFusionTestPlayable&&sFusionTestCase==8&&sFusionTestTick==sFusionTestAt+20){
-        BtlMgrChr *a=BtlChar_Get(0),*b=BtlChar_Get(1);s32 old=a->action;
+        BtlMgrChr *a=BtlChar_Get(0),*b=BtlChar_Get(sFusionTestPeer);s32 old=a->action;
         a->action=0x130;fusion_check("spectator_beam_input_accepted",TagFusion_ClashExtra(0,0x50));
         fusion_check("controlling_player_beam_input_accepted",BtlInput_TestAction(a,0x50,1));
         a->action=0xFA;fusion_check("spectator_melee_input_accepted",TagFusion_ClashExtra(0,0x4F));
@@ -246,7 +255,7 @@ void TagFusion_TestAfterFrame(void){
     if(!fusion_test_on()||sFusionTestCase!=12||!sFusionTestPlayable||sFusionTestTick!=sFusionTestAt+30)return;
     extern s32 Battle_Restart(void);
     Battle_Restart();
-    fusion_check("rematch_clears_fusion_and_pad_ownership",!sFusion[0].state&&!sFusion[1].state&&BtlChar_Get(0)->pad==0&&BtlChar_Get(1)->pad==1);
-    fusion_check("rematch_restores_both_fighters",BtlMember_GetActive(BtlChar_Get(0))->chara==3&&BtlMember_GetActive(BtlChar_Get(1))->chara==31&&BtlMember_GetActive(BtlChar_Get(1))->gauge.health>0);
+    fusion_check("rematch_clears_fusion_and_pad_ownership",sFusionTestPeer>=0&&!sFusion[0].state&&!sFusion[sFusionTestPeer].state&&BtlChar_Get(0)->pad==sFusionTestPad&&BtlChar_Get(sFusionTestPeer)->pad==sFusionTestPeerPad);
+    fusion_check("rematch_restores_both_fighters",sFusionTestPeer>=0&&BtlMember_GetActive(BtlChar_Get(0))->chara==sFusionTestChara&&BtlMember_GetActive(BtlChar_Get(sFusionTestPeer))->chara==sFusionTestPeerChara&&BtlMember_GetActive(BtlChar_Get(sFusionTestPeer))->gauge.health>0);
     fprintf(stderr,"tag fusion result: %s\n",sFusionTestFailed?"FAIL":"PASS");exit(sFusionTestFailed?2:0);
 }

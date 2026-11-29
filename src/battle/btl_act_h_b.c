@@ -105,6 +105,28 @@ s32 BtlAct_Throw(BtlActHChr *chr, s32 phase) {
  * action queue is filled from the reaction and the queued action starts. When flag 0x23 drops the fighter is released
  * (BtlActThrow_SetReleaseHeading).
  */
+#ifdef PORT
+extern s32 BtlStage_ProbeGround(s32 zone, Vec4 *position, void *hit);
+extern s32 BtlChar_GetCount(void);
+
+static void BtlActThrow_RecoverCustomFloor(BtlActHChr *chr) {
+    const s32 opponent = BtlOpp_GetPlayer(chr);
+    const BtlActHMember *member = BtlMember_GetActive(chr);
+    const BtlActHMember *other = opponent >= 0 && opponent < BtlChar_GetCount()
+        ? BtlMember_GetActive(BtlChar_Get(opponent)) : NULL;
+    Vec4 *position;
+    Vec4 probe;
+    Vec4 floor[3];
+
+    if ((!member || member->costume < 8) && (!other || other->costume < 8)) return;
+    position = &BtlChar_GetPos(chr)->pos;
+    probe = *position;
+    probe.y -= 160.0f;
+    if (BtlStage_ProbeGround(-1, &probe, floor) >= 0 && floor[0].y < position->y - 1.0f)
+        position->y = floor[0].y;
+}
+#endif
+
 s32 BtlAct_Thrown(BtlActHChr *chr, s32 phase) {
     if (phase == 0) {
         Bt4_ClearThrowRecoveryFlag(chr, 0x1D); /* BT4: allow recovery after the throw. */
@@ -148,6 +170,9 @@ s32 BtlAct_Thrown(BtlActHChr *chr, s32 phase) {
         }
     }
     if (phase == 3) {
+#ifdef PORT
+        BtlActThrow_RecoverCustomFloor(chr);
+#endif
         BtlChar_SetFlag(chr, 0x33);
         if (!(chr->work[0] & 1)) {
             BtlActThrow_SetReleaseHeading(chr);
@@ -361,6 +386,9 @@ s32 BtlAct_SlamThrown(BtlActHChr *chr, s32 phase) {
         }
     }
     if (phase == 3) {
+#ifdef PORT
+        BtlActThrow_RecoverCustomFloor(chr);
+#endif
         BtlChar_SetFlag(chr, 0x33);
     }
 }
@@ -1214,7 +1242,12 @@ s32 BtlAct_Fusion(BtlActHChr *chr, s32 phase) {
             }
             if (BtlAnim_Advance(chr, 0) && BtlChange_IsLoadedFor(chr->player)) {
                 BtlAnim_Request(chr, 0x1A4, 0.0f);
+#ifdef PORT
+                extern void BtlMember_PayFusion(BtlActHChr *, s32);
+                BtlMember_PayFusion(chr, chr->form.cost);
+#else
                 BtlMember_SubBlast(chr, chr->form.cost);
+#endif
                 BtlChange_SetReady(chr->player);
             }
             BtlPartner_StepAnim(chr);

@@ -91,6 +91,7 @@ ChrView *gChrView = NULL;
  * Keep one allocation per model slot: a replacement is prepared while the old
  * object can still be drawn, and cancelling a load must release only its slot. */
 static void *sBt4ViewerMotion[CHRVIEW_SLOT_COUNT];
+static s32 sViewerBufferSize[CHRVIEW_SLOT_COUNT];
 #endif
 
 #define BTL_OBJ_FLAGS(obj) (*(u32 *)((obj) + 0xA40))
@@ -98,6 +99,10 @@ static void *sBt4ViewerMotion[CHRVIEW_SLOT_COUNT];
 static s32 Bt4_Costumes(s32 chara) {
     ChrViewInfo *info = ChrView_GetCharaInfo(chara);
     return info != NULL ? *(u16 *)((u8 *)info + 0x28) : 0;
+}
+s32 Bt4_CostumeCount(s32 chara) { return Bt4_Costumes(chara); }
+s32 Bt4_RosterReady(void) {
+    return gCommonRes != NULL && gCommonRes->data[2] != NULL;
 }
 s32 Bt4_DiosTubeValidOutfit(s32 chara,s32 costume) {
     return chara>=0 && chara<250 && costume>=0 && costume<Bt4_Costumes(chara) &&
@@ -140,6 +145,10 @@ s32 Bt4_CharaFromModelFile(s32 id) {
 /* File id of a character's model: costume n, or its damaged version. */
 s32 ChrView_GetModelFile(s32 chara, s32 costume, s32 damaged) {
 #ifdef PORT
+    if (costume >= 8) {
+        extern s32 Port_SkinFile(s32, s32, s32, s32);
+        return Port_SkinFile(chara, costume, 0, damaged != 0);
+    }
     if (gPortVariant != 0) {
         return Bt4_ModelFile(chara, costume, damaged != 0);
     }
@@ -283,6 +292,26 @@ s32 ChrView_StepLoad(ChrViewJob *job) {
         if (job->slot == NULL) {
             return 1;
         }
+#ifdef PORT
+        if (file > 0) {
+            s32 index = job->slot - gChrView->slot;
+            s32 size = File_GetSize(file);
+
+            if (size > sViewerBufferSize[index]) {
+                void *buffer = Heap_Alloc(size, 0x40, 0, HEAP_ANY);
+
+                if (buffer == NULL) {
+                    ChrView_FreeSlot(job->slot);
+                    job->slot = NULL;
+                    ChrView_SetLoading(0);
+                    return 1;
+                }
+                Heap_Free(job->slot->file[0].buf);
+                job->slot->file[0].buf = buffer;
+                sViewerBufferSize[index] = size;
+            }
+        }
+#endif
         BtlRes_LoadSingle(0, &job->slot->file, file);
         job->state++;
         break;
@@ -478,6 +507,9 @@ void ChrView_Init(void) {
     gChrView->anim = 7;
     for (i = 0; i < CHRVIEW_SLOT_COUNT; i++) {
         gChrView->slot[i].file[0].buf = Heap_Alloc(modelCapacity, 0x40, 0, HEAP_ANY);
+#ifdef PORT
+        sViewerBufferSize[i] = modelCapacity;
+#endif
         gChrView->slot[i].file[0].size = 0;
         gChrView->slot[i].file[0].id = -1;
         *(s32 *)gChrView->slot[i].file[0].buf = 0;
@@ -499,6 +531,61 @@ void ChrView_Init(void) {
     BtlScene_Init(8);
     Fade_Start(0, 1, 1.0f);
 }
+
+#ifdef PORT
+static s32 sChrViewPortReady;
+void ChrView_PortInitAsync(void) {
+    s32 i;
+
+    sChrViewPortReady = 0;
+    ChrViewJob *job;
+
+    Battle_GetWork()->flags &= ~0x100;
+    gChrView = Heap_Alloc(sizeof(ChrView), 0x20, 0, HEAP_ANY);
+    memset(gChrView, 0, sizeof(ChrView));
+    gChrView->anim = 7;
+    for (i = 0; i < CHRVIEW_SLOT_COUNT; i++) {
+        gChrView->slot[i].file[0].buf = Heap_Alloc(CHRVIEW_MODEL_SIZE, 0x40, 0, HEAP_ANY);
+        sViewerBufferSize[i] = CHRVIEW_MODEL_SIZE;
+        gChrView->slot[i].file[0].size = 0;
+        gChrView->slot[i].file[0].id = -1;
+        *(s32 *)gChrView->slot[i].file[0].buf = 0;
+        SList_PushFront(&gChrView->free, &gChrView->slot[i].node);
+    }
+    BtlObj_Init(0);
+    BtlObj_SetUnk44FC4(1.0f);
+    OrbitCam_Init();
+    Job_Clear();
+    job = &ChrView_Get()->job;
+    memset(job, 0, sizeof(ChrViewJob));
+    job->step = ChrView_StepLoadStage;
+    Job_Push((Job *)job);
+}
+
+/* 1 once the backdrop is in and the viewer is set up (it then does the rest of what ChrView_Init does after its
+   load); 0 while it is still being read. */
+s32 ChrView_PortInitDone(void) {
+    if (gChrView == NULL) {
+        return 0;
+    }
+    if (sChrViewPortReady) {
+        return 1;
+    }
+    if (Job_Run()) {
+        return 0;
+    }
+    {
+        StgModel_InitStage();
+        StgAmb_Term();
+        StgFx_Init();
+        Ot_Init();
+        BtlScene_Init(8);
+        sChrViewPortReady = 1;
+    }
+    return 1;
+}
+void ChrView_PortTermKeepMusic(void) { ChrView_Term(); }
+#endif
 
 /* Ends the viewer and frees everything ChrView_Init set up, the backdrop file included. */
 void ChrView_Term(void) {

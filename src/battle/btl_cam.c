@@ -989,12 +989,62 @@ static void BtlCam_TagJointFrame(s32 actor){
 }
 #endif
 #endif
+#ifdef PORT
+static s32 BtlCam_PhotoOverride(void) {
+    extern s32 gPortPhotoFrozen;
+    extern s32 Port_PhotoKeys(void);
+    extern s32 Port_PhotoSpeed(void);
+    static s32 initialized;
+    static Vec4 pos, rot;
+    BtlCamView *view;
+    Mtx44 axes;
+    s32 keys, i, zoom;
+    f32 speed, x, y, z;
+
+    if (!gPortPhotoFrozen) {
+        initialized = 0;
+        return 0;
+    }
+    BtlCam_SelectView(0);
+    BtlCam_SetLayout(0, 0);
+    view = gBtlCam->cur;
+    if (!initialized) {
+        pos = view->pos;
+        rot = view->rot;
+        initialized = 1;
+    }
+    keys = Port_PhotoKeys();
+    rot.y += 0.035f * ((keys >> 1 & 1) - (keys & 1));
+    rot.x += 0.035f * ((keys >> 2 & 1) - (keys >> 3 & 1));
+    if (rot.x > 1.55f) rot.x = 1.55f;
+    if (rot.x < -1.55f) rot.x = -1.55f;
+    if (rot.y > 3.141593f) rot.y -= 6.283186f;
+    if (rot.y < -3.141593f) rot.y += 6.283186f;
+    View_SetTransform(&view->view.world2view, &view->view.world2view2, &pos, &rot);
+    Mtx_InverseRT(&axes, &view->view.world2view2);
+    speed = (f32)(1 << Port_PhotoSpeed());
+    x = speed * ((keys >> 5 & 1) - (keys >> 4 & 1));
+    y = speed * ((keys >> 7 & 1) - (keys >> 6 & 1));
+    z = speed * ((keys >> 9 & 1) - (keys >> 8 & 1));
+    for (i = 0; i < 3; ++i) {
+        ((f32 *)&pos)[i] += axes.m[0][i] * x + axes.m[1][i] * y + axes.m[2][i] * z;
+    }
+    view->pos = pos;
+    view->rot = rot;
+    zoom = sPortZoomView[0];
+    sPortZoomView[0] = 1000;
+    BtlCam_BuildView(view, 1);
+    sPortZoomView[0] = zoom;
+    return 1;
+}
+#endif
 /* Decides whether one full-screen view replaces the per-player views this frame; returns 1 if so. */
 s32 BtlCam_UpdateOverride(void) {
     s32 ret = 0;
     s32 idx;
 
 #ifdef PORT
+    if (BtlCam_PhotoOverride()) return 1;
     if (getenv("BT4_RENDER_TEST") && getenv("BT4_ONLINE_CAMERA_REGRESSION") && BtlSeq_IsFighting()) {
         BtlCamView view = {0};
         Vec4 pos = {0}, rot = {0};

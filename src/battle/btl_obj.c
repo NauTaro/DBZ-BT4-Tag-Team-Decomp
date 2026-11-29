@@ -487,7 +487,20 @@ void BtlObj_Setup(BtlObj *obj, s32 type, BtlResSlot *res, s32 id, s32 active) {
     BtlObjMdl_Create(type, obj, res);
     obj->active = active;
     obj->id = id;
-    { extern s32 Bt4_CharaFromModelFile(s32 id); obj->chara = Bt4_CharaFromModelFile(res->file[0].id); }
+    { extern s32 Bt4_CharaFromModelFile(s32 id), Port_CharaOfFile(s32 id);
+      s32 file = res->file[0].id;
+      obj->chara = file >= 0x100000 && file < 0x110000 ? Port_CharaOfFile(file) : Bt4_CharaFromModelFile(file); }
+#ifdef PORT
+    if (res->file[0].id >= 0x100000) {
+        extern void Port_TransApplyFile(s32 modelFile, void *param);
+        extern void Port_SkillRewrite(s32 modelFile, u16 **script, u16 *buffer, s32 words);
+        static u16 skillText[BTL_OBJ_MAX][12000];
+        Port_TransApplyFile(res->file[0].id, *(void **)((u8 *)obj + 0x91C));
+        if (id >= 0 && id < BTL_OBJ_MAX) {
+            Port_SkillRewrite(res->file[0].id, (u16 **)((u8 *)obj + 0xBC), skillText[id], 12000);
+        }
+    }
+#endif
     BtlObj_InitChains(obj);
 }
 
@@ -551,6 +564,11 @@ s32 BtlObj_RequestCharaModel(s32 side, s32 chara, s32 costume, s32 variant) {
     s32 model;
 
 #ifdef PORT
+    if (costume >= 8) {
+        extern s32 Port_SkinFile(s32, s32, s32, s32);
+        return BtlRes_Request(side < 2, Port_SkinFile(chara, costume, 0, variant != 0),
+                              Port_SkinFile(chara, costume, 8, 0), Port_SkinFile(chara, costume, 9, 0));
+    }
     if (gPortVariant != 0) {
         /* the mod: SLUS_219.78 at 0x249C60 */
         return BtlRes_Request(side < 2, Bt4_ModelFile(chara, costume, variant), 0x141E + chara, 0x1518 + chara);
@@ -753,6 +771,50 @@ void BtlObj_CalcViewColor(BtlObj *obj, BtlObjView *view) {
     } else {
         Vec4_Copy(&view->color, (Vec4 *)&color);
     }
+#ifdef PORT
+    { /* PC: a warrior's technique glow (Z Warriors, plat_mods.c Port_SkinTechGlow): the body lit in its colour while it
+         does the technique - a Blast 1 for as long as its effect lasts (its time), like the Kaio-ken */
+        extern s32 Port_SkinTechGlow(s32 player, s32 cls);
+        extern void *BtlChar_FindByObjId(s32 objId);
+        extern s32 BtlAct_GetCurrentClass(void *chr);
+        extern s32 BtlSkill_GetFrames(void *chr, s32 slot);
+        static s32 sLeft[2], sBgr[2], sCount[2];
+        s32 id = obj->id;
+
+        if (id >= 0 && id < 2) {
+            void *chr = BtlChar_FindByObjId(id);
+            s32 cls = chr != NULL ? BtlAct_GetCurrentClass(chr) : -1;
+            s32 bgr = Port_SkinTechGlow(id, cls);
+
+            if (bgr > 0) {
+                sBgr[id] = bgr;
+                sLeft[id] = cls <= 1 ? BtlSkill_GetFrames(chr, cls) : 2;
+                sCount[id] = sLeft[id];
+            } else if (sLeft[id] > 0) {
+                sLeft[id]--;
+            }
+            if (sLeft[id] > 0 && sBgr[id] > 0) {
+                f32 c[3], m, k;
+                s32 q;
+
+                c[0] = (f32)(sBgr[id] & 0xFF);
+                c[1] = (f32)((sBgr[id] >> 8) & 0xFF);
+                c[2] = (f32)((sBgr[id] >> 16) & 0xFF);
+                m = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2]) : (c[1] > c[2] ? c[1] : c[2]);
+                k = m / 255.0f * 0.85f; /* (its brightness: how strong) */
+                if (sLeft[id] < 15 && sCount[id] > 15) {
+                    k *= (f32)sLeft[id] / 15.0f; /* (fading out) */
+                }
+                for (q = 0; q < 3; q++) {
+                    f32 *v = q == 0 ? &view->color.x : q == 1 ? &view->color.y : &view->color.z;
+                    f32 to = m > 0.0f ? 128.0f + 127.0f * (c[q] / m) - 64.0f * (1.0f - c[q] / m) : 128.0f;
+
+                    *v = *v + (to - *v) * k;
+                }
+            }
+        }
+    }
+#endif
 }
 
 /* Returns 1 when all eight corners of the object's box are beyond the same edge of the view. */
@@ -1220,6 +1282,42 @@ void BtlRes_LoadFile(BtlResFile *file, s32 fromHeap) {
     }
 }
 
+static void BtlRes_LoadFixed(BtlResFile *file, s32 capacity, s32 isModel) {
+#ifdef PORT
+    extern unsigned Port_GameBigAlloc(int size);
+    extern unsigned Port_GameBigCapacity(unsigned addr);
+    unsigned expanded = Port_GameBigCapacity((u32)file->buf);
+
+    if (file->id >= 0 && file->size > (expanded ? (s32)expanded : capacity)) {
+        void *previous = file->buf;
+        void *buffer = (void *)Port_GameBigAlloc(file->size);
+
+        if (buffer == NULL) {
+            printf("BT4: unable to allocate %d bytes for fighter resource %x\n", file->size, file->id);
+            exit(2);
+        }
+        if (isModel) {
+            BtlResWork *res = BtlRes_GetWork();
+            s32 i;
+
+            /* The three model buffers exchange slots, but their owning records stay put. */
+            for (i = 0; i < 3; i++) {
+                if (res->spare[i].orig == previous) {
+                    res->spare[i].orig = buffer;
+                    break;
+                }
+            }
+        }
+        Heap_Free(previous);
+        file->buf = buffer;
+    }
+#else
+    (void)capacity;
+    (void)isModel;
+#endif
+    BtlRes_LoadFile(file, 0);
+}
+
 /* Additional fighters use heap slots, not either of the original fixed
  * slots. Stage replacement files until the owner permits the atomic rebind. */
 static BtlResFile sTagReloadFiles[3];
@@ -1336,9 +1434,9 @@ s32 BtlRes_Request(s32 fixed, s32 model, s32 anim0, s32 anim1) {
             return -1;
         }
         BtlRes_SetIds(slot, model, anim0, anim1);
-        BtlRes_LoadFile(&slot->file[0], 0);
-        BtlRes_LoadFile(&slot->file[1], 0);
-        BtlRes_LoadFile(&slot->file[2], 0);
+        BtlRes_LoadFixed(&slot->file[0], BTL_RES_MODEL_SIZE, 1);
+        BtlRes_LoadFixed(&slot->file[1], BTL_RES_ANIM0_SIZE, 0);
+        BtlRes_LoadFixed(&slot->file[2], BTL_RES_ANIM1_SIZE, 0);
     } else {
         slot = BtlRes_AllocSlot();
         if (slot == NULL) {
@@ -1422,12 +1520,12 @@ void BtlRes_Reload(s32 number, s32 model, s32 anim0, s32 anim1) {
             if (!modelOnly) {
                 BtlRes_SetIds(slot, BTL_RES_ID_KEEP, anim0, anim1);
                 BtlRes_SetFileId(res->next, model);
-                BtlRes_LoadFile(res->next, 0);
-                BtlRes_LoadFile(&slot->file[1], 0);
-                BtlRes_LoadFile(&slot->file[2], 0);
+                BtlRes_LoadFixed(res->next, BTL_RES_MODEL_SIZE, 1);
+                BtlRes_LoadFixed(&slot->file[1], BTL_RES_ANIM0_SIZE, 0);
+                BtlRes_LoadFixed(&slot->file[2], BTL_RES_ANIM1_SIZE, 0);
             } else {
                 BtlRes_SetFileId(res->next, model);
-                BtlRes_LoadFile(res->next, 0);
+                BtlRes_LoadFixed(res->next, BTL_RES_MODEL_SIZE, 1);
             }
             res->pending = number;
         }

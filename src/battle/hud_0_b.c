@@ -269,7 +269,8 @@ u16 *BtlMenu_GetItemText(s32 n) {
         return PortSpecMenu_Text(n == 0x6FFE ? 8 : n == 0x6FFF ? 7 : n - 0x7000);
     }
     s = BtlMenu_GetText(n + 8);
-    if (gPortTboSpar) {
+    extern s32 gPortModTest;
+    if (gPortTboSpar || gPortModTest) {
         u16 *t = *s == 0xFEFF ? s + 1 : s;
         s32 i;
 

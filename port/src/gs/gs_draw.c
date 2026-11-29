@@ -488,7 +488,7 @@ static uint32_t clut_hash(uint32_t cbp, uint32_t cpsm, uint32_t count) {
    next to the program the first time and kept, at the PNG's own size, so it is drawn at full resolution and in the
    game's own order. */
 #include "../../../include/menu/tbo_art.h"
-#define TBO_NAME(id, name) name,
+#define TBO_NAME(id, name) [id] = name,
 static const char *const kTboNames[TBO_ART_COUNT] = {TBO_ART_LIST(TBO_NAME)};
 #undef TBO_NAME
 static GsTex sTboTex[TBO_ART_COUNT];
@@ -751,7 +751,7 @@ static GsTex tbo_texture(uint32_t id) {
     if (id >= TBO_TEXT_BASE && id < TBO_TEXT_BASE + TBO_TEXT_SLOTS) {
         return tbo_text_texture(id);
     }
-    if (id >= TBO_ART_COUNT && !languageArt && !tagEmblem) {
+    if (!languageArt && !tagEmblem && (id >= TBO_ART_COUNT || kTboNames[id] == NULL)) {
         return gsWhite;
     }
     cached = tagEmblem ? &sMainTagEmblem : languageArt ? &sLangTex[id - TBO_LANG_BG] : &sTboTex[id];

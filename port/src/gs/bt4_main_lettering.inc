@@ -1,3 +1,4 @@
+#include "port_asset_bank.h"
 /* Compose the port-owned entry from the installed BT4 menu's own glyphs.
  * The original disc textures remain unchanged. */
 int MenuLabels_Bt4MainItem(const char *root,const char *label,unsigned char *out[2]) {
@@ -9,7 +10,7 @@ int MenuLabels_Bt4MainItem(const char *root,const char *label,unsigned char *out
     pthread_mutex_lock(&sMlCutter);
     for(int number=448;number<=449;number++){
         char path[1800];snprintf(path,sizeof(path),"%s/pzs4us1/%05d.bin",root,number);
-        FILE *f=fopen(path,"rb");if(!f)goto done;
+        FILE *f=Port_BankFopen(path,"rb");if(!f)goto done;
         if(fseek(f,0,SEEK_END)){fclose(f);goto done;}long n=ftell(f);
         if(n<=0||n>64*1024*1024||fseek(f,0,SEEK_SET)){fclose(f);goto done;}
         unsigned char *data=ml_alloc(c,(size_t)n);

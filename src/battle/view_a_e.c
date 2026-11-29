@@ -543,7 +543,7 @@ s32 ChrGrid_IsSelectable(ChrGridCell *cells, s32 index) {
     s32 ok = 1;
 
     if ((cells[index].id >= CHRGRID_ID_LOCKED && cells[index].id < 0xA5)) {
-        ok = cells[index].id == CHRGRID_ID_CUSTOM;
+        ok = CHRGRID_MARK_OK(cells[index].id);
     }
     return ok;
 }
@@ -606,7 +606,7 @@ s32 ChrGrid_MoveRight(ChrGridCell *cells, s32 *col, s32 row) {
         if ((id < CHRGRID_ID_LOCKED || (id >= 0xA5 && id < 250))) {
             break;
         }
-        if (id == CHRGRID_ID_CUSTOM) {
+        if (CHRGRID_MARK_OK(id)) {
             goto end;
         }
     }
@@ -633,7 +633,7 @@ s32 ChrGrid_MoveLeft(ChrGridCell *cells, s32 *col, s32 row) {
         if ((id < CHRGRID_ID_LOCKED || (id >= 0xA5 && id < 250))) {
             break;
         }
-        if (id == CHRGRID_ID_CUSTOM) {
+        if (CHRGRID_MARK_OK(id)) {
             goto end;
         }
     }
@@ -654,7 +654,7 @@ void ChrGrid_MoveDown(ChrGridCell *cells, s32 *col, s32 *row, s32 rows) {
         if ((id < CHRGRID_ID_LOCKED || (id >= 0xA5 && id < 250))) {
             return;
         }
-        if (id == CHRGRID_ID_CUSTOM) {
+        if (CHRGRID_MARK_OK(id)) {
             return;
         }
     } while (ChrGrid_MoveRight(cells, col, *row) == 0);
@@ -673,7 +673,7 @@ void ChrGrid_MoveUp(ChrGridCell *cells, s32 *col, s32 *row, s32 rows) {
         if ((id < CHRGRID_ID_LOCKED || (id >= 0xA5 && id < 250))) {
             return;
         }
-        if (id == CHRGRID_ID_CUSTOM) {
+        if (CHRGRID_MARK_OK(id)) {
             return;
         }
     } while (ChrGrid_MoveRight(cells, col, *row) == 0);

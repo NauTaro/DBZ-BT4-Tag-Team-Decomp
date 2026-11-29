@@ -69,6 +69,7 @@ int PortSongs_SelectorTrack(const int *ids, int count) {
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "port_asset_bank.h"
 #include <stdlib.h>
 #include <string.h>
 #include "gs_internal.h"
@@ -158,7 +159,7 @@ static int adx_blanks(const char *path) {
             return PortSongs_IsFile(path) ? -1 : PortMa_Blanks(path);
         }
     }
-    fp = fopen(path, "rb");
+    fp = Port_BankFopen(path, "rb");
     if (fp == NULL) {
         return 0;
     }
@@ -622,7 +623,7 @@ static const char *voice_own_path(const char *path, char *buf, size_t size) {
     if(!other)return path;
     snprintf(buf, size, "%.*s%05d.bin", (int)(num - path), path, other - base);
     {
-        FILE *fp = fopen(buf, "rb");
+        FILE *fp = Port_BankFopen(buf, "rb");
         if (fp == NULL) {
             return path; /* (not there: the default one) */
         }
@@ -651,7 +652,7 @@ static void start(Player *p, const char *path) {
     if (!device()) {
         return;
     }
-    fp = fopen(path, "rb");
+    fp = Port_BankFopen(path, "rb");
     if (fp == NULL) {
         fprintf(stderr, "bt3: sound file not found: %s\n", path);
         return;
@@ -817,7 +818,7 @@ static int jiren_scream_path(int partition, int *file, char *path, size_t size) 
     *file += BT4_JIREN_NATIVE_LEAD_LINE - BT4_JIREN_SCREAM_LINE;
     base = SDL_GetBasePath();
     if (!base || SDL_snprintf(path, size, "%stbo/audio/jiren/%s.adx", base, language) >= (int)size) return 0;
-    clip = fopen(path, "rb");
+    clip = Port_BankFopen(path, "rb");
     if (!clip) return 0;
     fclose(clip);
     return 1;
@@ -915,6 +916,15 @@ void ADXT_StartFname(void *adxt, char *fname) {
         if (found || (by_ticks() && Port_NetActive() && disc_blanks(path) != 0)) {
             view_start(adxt, path, found);
         }
+    }
+}
+
+void Port_AdxLocalVoice(void *adxt, const char *path) {
+    Player *player = adxt;
+    if (player == NULL) return;
+    start(player, path);
+    if (!Port_NetActive()) {
+        view_start(player, path, 1);
     }
 }
 

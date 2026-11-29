@@ -1504,6 +1504,12 @@ s32 BtlParam_TestUnkADBit(BtlTechChr *chr, s32 n) {
     return (BtlChar_GetObj(chr)->param->unkAD & (0x10 << n)) != 0;
 }
 
+#ifdef PORT
+void *BtlParam_Block(void *chr) {
+    return BtlChar_GetObj((BtlTechChr *)chr)->param;
+}
+#endif
+
 /* Parameter +0xB4 + n: fusion n. */
 s32 BtlParam_GetUnkB4(BtlTechChr *chr, s32 n) {
     return BtlChar_GetObj(chr)->param->fusionResult[n];

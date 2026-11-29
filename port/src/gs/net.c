@@ -41,6 +41,8 @@ typedef int socklen_t;
 #define closesocket close
 #endif
 #include "gs_internal.h"
+#include "zw_sync.h"
+#include "zw_modnet.h"
 
 extern int Port_PadRead(int socket, unsigned char *data); /* gs_input.c: the keyboard and the controllers */
 void Port_NetLeave(void);
@@ -303,6 +305,23 @@ int Port_NetSideOptions(int *camera, int *shake) {
 #define CAP_MARK 0x43410000u
 #define CAP_ADAPTIVE_TIMING 4u
 #define CAP_RANKED_REQUEUE 8u
+#define CAP_Z_WARRIORS 16u
+static ZwSync *sZwDirect;
+static int sZwDirectWanted;
+
+static uint32_t zw_quick_offer(void) {
+    if (Lobby_Active() || Port_RankedActive()) return 0;
+    return CAP_Z_WARRIORS;
+}
+
+static void zw_direct_release(void) {
+    if (sZwDirect != NULL) {
+        Zws_Free(sZwDirect);
+        sZwDirect = NULL;
+        PortZw_NetRestore();
+    }
+    sZwDirectWanted = 0;
+}
 #define TIMING_CONFIG_WORD (8 + NAME_LEN / 4)
 #define NET_SPEED_STANDARD 114
 static int sWantSpeed = NET_SPEED_STANDARD;
@@ -653,6 +672,11 @@ static void send_to_peer(const void *buf, int n) {
         return;
     }
     net_send(buf, n, &sPeer);
+}
+
+static void zw_direct_send(void *context, int peer, const uint8_t *data, int length) {
+    (void)context;
+    if (peer == (sMode == 1 ? 1 : 0)) send_to_peer(data, length);
 }
 
 /* Do the two copies still compute the same game? Only button presses are exchanged, so nothing else would say:
@@ -1046,6 +1070,7 @@ static int spec_allowed(void) {
     if (Lobby_InMatch()) {
         return 1; /* (a lobby's match: its spectators are the lobby's, whatever this player's setting) */
     }
+    if (sZwDirect && PortZw_NetActive()) return 0;
     if (getenv("BT3_NET_SPECTATORS") != NULL) {
         return atoi(getenv("BT3_NET_SPECTATORS")) != 0;
     }
@@ -1719,6 +1744,10 @@ static int receive(void) {
         if (magic != MAGIC) {
             continue;
         }
+        if (type >= ZWT_FIRST && type <= ZWS_LAST && sZwDirect && same_addr(&from, &sPeer)) {
+            Zws_Receive(sZwDirect, sMode == 1 ? 1 : 0, pkt, n, SDL_GetTicksNS());
+            continue;
+        }
         if (type >= T_LOBBY_FIRST && type <= T_LOBBY_LAST) { /* (a lobby's: from its members or its owner, net_lobby.c) */
             Lobby_Packet(pkt, n, &from, type);
             continue;
@@ -1843,6 +1872,8 @@ static int receive(void) {
                     cap = 0;
                 }
                 if (!sConnected) {
+                    const uint32_t offer = zw_quick_offer();
+                    sZwDirectWanted = (offer & cap & CAP_Z_WARRIORS) != 0;
                     sAdaptive = sAdaptiveOffer && sOptRoll == -2 && sAutoDelay && (cap & CAP_ADAPTIVE_TIMING);
                     sRankedRequeueSupported = Port_RankedActive() && (cap & CAP_RANKED_REQUEUE);
                 }
@@ -1858,8 +1889,9 @@ static int receive(void) {
             sPeer = from; /* the host learns the other side's address from its greeting */
             sConnected = 1;
             ack[TIMING_CONFIG_WORD] = CAP_MARK | (sAdaptive ? CAP_ADAPTIVE_TIMING : 0) |
-                (sRankedRequeueSupported ? CAP_RANKED_REQUEUE : 0);
-            net_send(ack, (TIMING_CONFIG_WORD + (sAdaptive || sRankedRequeueSupported)) * 4, &sPeer);
+                (sRankedRequeueSupported ? CAP_RANKED_REQUEUE : 0) |
+                (sZwDirectWanted ? CAP_Z_WARRIORS : 0);
+            net_send(ack, (TIMING_CONFIG_WORD + (sAdaptive || sRankedRequeueSupported || sZwDirectWanted)) * 4, &sPeer);
         } else if (type == T_HELLO_ACK && sMode == 2 && sFromLobby && n < 20) {
             /* an answer to the lobby's greeting, still in the socket the session took over: nothing to do */
         } else if (type == T_HELLO_ACK && sMode == 2) {
@@ -1890,6 +1922,7 @@ static int receive(void) {
                     if ((cap & 0xFFFF0000u) == CAP_MARK) {
                         sAdaptive = sAdaptiveOffer && (cap & CAP_ADAPTIVE_TIMING);
                         sRankedRequeueSupported = Port_RankedActive() && (cap & CAP_RANKED_REQUEUE);
+                        sZwDirectWanted = (cap & CAP_Z_WARRIORS) && zw_quick_offer();
                     }
                 }
                 memcpy(sNames[1], sMyName, NAME_LEN);
@@ -2278,7 +2311,7 @@ static void net_start(int role, const char *host, const char *join) {
             uint32_t hello[5 + NAME_LEN / 4] = {MAGIC, T_HELLO, NET_VERSION};
             memcpy(&hello[3], sMyName, NAME_LEN);
             hello[3 + NAME_LEN / 4] = sOpts[1];
-            hello[4 + NAME_LEN / 4] = CAP_MARK | 3 | (sAdaptiveOffer ? CAP_ADAPTIVE_TIMING : 0) |
+            hello[4 + NAME_LEN / 4] = CAP_MARK | 3 | zw_quick_offer() | (sAdaptiveOffer ? CAP_ADAPTIVE_TIMING : 0) |
                 (Port_RankedActive() ? CAP_RANKED_REQUEUE : 0);
             fprint_send(&sPeer);
             net_send(hello, sizeof(hello), &sPeer);
@@ -3447,6 +3480,7 @@ void Port_NetSessionEnd(void) {
     int keepLobby;
 
     sSessionsEnded++;
+    zw_direct_release();
     sRivalRegion[0] = '\0';
     keepLobby = Lobby_SessionEnded(sMode == 3 && sSpecRejoin);
     if (wasLobby) sSpecRejoin = 0;
@@ -3475,6 +3509,33 @@ void Port_NetSessionEnd(void) {
 int Port_NetWarp(void) {
     return Port_NetSession() && !sArrived;
 }
+void Port_NetPrepareWarriors(void) {
+    extern int Port_TagNetwork(void);
+    if (sZwDirect == NULL && sConnected && sMode != 3 && sZwDirectWanted && !sDataBad && !Port_TagNetwork()) {
+        sZwDirect = sMode == 1
+            ? Zws_Owner(2, 0, 1, (uint32_t)SDL_GetPerformanceCounter() | 1u, zw_direct_send, NULL)
+            : Zws_Member(zw_direct_send, NULL);
+        const uint64_t began = SDL_GetTicksNS();
+        Port_UiBanner("Sharing custom characters...", 0);
+        while (sZwDirect && Zws_State(sZwDirect) == 0 && !sGone &&
+               SDL_GetTicksNS() - began < UINT64_C(125000000000)) {
+            receive();
+            Zws_Tick(sZwDirect, SDL_GetTicksNS());
+            Gs_HoldFrame();
+            SDL_Delay(2);
+        }
+        Port_UiBanner(NULL, 0);
+        if (Zws_State(sZwDirect) != 1 || sGone || sDataBad) {
+            Port_UiNotice(Zws_Error(sZwDirect));
+            zw_direct_release();
+            Port_NetLeave();
+            return;
+        }
+        if (getenv("BT4_RENDER_TEST") && PortZw_NetActive())
+            fprintf(stderr, "BT4 Z Warriors: direct shared roster ready\n");
+    }
+}
+
 void Port_NetArrived(void) {
     sArrived = 1;
     fprintf(stderr, "bt3: net: the start-up is over at blank %u, %u ms after connecting: the character select\n", (unsigned)sTick, (unsigned)(now_ms() - sStartedMs));
@@ -4178,6 +4239,25 @@ void Port_LobbyAuto(void) {
     static int state = -99, begun, coded;
     const char *what = getenv("BT3_LOBBY");
     int now;
+
+    if (what && getenv("BT4_RENDER_TEST") && getenv("BT4_TEST_ONLINE_NICK")) {
+        static int nicknameCheck;
+
+        if (nicknameCheck < 2) {
+            if (!nicknameCheck) {
+                Port_OnlineNicknameBegin();
+                nicknameCheck = 1;
+            }
+            now = Port_OnlineNicknameView(NULL);
+            if (now == BT4_NICKNAME_REQUIRED || now == BT4_NICKNAME_OPTIONAL) {
+                Port_OnlineNicknameSubmit(getenv("BT4_TEST_ONLINE_NICK"));
+            }
+            if (now != BT4_NICKNAME_READY && now != BT4_NICKNAME_DISABLED) {
+                return;
+            }
+            nicknameCheck = 2;
+        }
+    }
 
     lobby_background();
     if (!Port_NetSession()) {

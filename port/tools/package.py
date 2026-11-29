@@ -170,6 +170,12 @@ def take_translations(out):
     bindings = ROOT / "port/translations/labels/pt-BR-native.tsv"
     if bindings.is_file():
         shutil.copy2(bindings, target / "labels" / bindings.name)
+    shutil.copy2(ROOT / "port/translations/zwarriors.tsv", target / "zwarriors.tsv")
+
+
+def take_workshop_config(out):
+    config = ROOT / "port/workshop/bt4-workshop-supabase.ini"
+    shutil.copy2(config, out / config.name)
 
 def take_fonts(out, lic):
     """The fonts the settings offer, and their licences next to them and in licenses/. Only what is in the
@@ -322,6 +328,7 @@ def main_win():
     take_program(exe, out)
     take_lang(out)
     take_translations(out)
+    take_workshop_config(out)
     shutil.copy2(ROOT / "port/release/BT4_VERSION.txt", out / "BT4_VERSION.txt")
     shutil.copy2(ROOT / "recomplauncher.json", out / "recomplauncher.json")
     shutil.copy2(setup, out / "BT4decomp-setup.exe")
@@ -380,6 +387,7 @@ def main():
     take_program(exe, OUT)
     take_lang(OUT)
     take_translations(OUT)
+    take_workshop_config(OUT)
     shutil.copy2(ROOT / "port/release/BT4_VERSION.txt", OUT / "BT4_VERSION.txt")
     shutil.copy2(setup, OUT / "BT4decomp-setup")
     (OUT / "lib").mkdir()

@@ -265,6 +265,12 @@ s32 Battle_Init(void) {
     BtlScene_Init(0);
     Battle_Restart();
 #ifdef PORT
+    if (getenv("BT4_RENDER_TEST") && getenv("BT4_ZW_TEST_FIGHT")) {
+        extern s32 BattleSide_GetStartCostume(s32 side);
+        if (BattleSide_GetStartCostume(0) >= 8) printf("BT4 Z Warriors: custom fighter battle initialized\n");
+    }
+#endif
+#ifdef PORT
     PortPanels_SetBattleActive(1);
 #endif
     return 0;
@@ -457,6 +463,9 @@ s32 Battle_DrawSplit(void) {
 }
 
 /* Runs battle frames until the sequence reports the end; restarts the match when BATTLE_FLAG_RESTART is raised. */
+#ifdef PORT
+s32 gPortPhotoFrozen;
+#endif
 void Battle_Loop(void) {
     s32 draw;
     s32 done=0;
@@ -492,6 +501,15 @@ void Battle_Loop(void) {
         if(DevRules_Online()){
             devPauseOwned=DevPause_Begin(DevRules_NetworkTick());
         }
+#ifdef PORT
+        {
+            extern s32 Port_PhotoFly(void), Port_NetSession(void);
+            gPortPhotoFrozen = Port_PhotoFly() && !Port_NetActive() && !Port_NetSession() &&
+                !TagBattle_Network() && BtlSeq_IsFighting() &&
+                !(Battle_GetWork()->flags & (BATTLE_FLAG_PAUSE | BATTLE_FLAG_LOADING));
+            if (gPortPhotoFrozen) Battle_GetWork()->flags |= BATTLE_FLAG_PAUSE;
+        }
+#endif
         if (!(Battle_GetWork()->flags & BATTLE_FLAG_PAUSE)) {
             Gsc_Update();
             BtlScript_Update();
@@ -529,8 +547,13 @@ void Battle_Loop(void) {
         }
         Snd_Update();
         Snd_SendFighters();
-        Training_Tick();
-        BtlGame_PreUpdate();
+#ifdef PORT
+        if (!gPortPhotoFrozen)
+#endif
+        {
+            Training_Tick();
+            BtlGame_PreUpdate();
+        }
         Battle_UpdateWork();
         BtlAiMgr_Update();
 #ifdef BT4_TAG_TEAM_EXPANDED
@@ -556,7 +579,11 @@ void Battle_Loop(void) {
         TagCoop_NetworkAfter();
         TagRules_Test();
 #endif
+#ifdef PORT
+        done = gPortPhotoFrozen ? 0 : BtlGame_Update();
+#else
         done = BtlGame_Update();
+#endif
         if(TagBattle_Network()&&(done||!BtlSeq_IsFighting()))TagOnline_ConfirmTransition();
         if (TagBattle_Local() && BtlSeq_IsFighting() && getenv("BT4_RENDER_TEST") && getenv("BT4_TAG_HEALTH_TEST")) {
             extern void TagHealth_TestAudit(void);
@@ -570,7 +597,7 @@ void Battle_Loop(void) {
             extern s32 BtlCam_PresentationSplitBegin(void);
             extern void BtlCam_PresentationSplitEnd(void),BtlObj_PresentationSplitSave(void),BtlObj_PresentationSplitRestore(void);
             extern s32 gPortResim;
-            if(!gPortResim && Mods_SplitScreen() && BtlSeq_IsFighting() && BtlCam_PresentationSplitBegin()) {
+            if(!gPortPhotoFrozen && !gPortResim && Mods_SplitScreen() && BtlSeq_IsFighting() && BtlCam_PresentationSplitBegin()) {
                 s32 pane;
                 BtlObj_PresentationSplitSave();
                 Port_PresentationSplitDrawing(1);
@@ -596,6 +623,9 @@ void Battle_Loop(void) {
             if(++captureFrames==120){extern void Port_TagUiCapture(s32);Port_TagUiCapture(93);}
         }
         DevPause_End(devPauseOwned);
+#ifdef PORT
+        if (gPortPhotoFrozen) Battle_GetWork()->flags &= ~BATTLE_FLAG_PAUSE;
+#endif
         Gfx_EndFrame(2);
         Dma_Flush();
     } while (!done);
@@ -604,10 +634,20 @@ void Battle_Loop(void) {
 /* Runs one whole battle scene; called by Game_Main after the menu overlay returns. */
 s32 Battle_Main(void) {
     s32 tagLocal;
+#ifdef PORT
+    extern void Port_PhotoBattleSet(s32 active);
+#endif
     Battle_GetWork()->running = 1;
     TagOnline_Reset();
     Battle_Init();
+#ifdef PORT
+    Port_PhotoBattleSet(1);
+#endif
     Battle_Loop();
+#ifdef PORT
+    Port_PhotoBattleSet(0);
+    gPortPhotoFrozen = 0;
+#endif
     tagLocal=TagBattle_Local();
     Battle_Term();
     if(tagLocal){printf("tag local: finished and unloaded\n");fflush(NULL);}

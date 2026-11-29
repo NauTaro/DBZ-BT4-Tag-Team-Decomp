@@ -335,3 +335,18 @@ int PortMa_Blanks(const char *path) {
     }
     return (int)((frames * 60000 + (ma_uint64)rate * 1001 - 1) / ((ma_uint64)rate * 1001)) + 1;
 }
+/* Validate a voice without opening a playback device. */
+int PortMa_VoiceValid(const char *path) {
+    ma_decoder decoder;
+    ma_decoder_config config = ma_decoder_config_init(ma_format_s16, 1, 24000);
+    ma_uint64 frames = 0, read = 0;
+    int16_t sample[256];
+    int valid;
+
+    if (!PortMa_Format(path) || ma_decoder_init_file(path, &config, &decoder) != MA_SUCCESS) return 0;
+    valid = ma_decoder_get_length_in_pcm_frames(&decoder, &frames) == MA_SUCCESS && frames > 0 && frames <= 24000u * 15 &&
+            ma_decoder_seek_to_pcm_frame(&decoder, 0) == MA_SUCCESS &&
+            ma_decoder_read_pcm_frames(&decoder, sample, 256, &read) >= MA_SUCCESS && read > 0;
+    ma_decoder_uninit(&decoder);
+    return valid;
+}

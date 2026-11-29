@@ -553,6 +553,18 @@ unsigned Port_GameBigAlloc(int size) {
 #endif
 }
 
+unsigned Port_GameBigCapacity(unsigned addr) {
+#if PORT_LOW_REGION
+    if (sLowArena != NULL && addr >= Port_Addr(sLowArena) + 16 && addr < Port_Addr(sLowNext)) {
+        const uint64_t *header = (const uint64_t *)Port_Ptr(addr) - 2;
+        return (unsigned)(header[0] - 16);
+    }
+#else
+    (void)addr;
+#endif
+    return 0;
+}
+
 /* 1 if `addr` was such a block (it is given back); 0: it is the game heap's (Heap_Free goes on). */
 int Port_GameBigFree(unsigned addr) {
 #if PORT_LOW_REGION

@@ -43,7 +43,7 @@ def variant(cmd):
         return cmd + TAG_TEAM_FLAGS + DEVELOPMENT_FLAGS
     extra = ["-fms-extensions"] if BITS64 else []
     if WIN:  # GCC's structure layout, not Microsoft's bit-field rules: the game's structures are the PS2's
-        extra += ["-mno-ms-bitfields", "-D__CRT__NO_INLINE"]  # (no inline maths of the headers: they use long double) + ([f"-I{sdl3() / 'include'}"] if sdl3() else [])
+        extra += ["-mno-ms-bitfields", "-D__CRT__NO_INLINE"] + inc  # no inline maths from MinGW headers
     return ["clang"] + CLANG_TARGET + cmd[1:] + ["-mno-x87", "-Wno-error=return-mismatch"] + extra + TAG_TEAM_FLAGS + DEVELOPMENT_FLAGS
 
 def run(cmd, **kw):
@@ -280,7 +280,7 @@ def main():
         if f.parent == imgui and o.exists() and o.stat().st_mtime > f.stat().st_mtime:
             objs.append(str(o))
             continue
-        r = run(["g++", "-m32", "-std=c++17", "-c", "-O2", "-g", "-fno-pic", "-msse2", "-mfpmath=sse", "-fno-exceptions",
+        r = run(["g++", "-m32", "-std=c++17", "-c", "-O2", "-g", "-fno-pic", "-msse2", "-mfpmath=sse", "-fexceptions" if f.name == "zw_workshop_cloud.cpp" else "-fno-exceptions",
                             "-fno-rtti", "-w", "-DIMGUI_ENABLE_TEST_ENGINE", "-Iport/include", f"-I{imgui}", f"-I{ROOT / 'port/src/gs'}", f"-I{gen}", str(f), "-o", str(o)], cwd=ROOT,
                            capture_output=True, text=True)
         if r.returncode:

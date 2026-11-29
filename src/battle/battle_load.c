@@ -126,6 +126,12 @@ extern s32 BtlObj_Create(s32 slot, s32 model, s32 arg);
 extern s32 BtlObj_CreateChara(s32 id);
 extern void BtlObj_Rebind(s32 objId, s32 id);
 extern s32 BtlObj_RequestCharaModel(s32 side, s32 chara, s32 costume, s32 variant);
+#ifdef PORT
+extern s32 Port_SkinFile(s32 chara, s32 code, s32 kind, s32 variant);
+extern s32 Port_SkinVoice(s32 chara, s32 code);                 /* a new fighter's own voice (plat_mods.c) */
+extern void Port_SkinVoiceSet(s32 player, s32 chara, s32 code);
+extern s32 Port_SkinItems(s32 code, s32 *out);                   /* the Z-items a new fighter always has */
+#endif
 extern void BtlRes_CommitReloadEx(void);
 extern void BtlObj_Init(s32 arg);
 extern void BtlObj_Term(void);
@@ -357,7 +363,9 @@ s32 BtlLoad_StepObject(BtlJob *job) {
         id = job->chara + BTL_FILE_OBJECT;
         if (job->chara < 0x100) {
 #ifdef PORT
-            if (gPortVariant != 0) {
+            if (job->animChara >= 8) {
+                id = Port_SkinFile(job->chara, job->animChara, 0, job->unk1C != 0);
+            } else if (gPortVariant != 0) {
                 id = Bt4_ModelFile(job->chara, job->animChara, job->unk1C != 0);
             } else
 #endif
@@ -448,7 +456,9 @@ s32 BtlLoad_StepChara(BtlJob *job) {
     switch (job->state) {
     case 0:
 #ifdef PORT
-        if (gPortVariant != 0) {
+        if (job->costume >= 8) {
+            model = Port_SkinFile(job->chara, job->costume, 0, job->variant != 0);
+        } else if (gPortVariant != 0) {
             model = Bt4_ModelFile(job->chara, job->costume, job->variant != 0);
         } else
 #endif
@@ -459,7 +469,10 @@ s32 BtlLoad_StepChara(BtlJob *job) {
         }
         if (job->modelOnly == 0) {
 #ifdef PORT
-            if (gPortVariant != 0) {
+            if (job->costume >= 8) {
+                file8 = Port_SkinFile(job->chara, job->costume, 8, 0);
+                file9 = Port_SkinFile(job->chara, job->costume, 9, 0);
+            } else if (gPortVariant != 0) {
                 file8 = 0x141E + job->animChara;
                 file9 = 0x1518 + job->unk1C;
             } else
@@ -469,6 +482,12 @@ s32 BtlLoad_StepChara(BtlJob *job) {
                 file9 = job->unk1C * 10 + (BTL_FILE_CHARA + 9);
             }
             voice = BTL_VOICE_FILE(job->voiceChara, gSaveData->flags & SAVE_FLAG_VOICE);
+#ifdef PORT
+            if (job->side < 2 && (job->costume >= 8 || gPortVariant != 0)) {
+                voice = BTL_VOICE_FILE(Port_SkinVoice(job->voiceChara, job->costume), gSaveData->flags & SAVE_FLAG_VOICE);
+                Port_SkinVoiceSet(job->side, job->chara, job->costume);
+            }
+#endif
             BtlRes_Reload(BattleSide_GetModelSlot(job->side), model, file8, file9);
             res->bank = File_Request3(voice, res->bank, res->bankSize);
             if (!BtlCtrl_IsSwitching(job->side)) {
@@ -479,7 +498,11 @@ s32 BtlLoad_StepChara(BtlJob *job) {
                     member = BtlSide_GetActiveMember(job->side);
                 }
                 next = BattleSide_GetMember(job->side, member);
+#ifdef PORT
+                next->buf[1] = File_Request3(Port_SkinFile(job->chara, job->costume, 11 + (job->side & 1), 0), next->buf[1], BTL_MEMBER_BUF_SIZE);
+#else
                 next->buf[1] = File_Request3(job->chara * 2 + (job->side&1) + BTL_FILE_CHARA_DATA, next->buf[1], BTL_MEMBER_BUF_SIZE);
+#endif
             }
         } else {
             BtlRes_Reload(BattleSide_GetModelSlot(job->side), model, -1, -1);
@@ -566,8 +589,18 @@ s32 BtlLoad_StepInitial(BtlJob *job) {
     case 0:
         res->sndCommon = File_Request3(BTL_FILE_SND_COMMON, NULL, 0);
         res->sndStage = File_Request3(BTL_STAGE_BANK(Battle_GetStartStage()), NULL, 0);
+#ifdef PORT
+        /* PC: a new fighter's own voice (Port_SkinVoice) */
+        for (side = 0; side < 2; side++) {
+            Port_SkinVoiceSet(side, BattleSide_GetStartChara(side), BattleSide_GetStartCostume(side));
+            res->sndChara[side] = File_Request3(BTL_VOICE_FILE(
+                Port_SkinVoice(BattleSide_GetStartChara(side), BattleSide_GetStartCostume(side)),
+                gSaveData->flags & SAVE_FLAG_VOICE), NULL, 0);
+        }
+#else
         res->sndChara[0] = File_Request3(BattleSide_GetStartChara(0) + ((gSaveData->flags & SAVE_FLAG_VOICE) ? BTL_FILE_VOICE_ALT : BTL_FILE_VOICE), NULL, 0);
         res->sndChara[1] = File_Request3(BattleSide_GetStartChara(1) + ((gSaveData->flags & SAVE_FLAG_VOICE) ? BTL_FILE_VOICE_ALT : BTL_FILE_VOICE), NULL, 0);
+#endif
         job->state++;
         return 0;
     case 1:
@@ -656,7 +689,11 @@ s32 BtlLoad_StepInitial(BtlJob *job) {
         for (side = 0; side < TagBattle_Count(); side++) {
             for (i = 0; (u32)i < (u32)BattleSide_GetMemberCount(side); i++) {
                 m = BattleSide_GetMember(side, i);
+#ifdef PORT
+                m->buf[0] = File_Request3(Port_SkinFile(m->chara, m->costume, 11 + (side & 1), 0), m->buf[0], BTL_MEMBER_BUF_SIZE);
+#else
                 m->buf[0] = File_Request3(m->chara * 2 + (side & 1) + BTL_FILE_CHARA_DATA, m->buf[0], BTL_MEMBER_BUF_SIZE);
+#endif
             }
         }
         res->unk8 = File_Request3(gProgress->unk0[0] + 6, NULL, 0);
@@ -1402,8 +1439,22 @@ void BtlMember_ApplyItems(BattleMember *m) {
             m->items.id[i] = 0;
     }
 #endif
-    ItemSet_GetStats(&m->items, stats, ability, m->chara);
 #ifdef PORT
+    {
+        extern s32 BtlZw_BalancedCostume(s32 costume);
+        BattleItemSet equipped = m->items;
+        s32 own[4];
+        if (m->costume >= 8 && !restricted && !BtlZw_BalancedCostume(m->costume) && Port_SkinItems(m->costume, own) > 0) {
+            s32 slot = 0;
+            for (i = 0; i < 4; ++i) {
+                if (own[i] <= 0 || own[i] > SAVE_ITEM_COUNT) continue;
+                while (slot < 8 && equipped.id[slot] != 0) ++slot;
+                if (slot == 8) break;
+                equipped.id[slot++] = own[i];
+            }
+        }
+        ItemSet_GetStats(&equipped, stats, ability, m->chara);
+    }
     if(restricted){
         /* Aura Potara also contain a Ki-start bit in the original table.
            Competitive matches retain only their visual component. Private
@@ -1411,6 +1462,8 @@ void BtlMember_ApplyItems(BattleMember *m) {
         stats[0]=stats[1]=stats[2]=stats[3]=0;
         Bt4Potara_OnlineAbilities(ability);
     }
+#else
+    ItemSet_GetStats(&m->items, stats, ability, m->chara);
 #endif
     m->bonus[0] = 0;
     m->bonus[1] = stats[2];
@@ -1436,6 +1489,7 @@ void BtlMember_Init(BattleMember *m, s32 chara, s32 costume, s32 variant, s32 cp
     memset(m, 0, sizeof(BattleMember));
 #ifdef PORT
     m->chara = chara; /* item-derived AI fallback belongs to this fighter */
+    m->costume = costume;
 #endif
     if (items != NULL) {
         m->items = *items;

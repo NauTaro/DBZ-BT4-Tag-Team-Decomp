@@ -26,6 +26,7 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "port_asset_bank.h"
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -1737,7 +1738,7 @@ static int ml_read_one(MlCtx *c, const char *dataDir, int i, int anyDisc) {
     long size;
 
     snprintf(path, sizeof(path), "%s/pzs3us1/%05d.bin", dataDir, kMlFiles[i].number);
-    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || (fp = fopen(path, "rb")) == NULL) {
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || (fp = Port_BankFopen(path, "rb")) == NULL) {
         ml_fail(c, "%s is missing (the game data of the USA release, SLUS-21678, is needed)", path);
         return MENU_LABELS_OTHER_DISC;
     }
@@ -2244,7 +2245,7 @@ int MenuLabels_LanguageArtPixels(int id, unsigned char **pixels, int *w, int *h)
     if (pixels == NULL || w == NULL || h == NULL || art < 0 || art >= 3 ||
         !ml_language_path(path, sizeof(path))) return 0;
     *pixels = NULL;
-    fp = fopen(path, "rb");
+    fp = Port_BankFopen(path, "rb");
     if (fp == NULL || fseek(fp, 0, SEEK_END) != 0 || (size = ftell(fp)) <= 0 || size > 1024 * 1024 ||
         fseek(fp, 0, SEEK_SET) != 0 || (file = malloc((size_t)size)) == NULL ||
         fread(file, 1, (size_t)size, fp) != (size_t)size) goto done;
@@ -2355,7 +2356,7 @@ int MenuLabels_Art(const char *dataDir, int bank, char *why, size_t whyLen) {
         MlBuf usa = c->file[f], euBuf;
         uint32_t count, m, at[6];
         snprintf(path, sizeof(path), "%s/pzs3eu1/%05d.bin", dataDir, entry);
-        if ((fp = fopen(path, "rb")) == NULL || fseek(fp, 0, SEEK_END) != 0 || (size = ftell(fp)) < 12 || size > 64L * 1024 * 1024 ||
+        if ((fp = Port_BankFopen(path, "rb")) == NULL || fseek(fp, 0, SEEK_END) != 0 || (size = ftell(fp)) < 12 || size > 64L * 1024 * 1024 ||
             fseek(fp, 0, SEEK_SET) != 0 || (eu = malloc((size_t)size)) == NULL || fread(eu, 1, (size_t)size, fp) != (size_t)size) {
             if (fp != NULL) {
                 fclose(fp);

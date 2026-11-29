@@ -131,8 +131,32 @@ void BtlColl_NextPoolMember(BtlMemberChr *chr) {
     }
 }
 
+#ifdef PORT
+s32 BtlZw_BalancedCostume(s32 costume) {
+    extern s32 Port_NetSession(void), PortZw_NetActive(void), PortZw_NetBalanced(void), Port_SkinIsWarrior(s32);
+    return costume >= 8 && Port_NetSession() && PortZw_NetActive() && PortZw_NetBalanced() &&
+           Port_SkinIsWarrior((costume - 8) / 4);
+}
+
+s32 BtlZw_BalancedMember(void *fighter, s32 member) {
+    BtlMemberChr *chr = fighter;
+    extern s32 BattleSide_GetMemberCostume(s32 side, s32 member);
+    return chr != NULL && member >= 0 && member < chr->memberCount &&
+           (BtlZw_BalancedCostume(chr->members[member].costume) ||
+            BtlZw_BalancedCostume(BattleSide_GetMemberCostume(chr->side, member)));
+}
+
+s32 BtlZw_BalancedActive(void *fighter) {
+    BtlMemberChr *chr = fighter;
+    return chr != NULL && BtlZw_BalancedMember(chr, chr->active);
+}
+#endif
+
 static s32 BtlMember_BaseMaximum(BtlMemberChr *chr,s32 member) {
     BtlMember *m=BtlMember_Get(chr,member);
+#ifdef PORT
+    if (BtlZw_BalancedMember(chr, member)) return 40000;
+#endif
     s32 maximum=gBtlChars->paramTbl[m->chara].healthMax;
     const Bt4BalanceRule *balance = Bt4Balance_Rule(m->chara);
     maximum += balance->health * 10000;
@@ -251,6 +275,23 @@ s32 BtlMember_FindPresentIndex(BtlMemberChr *chr, s32 chara) {
     }
     return -1;
 }
+
+#ifdef PORT
+s32 BtlMember_FindFusionPartner(BtlMemberChr *chr, s32 chara, s32 skin) {
+    s32 i;
+
+    for (i = 0; i < chr->memberCount; i++) {
+        const BtlMember *m = BtlMember_Get(chr, i);
+        s32 memberSkin = m->costume >= 8 ? (m->costume - 8) / 4 : -1;
+
+        if (i != chr->active && m->present && m->chara == chara && memberSkin == skin &&
+            m->gauge.health > 0 && m->gauge.unk30 == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+#endif
 
 /* Returns the gauge block of member n. */
 BtlMemberGauge *BtlMember_GetGauge(BtlMemberChr *chr, s32 n) {
@@ -647,6 +688,16 @@ s32 BtlMember_HasKi(BtlMemberChr *chr, s32 amount) {
     }
     return 1;
 }
+
+#ifdef PORT
+void BtlMember_PayFusion(BtlMemberChr *chr, s32 cost) {
+    if (cost < 0) {
+        BtlMember_SpendKi(chr, -cost - 1, 1);
+    } else {
+        BtlMember_SubBlast(chr, cost);
+    }
+}
+#endif
 
 /* Spends ki (nothing is spent under flag 6 unless forced); returns 1 if the gauge ran out. */
 s32 BtlMember_SpendKi(BtlMemberChr *chr, s32 amount, s32 force) {

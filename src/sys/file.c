@@ -502,6 +502,9 @@ static s32 Bt4_IndexOf(s32 pt, s32 id) {
 /* Opens file `id`, translating the global id into (partition, index). */
 ADXF File_OpenById(s32 id) {
 #ifdef PORT
+    if (id >= 0x100000 && id < 0x110000) {
+        return ADXF_OpenAfs(2, id - FILE_PT2_FIRST_ID);
+    }
     if (gPortVariant != 0) {
         s32 pt = Bt4_PartitionOf(id);
         return ADXF_OpenAfs(pt, Bt4_IndexOf(pt, id));

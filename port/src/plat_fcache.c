@@ -14,12 +14,13 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include "port_asset_bank.h"
 extern void Port_StateTouch(void *p, unsigned long n); /* gs/state.c */
 
 extern const char *Port_FileRoot(void); /* plat_file.c: BT3_DATA or "gamedata" */
 
 enum { SLOTS = 32 };
-static struct { char rel[128]; FILE *fp; long size; unsigned long used; } sSlot[SLOTS];
+static struct { char rel[128]; FILE *fp; uint8_t *packed; long size; unsigned long used; } sSlot[SLOTS];
 static unsigned long sClock;
 static volatile int sLock;
 
@@ -27,7 +28,7 @@ static volatile int sLock;
    song added from outside the disc (the stage / song list names the file), else the file under mods/, else the
    original. NULL if there is none; `path` then holds the last place looked at. This is the ONE place that
    decides which file is loaded: the gameplay fingerprint (plat_fprint.c) hashes what this opens. */
-FILE *Port_FileOpenHost(const char *rel, char *path, size_t n) {
+static FILE *open_loose(const char *rel, char *path, size_t n) {
     extern int PortStages_Alias(const char *rel, char *out, unsigned n); /* plat_stages.c */
     extern int PortSongs_Alias(const char *rel, char *out, unsigned n);  /* plat_songs.c: the same for a song */
     char target[256];
@@ -62,24 +63,32 @@ FILE *Port_FileOpenHost(const char *rel, char *path, size_t n) {
     return fp;
 }
 
+FILE *Port_FileOpenHost(const char *rel, char *path, size_t n) {
+    FILE *fp = open_loose(rel, path, n);
+    return fp ? fp : Port_BankFopen(path, "rb");
+}
+
 static int slot_of(const char *rel) {
     char path[512];
     int i, old = 0;
     FILE *fp;
+    uint8_t *packed = NULL;
+    long size = -1;
 
     for (i = 0; i < SLOTS; i++) {
-        if (sSlot[i].fp != NULL && strcmp(sSlot[i].rel, rel) == 0) {
+        if ((sSlot[i].fp || sSlot[i].packed) && strcmp(sSlot[i].rel, rel) == 0) {
             sSlot[i].used = ++sClock;
             return i;
         }
     }
-    fp = Port_FileOpenHost(rel, path, sizeof(path));
-    if (fp == NULL) {
+    fp = open_loose(rel, path, sizeof(path));
+    if (!fp) packed = Port_BankLoad(path, &size);
+    if (!fp && !packed) {
         fprintf(stderr, "bt3: file not found: %s\n", path);
         return -1;
     }
     for (i = 0; i < SLOTS; i++) {
-        if (sSlot[i].fp == NULL) {
+        if (!sSlot[i].fp && !sSlot[i].packed) {
             old = i;
             break;
         }
@@ -91,9 +100,14 @@ static int slot_of(const char *rel) {
         fclose(sSlot[old].fp);
     }
     snprintf(sSlot[old].rel, sizeof(sSlot[old].rel), "%s", rel);
+    free(sSlot[old].packed);
     sSlot[old].fp = fp;
-    fseek(fp, 0, SEEK_END);
-    sSlot[old].size = ftell(fp);
+    sSlot[old].packed = packed;
+    if (fp) {
+        fseek(fp, 0, SEEK_END);
+        size = ftell(fp);
+    }
+    sSlot[old].size = size;
     {
         extern int Port_StageFits(const char *rel, long size); /* plat_stages.c */
         extern int Port_StageBufSize(void);
@@ -107,11 +121,31 @@ static int slot_of(const char *rel) {
     return old;
 }
 
+/* A file that a mod which is on answers (plat_mods.c), opened; NULL = not one. These are not kept open and nothing
+   about them is remembered: the Mod Manager and Create a Character switch them, write them again
+   and delete them while the game runs. */
+extern const char *Port_ModRedirect(const char *rel);
+
+static FILE *mod_open(const char *rel) {
+    const char *path = Port_ModRedirect(rel);
+
+    return path != NULL ? fopen(path, "rb") : NULL;
+}
+
 /* The file's size in bytes, or -1 if there is no such file. */
 long Port_FileSize(const char *rel) {
     long size;
     int i;
+    FILE *fp;
     while (__sync_lock_test_and_set(&sLock, 1)) {
+    }
+    fp = mod_open(rel);
+    if (fp != NULL) {
+        fseek(fp, 0, SEEK_END);
+        size = ftell(fp);
+        fclose(fp);
+        __sync_lock_release(&sLock);
+        return size;
     }
     i = slot_of(rel);
     size = i < 0 ? -1 : sSlot[i].size;
@@ -123,12 +157,30 @@ long Port_FileSize(const char *rel) {
 size_t Port_FileReadAt(const char *rel, long offset, void *buf, size_t bytes) {
     size_t got = 0;
     int i;
+    FILE *fp;
     while (__sync_lock_test_and_set(&sLock, 1)) {
     }
+    fp = mod_open(rel);
+    if (fp != NULL) {
+        if (fseek(fp, offset, SEEK_SET) == 0) {
+            Port_StateTouch(buf, bytes);
+            got = fread(buf, 1, bytes, fp);
+        }
+        fclose(fp);
+        __sync_lock_release(&sLock);
+        return got;
+    }
     i = slot_of(rel);
-    if (i >= 0 && fseek(sSlot[i].fp, offset, SEEK_SET) == 0) {
-        Port_StateTouch(buf, bytes); /* (gs/state.c: file data straight into watched memory) */
-        got = fread(buf, 1, bytes, sSlot[i].fp);
+    if (i >= 0 && offset >= 0) {
+        if (sSlot[i].packed && offset < sSlot[i].size) {
+            size_t remaining = (size_t)(sSlot[i].size - offset);
+            got = bytes < remaining ? bytes : remaining;
+            Port_StateTouch(buf, got);
+            memcpy(buf, sSlot[i].packed + offset, got);
+        } else if (sSlot[i].fp && fseek(sSlot[i].fp, offset, SEEK_SET) == 0) {
+            Port_StateTouch(buf, bytes);
+            got = fread(buf, 1, bytes, sSlot[i].fp);
+        }
     }
     __sync_lock_release(&sLock);
     return got;

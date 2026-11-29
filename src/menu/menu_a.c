@@ -108,9 +108,27 @@ static void PortMainMenu_OnlineLabel(void *arg,OnlineLabelProp *p){
     Ps_Sprite(arg?TBO_MAIN_ONLINE_ON:TBO_MAIN_ONLINE_OFF,Ps_Left()+x,y,Ps_Left()+x+512*sx*.9f,y+32*sy,0,0,1,1,PortMainMenu_LabelTint(p),alpha);
 }
 
+static void PortMainMenu_ZwLabel(void *arg, OnlineLabelProp *p) {
+    extern s32 PortTbo_TextId(const char *text, s32 kind);
+    extern s32 PortTbo_TextInfo(s32 id, s32 what);
+    s32 id = PortTbo_TextId("Z Warriors", 2);
+    s32 alpha = (s32)(p->mul[3] * 128) + p->add[3];
+    f32 sx=p->m[0], sy=p->m[4], x=p->m[2], y=p->m[5];
+    if (id < 0) return;
+    if (p->flags & 16) { sx *= p->scaleX; sy *= p->scaleY; }
+    if (p->flags & 2) { x += p->x; y += p->y; }
+    if (p->flags & 8) alpha = (s32)(alpha * p->alpha);
+    Ps_PageSet();
+    Ps_SetShift(0);
+    Ps_Sprite(id, Ps_Left()+x, y, Ps_Left()+x+sx*26.0f*PortTbo_TextInfo(id, 1)/1000.0f, y+32*sy,
+              0, 0, 1, 1, arg ? PS_PLAIN : Ps_Rgba(0x63,0x63,0x63,0), alpha);
+}
+
+#define MAINMENU_ZW 12
+s32 gPortDuelRole;
 #define MAINMENU_TBO 11
 #define MAINMENU_TAG 4
-#define MM_ICON(item) ((item) == MAINMENU_TBO ? 4 : (item) == MAINMENU_TAG ? 3 : (item))
+#define MM_ICON(item) ((item) == MAINMENU_ZW ? 3 : (item) == MAINMENU_TBO ? 4 : (item) == MAINMENU_TAG ? 3 : (item))
 
 extern void Flash_ClipSetCustomDraw(MFlash *,MFlashRef *,void *,void *);
 typedef struct TagSpriteProp {
@@ -524,11 +542,11 @@ void MainMenu_Draw(void) {
             uv.y1 = uv.y0 + 0x20;
             sprintf(name, "mc_menu_plate_%d", i + 1);
             Flash_FindLabel(flash, name, "mc_menu_text_off", &ref);
-            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,NULL);
+            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,NULL);
             Flash_ClipSetUv(flash, &ref, &uv);
             Flash_ClipSetTex(flash, &ref, item / 8);
             Flash_FindLabel(flash, name, "mc_menu_text_on", &ref);
-            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)2);
+            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)2);
             Flash_ClipSetUv(flash, &ref, &uv);
             Flash_ClipSetTex(flash, &ref, item / 8);
             uv.x0 = (MM_ICON(item) % 4) * 0x40;
@@ -560,11 +578,11 @@ void MainMenu_Draw(void) {
         uv.y0 = (item % 8) * 0x20;
         uv.y1 = uv.y0 + 0x20;
         Flash_FindLabel(flash, "mc_menu_plate_7", "mc_menu_text_off", &ref);
-        Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,NULL);
+        Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,NULL);
         Flash_ClipSetUv(flash, &ref, &uv);
         Flash_ClipSetTex(flash, &ref, item / 8);
         Flash_FindLabel(flash, "mc_menu_plate_7", "mc_menu_text_on", &ref);
-        Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)2);
+        Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)2);
         Flash_ClipSetUv(flash, &ref, &uv);
         Flash_ClipSetTex(flash, &ref, item / 8);
         uv.x0 = (MM_ICON(item) % 4) * 0x40;
@@ -796,6 +814,13 @@ void MainMenu_Input(s32 *result) {
             MAINMENU_CHOOSE(70);
             break;
 #ifdef PORT
+        case MAINMENU_ZW: {
+            extern s32 gPortDuelRole;
+            gPortDuelRole = 3;
+            MAINMENU_COUNT();
+            MAINMENU_CHOOSE(38);
+            break;
+        }
         case MAINMENU_TBO: /* "Tenkaichi Budokai Online": the port's screen mode runs its screens (menu/port_tbo.c) */
             gPortScreen = PORT_SCREEN_TBO;
             MAINMENU_COUNT();

@@ -1,3 +1,22 @@
+# BT4decomp 1.0.6
+
+- Added Z Warriors and its Workshop, including support for importing BT3 recipes and original appearances when their data is installed.
+- The game reads compressed, indexed asset banks. Existing installations convert eligible local game data and verify it before removing loose copies.
+- Restored the Fukkatsu title screen and integrated Ranked 2.0.
+
+<!-- bt4-update:en
+- Added Z Warriors, the Workshop, and compressed asset banks.
+- Restored the Fukkatsu title screen and integrated Ranked 2.0.
+-->
+<!-- bt4-update:es
+- Añadidos Z Warriors, la Workshop y los bancos de datos comprimidos.
+- Restaurada la pantalla de Fukkatsu e integrado Clasificatorias 2.0.
+-->
+<!-- bt4-update:pt
+- Adicionados Z Warriors, Workshop e bancos de dados compactados.
+- Restaurada a tela de Fukkatsu e integrado o modo Ranqueado 2.0.
+-->
+
 # BT4decomp 0.1.39.6 R3 1.7
 
 - Save Dios Tube replays as MP4 on Windows. Press R2 or RT from the catalogue to start recording at the beginning of a fight.

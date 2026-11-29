@@ -1185,6 +1185,117 @@ static void hud_geometry_audit(void) {
     for(k=0;k<2;++k)if(count[k])fprintf(log,"%u,%llu,%u,%u,%u,%.5f,%.5f,%.5f,%.5f,%016llx\n",present,(unsigned long long)gDrawStartNs,gGsFrame,k,count[k],box[k][0],box[k][1],box[k][2],box[k][3],(unsigned long long)signature[k]);
 }
 
+static float sPresentRect[4] = {0.0f, 0.0f, 1.0f, 1.0f}; /* (where the picture is in the window's pixels) */
+static float sMouseWinX, sMouseWinY;
+static int sMouseButtons, sMouseWheel, sMouseSeen;
+static SDL_AtomicInt sZwEscapeMode, sZwEscape;
+
+void Port_EscQuit(int enabled) {
+    SDL_SetAtomicInt(&sZwEscape, 0);
+    SDL_SetAtomicInt(&sZwEscapeMode, !enabled);
+}
+
+int Port_EscTake(void) { return SDL_SetAtomicInt(&sZwEscape, 0); }
+static int sAxisKey; /* (X, Y or Z pressed: Z Warriors' pose maker keeps its turns to that axis, 1..3; again: none) */
+
+int Port_AxisKey(void) {
+    return sAxisKey;
+}
+
+void Port_AxisKeySet(int k) {
+    sAxisKey = k;
+}
+
+void Port_MouseState(int *out) {
+    float px = sMouseWinX, py = sMouseWinY;
+    int ww = 0, wh = 0, pw = 0, ph = 0;
+
+    if (sWindow != NULL) { /* (the window's points to its pixels: a screen scaled by the system) */
+        SDL_GetWindowSize(sWindow, &ww, &wh);
+        SDL_GetWindowSizeInPixels(sWindow, &pw, &ph);
+        if (ww > 0 && wh > 0) {
+            px *= (float)pw / (float)ww;
+            py *= (float)ph / (float)wh;
+        }
+    }
+    out[0] = (int)((px - sPresentRect[0]) / (sPresentRect[2] > 1.0f ? sPresentRect[2] : 1.0f) * 10000.0f);
+    out[1] = (int)((py - sPresentRect[1]) / (sPresentRect[3] > 1.0f ? sPresentRect[3] : 1.0f) * 10000.0f);
+    out[2] = sMouseButtons;
+    out[3] = sMouseWheel;
+    out[4] = sMouseSeen;
+    sMouseWheel = 0;
+}
+
+/* F12 a screenshot, F10 a recording with the game's sound (gs_capture.cpp). */
+extern int GsCapture_Key(const SDL_Event *ev);
+extern int GsPhoto_Encode(SDL_GPUDevice *, SDL_GPUCommandBuffer *, const SDL_GPUBlitInfo *, Uint32, Uint32, SDL_GPUTextureFormat);
+extern void GsPhoto_Submitted(SDL_GPUFence *);
+extern void GsPhoto_Poll(SDL_GPUDevice *);
+static int sPhotoFrame;
+
+enum { PHOTO_OUTSIDE_BATTLE, PHOTO_HUD_VISIBLE, PHOTO_HUD_HIDDEN };
+static int sPhotoHudState;
+static int sPhotoFly, sPhotoKeys, sPhotoSpeed = 3;
+static const SDL_Scancode kPhotoKeys[] = {
+    SDL_SCANCODE_KP_4, SDL_SCANCODE_KP_6, SDL_SCANCODE_KP_2, SDL_SCANCODE_KP_8,
+    SDL_SCANCODE_KP_1, SDL_SCANCODE_KP_3, SDL_SCANCODE_KP_7, SDL_SCANCODE_KP_9,
+    SDL_SCANCODE_KP_5, SDL_SCANCODE_KP_0
+};
+
+void Port_PhotoBattleSet(int active) {
+    __atomic_store_n(&sPhotoHudState, active ? PHOTO_HUD_VISIBLE : PHOTO_OUTSIDE_BATTLE, __ATOMIC_RELAXED);
+    __atomic_store_n(&sPhotoFly, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&sPhotoKeys, 0, __ATOMIC_RELAXED);
+}
+
+int Port_PhotoHudHidden(void) {
+    return __atomic_load_n(&sPhotoHudState, __ATOMIC_RELAXED) == PHOTO_HUD_HIDDEN;
+}
+
+int Port_PhotoFly(void) {
+    return __atomic_load_n(&sPhotoFly, __ATOMIC_RELAXED);
+}
+
+int Port_PhotoKeys(void) {
+    return __atomic_load_n(&sPhotoKeys, __ATOMIC_RELAXED);
+}
+
+int Port_PhotoSpeed(void) {
+    return __atomic_load_n(&sPhotoSpeed, __ATOMIC_RELAXED);
+}
+
+static int photo_event(const SDL_Event *ev) {
+    const SDL_Scancode key = ev->key.scancode;
+    const int down = ev->type == SDL_EVENT_KEY_DOWN;
+    extern int Port_NetActive(void), Port_NetSession(void), Port_TagNetwork(void);
+    int state = __atomic_load_n(&sPhotoHudState, __ATOMIC_RELAXED);
+    if (state == PHOTO_OUTSIDE_BATTLE || Port_NetActive() || Port_NetSession() || Port_TagNetwork()) return 0;
+    if (down && !ev->key.repeat && key == SDL_SCANCODE_F8) {
+        const int next = state == PHOTO_HUD_VISIBLE ? PHOTO_HUD_HIDDEN : PHOTO_HUD_VISIBLE;
+        return __atomic_compare_exchange_n(&sPhotoHudState, &state, next, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+    }
+    if (down && !ev->key.repeat && key == SDL_SCANCODE_F7 && !Port_NetActive()) {
+        __atomic_store_n(&sPhotoKeys, 0, __ATOMIC_RELAXED);
+        __atomic_xor_fetch(&sPhotoFly, 1, __ATOMIC_RELAXED);
+        return 1;
+    }
+    if (!Port_PhotoFly()) return 0;
+    if (key == SDL_SCANCODE_KP_MULTIPLY || key == SDL_SCANCODE_KP_DIVIDE) {
+        if (down) {
+            const int step = Port_PhotoSpeed() + (key == SDL_SCANCODE_KP_MULTIPLY ? 1 : -1);
+            __atomic_store_n(&sPhotoSpeed, SDL_clamp(step, 0, 7), __ATOMIC_RELAXED);
+        }
+        return 1;
+    }
+    for (unsigned i = 0; i < SDL_arraysize(kPhotoKeys); ++i) {
+        if (key != kPhotoKeys[i]) continue;
+        if (down) __atomic_or_fetch(&sPhotoKeys, 1 << i, __ATOMIC_RELAXED);
+        else __atomic_and_fetch(&sPhotoKeys, ~(1 << i), __ATOMIC_RELAXED);
+        return 1;
+    }
+    return 0;
+}
+
 #include "../../include/bt4_dios_tube.h"
 
 static void dios_capture_gpu(int target){
@@ -1273,6 +1384,21 @@ static void vk_frame_end(void) {
     }
     { extern void Port_LagMark(int what); Port_LagMark('E'); }
     while (SDL_PollEvent(&ev)) {
+        if (ev.type == SDL_EVENT_MOUSE_MOTION) {
+            sMouseWinX = ev.motion.x;
+            sMouseWinY = ev.motion.y;
+            sMouseButtons = (int)ev.motion.state;
+            sMouseSeen = 1;
+        } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+            int mask = (int)SDL_BUTTON_MASK(ev.button.button);
+            sMouseWinX = ev.button.x;
+            sMouseWinY = ev.button.y;
+            if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) sMouseButtons |= mask;
+            else sMouseButtons &= ~mask;
+            sMouseSeen = 1;
+        } else if (ev.type == SDL_EVENT_MOUSE_WHEEL) {
+            sMouseWheel += (int)ev.wheel.y;
+        }
         if (ev.type == SDL_EVENT_QUIT) {
             exit(0);
         }
@@ -1284,7 +1410,12 @@ static void vk_frame_end(void) {
         if (Ui_Event(&ev)) { /* the settings window is open and used it (Esc closes it) */
             continue;
         }
+        if ((ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) && photo_event(&ev)) continue;
         if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_ESCAPE) {
+            if (SDL_GetAtomicInt(&sZwEscapeMode)) {
+                if (!ev.key.repeat) SDL_SetAtomicInt(&sZwEscape, 1);
+                continue;
+            }
             if (!ev.key.repeat && !Ui_QuitAsk()) { exit(0); } /* (asks first) */
         }
         if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat && ev.key.key == SDLK_F9) { /* in-between pictures on / off */
@@ -2001,11 +2132,17 @@ static void vk_frame_end(void) {
         bl.load_op = SDL_GPU_LOADOP_CLEAR;
         bl.filter = SDL_GPU_FILTER_LINEAR;
         SDL_BlitGPUTexture(cmd, &bl);
+        sPresentRect[0] = (float)bl.destination.x; /* (for the mouse: Port_MouseState) */
+        sPresentRect[1] = (float)bl.destination.y;
+        sPresentRect[2] = (float)bl.destination.w;
+        sPresentRect[3] = (float)bl.destination.h;
         gUiPresentX = (int)bl.destination.x; /* the stage-name overlay maps game pixels through this rectangle */
         gUiPresentY = (int)bl.destination.y;
         gUiPresentW = (int)bl.destination.w;
         gUiPresentH = (int)bl.destination.h;
         Ui_Draw(cmd, swap);
+        sPhotoFrame = GsPhoto_Encode(sDev, cmd, &bl, sw, sh, SDL_GetGPUSwapchainTextureFormat(sDev, sWindow)); /* (Z Warriors'
+                                                                     photo, if asked: a frame the recording does not take) */
         {   /* BT3_UI_SHOT=<frame>:<file.ppm>: the window's picture with the settings window on it, for checking
                 the settings window without a person or a screen capture (drawn a second time into a texture) */
             static int frame = -1;
@@ -2100,7 +2237,12 @@ replay_capture_done:;
         }
     }
     sEndT[4] = gpu_now();
-    if (getenv("BT3_LAG_LOG") != NULL) { /* (and when the graphics chip has finished it: lag_fence) */
+    GsPhoto_Poll(sDev);
+    if (sPhotoFrame) {
+        GsPhoto_Submitted(SDL_SubmitGPUCommandBufferAndAcquireFence(cmd));
+        sPhotoFrame = 0;
+        { extern void Port_LagMark(int what); Port_LagMark('S'); }
+    } else if (getenv("BT3_LAG_LOG") != NULL) { /* (and when the graphics chip has finished it: lag_fence) */
         SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
         extern void Port_LagMark(int what);
         Port_LagMark('S');
