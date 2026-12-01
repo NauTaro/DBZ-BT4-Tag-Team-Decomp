@@ -1,8 +1,16 @@
 #include "../../include/plat_songs.h"
+#include "../../include/port_asset_bank.h"
+#include "../../include/bt4_goku_costumes.h"
 #include <stdio.h>
 #include <string.h>
 #include <assert.h>
 #include <stdlib.h>
+long Port_BankSize(const char *p){(void)p;return -1;}
+const char *Port_ModRedirect(const char *p){(void)p;return NULL;}
+int Port_NetSession(void){return 0;}
+void Port_GokuCostumePath(const char *relative,char *path,unsigned capacity){
+    if(capacity)snprintf(path,capacity,"%s",relative);
+}
 int PortStages_Alias(const char *p,char *o,unsigned n){(void)p;(void)o;(void)n;return 0;}
 long Port_FileSize(const char *p){(void)p;assert(0);return -1;}
 size_t Port_FileReadAt(const char *p,long o,void *b,size_t n){(void)p;(void)o;(void)b;(void)n;assert(0);return 0;}
