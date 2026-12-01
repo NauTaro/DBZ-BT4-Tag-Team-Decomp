@@ -24,20 +24,23 @@ static bool cloudStoreSession(const Sj &reply,Identity &i=identities[2]){
     if(u==reply.end()||!u->is_object()||str(*u,"id").size()!=36||access.empty()||access.size()>8192||refresh.empty()||refresh.size()>1024)return false;
     i.access=std::move(access);i.refresh=std::move(refresh);i.user=str(*u,"id");i.renewAt=SDL_GetTicks()+840000;saveIdentityFor(i);return true;
 }
-static bool cloudAuthenticate(){
+static bool cloudAuthenticate(long *status=nullptr){
+    long httpStatus=0;
+    long *requestStatus=status?status:&httpStatus;
+    *requestStatus=0;
     auto &i=identities[2];if(!i.access.empty()&&SDL_GetTicks()<i.renewAt)return true;
     if(!identitySlotFor(i,cloudPreview()?"cloudflare-v5-diostube-preview":"cloudflare-v5"))return false;
     Sj answer;
     const bool recovering=!i.refresh.empty();
     if(recovering){
-        if(http("/v5/auth/refresh",{{"refresh_token",i.refresh}},false,answer,false,cloudHost))return cloudStoreSession(answer);
+        if(http("/v5/auth/refresh",{{"refresh_token",i.refresh}},false,answer,false,cloudHost,nullptr,false,requestStatus))return cloudStoreSession(answer);
         // A rejected local token must not permanently block every menu. Recover
         // using an existing, authenticated legacy identity, never a nickname or
         // a fresh anonymous account. Temporary transport failures keep the token.
-        if(lastHttpStatus!=401||!answer.is_object()||str(answer,"error")!="AUTH_REQUIRED")return false;
+        if(*requestStatus!=401||!answer.is_object()||str(answer,"error")!="AUTH_REQUIRED")return false;
         i.access.clear();i.renewAt=0;
     }
-    if(cloudPreview())return http("/v5/auth/start",Sj::object(),false,answer,false,cloudHost)&&cloudStoreSession(answer);
+    if(cloudPreview())return http("/v5/auth/start",Sj::object(),false,answer,false,cloudHost,nullptr,false,requestStatus)&&cloudStoreSession(answer);
     const int previous=activeProject;
     bool found=false,success=false;
     for(int project:{1,0}){
@@ -46,7 +49,7 @@ static bool cloudAuthenticate(){
         found=true;
         // Refresh only a pre-existing identity, never sign up on the old host.
         Sj old;
-        if(!http("/auth/v1/token?grant_type=refresh_token",{{"refresh_token",currentIdentity().refresh}},false,old)){
+        if(!http("/auth/v1/token?grant_type=refresh_token",{{"refresh_token",currentIdentity().refresh}},false,old,false,nullptr,nullptr,false,requestStatus)){
             const auto error=old.is_object()?str(old,"error_code"):std::string();
             // A stale secondary cache must not hide a valid primary session.
             if(error=="refresh_token_not_found"||error=="refresh_token_already_used"||error=="session_not_found")continue;
@@ -59,7 +62,7 @@ static bool cloudAuthenticate(){
         // New caches record the established account ID. Recovery is forbidden
         // from replacing it with another account held by this installation.
         if(recovering&&!i.user.empty()&&subject!=i.user)continue;
-        if(http("/v5/auth/exchange",{{"source",project==1?"secondary":"primary"},{"access_token",currentIdentity().access}},false,answer,false,cloudHost)){
+        if(http("/v5/auth/exchange",{{"source",project==1?"secondary":"primary"},{"access_token",currentIdentity().access}},false,answer,false,cloudHost,nullptr,false,requestStatus)){
             auto account=answer.find("user");
             if(account!=answer.end()&&account->is_object()&&
                (!recovering||i.user.empty()||str(*account,"id")==i.user))success=cloudStoreSession(answer);
@@ -68,7 +71,7 @@ static bool cloudAuthenticate(){
     }
     activeProject=previous;
     if(found||recovering)return success;
-    return http("/v5/auth/start",Sj::object(),false,answer,false,cloudHost)&&cloudStoreSession(answer);
+    return http("/v5/auth/start",Sj::object(),false,answer,false,cloudHost,nullptr,false,requestStatus)&&cloudStoreSession(answer);
 }
 #include "online_oauth_client.inc"
 static void cloudRecordBan(const Sj &body){
@@ -150,7 +153,8 @@ static int cloudEntry(void*){
             wanted=onlineMenu||state.realtime||!state.jobs.empty()||!pending.empty();
             for(const auto &g:state.releasedGenerations)if(g==state.roomGeneration)state.roomGeneration.clear();state.releasedGenerations.clear();}
         if(wanted&&!socket&&now>=retry){
-            if(cloudAuthenticate()){
+            long lastHttpStatus=0;
+            if(cloudAuthenticate(&lastHttpStatus)){
                 identityReady=true;
                 authFailures=0;
                 if(forceHttp||now<httpOnlyUntil){retry=now+60000;state.status=1;}
@@ -214,10 +218,14 @@ static int cloudEntry(void*){
             if(httpFallback||profileTransfer||replayTransfer||clipTransfer){
                 const char *path=clipTransfer?"/v5/dios-tube/preview":replayTransfer?"/v5/dios-tube/replay":
                     job.op=="profile_media_save"&&(job.args.contains("animation")||job.args.contains("detail"))?"/v5/profile/media":"/v5/api";
-                Sj body;identityReady=cloudAuthenticate();bool ok=identityReady&&http(path,{{"op",job.op},{"args",job.args}},true,body,false,cloudHost,&identities[2].access);
+                Sj body;
+                long lastHttpStatus=0;
+                identityReady=cloudAuthenticate(&lastHttpStatus);
+                bool ok=identityReady&&http(path,{{"op",job.op},{"args",job.args}},true,body,false,cloudHost,&identities[2].access,false,&lastHttpStatus);
                 if(!ok&&lastHttpStatus==401&&body.is_object()&&str(body,"error")=="AUTH_REQUIRED"){
                     identities[2].access.clear();identities[2].renewAt=0;
-                    identityReady=cloudAuthenticate();ok=identityReady&&http(path,{{"op",job.op},{"args",job.args}},true,body,false,cloudHost,&identities[2].access);
+                    identityReady=cloudAuthenticate(&lastHttpStatus);
+                    ok=identityReady&&http(path,{{"op",job.op},{"args",job.args}},true,body,false,cloudHost,&identities[2].access,false,&lastHttpStatus);
                 }
                 if(!ok&&!body.is_object())body={{"error","SIGNALING_UNAVAILABLE"}};
                 if(diagnostics&&job.op.rfind("dios_tube_",0)==0)

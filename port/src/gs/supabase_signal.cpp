@@ -61,7 +61,6 @@ struct Identity {
 };
 std::array<Identity,4> identities;
 int activeProject=0;
-thread_local long lastHttpStatus=0;
 const bt4route::Endpoint &endpoint(){return bt4route::endpoints[activeProject];}
 Identity &currentIdentity(){return identities[activeProject];}
 #ifdef _WIN32
@@ -134,8 +133,8 @@ static bool emit(int consumer,const Sj &j){
     if(state.events[consumer].size()>=128){state.status=-1;return false;}
     state.events[consumer].push_back(std::move(body));return true;
 }
-static bool http(const std::string &path,const Sj &body,bool authenticated,Sj &answer,bool optional=false,const char *hostOverride=nullptr,const std::string *accessOverride=nullptr,bool get=false){
-    lastHttpStatus=0;
+static bool http(const std::string &path,const Sj &body,bool authenticated,Sj &answer,bool optional=false,const char *hostOverride=nullptr,const std::string *accessOverride=nullptr,bool get=false,long *status=nullptr){
+    if(status)*status=0;
     const std::string data=get?std::string():body.dump();std::string result;long code=0;
     const bool replayTransfer=hostOverride&&path=="/v5/dios-tube/replay";
     const bool previewTransfer=hostOverride&&path=="/v5/dios-tube/preview";
@@ -180,7 +179,8 @@ static bool http(const std::string &path,const Sj &body,bool authenticated,Sj &a
     auto rc=curl_easy_perform(request);curl_easy_getinfo(request,CURLINFO_RESPONSE_CODE,&code);
     curl_easy_cleanup(request);curl_slist_free_all(headers);if(rc!=CURLE_OK)return false;
 #endif
-    lastHttpStatus=code;answer=Sj::parse(result,nullptr,false);
+    if(status)*status=code;
+    answer=Sj::parse(result,nullptr,false);
     return code>=200&&code<300&&!answer.is_discarded();
 }
 static bool authenticate(){
@@ -355,9 +355,13 @@ static int entry(void*){
                 auto operation=rankedRpc?job.op.substr(7):job.op;
                 Sj request=turn?Sj{{"p_generation",str(job.args,"generation")}}:
                     Sj{{"p_op",operation},{"p_args",job.args}};
-                lastHttpStatus=0;
-                bool ok=authenticate()&&http(rpcPath,request,true,reply,turn);
-                if(!turn&&!ok&&lastHttpStatus==401){identity.access.clear();identity.renewAt=0;ok=authenticate()&&http(rpcPath,request,true,reply);}
+                long lastHttpStatus=0;
+                bool ok=authenticate()&&http(rpcPath,request,true,reply,turn,nullptr,nullptr,false,&lastHttpStatus);
+                if(!turn&&!ok&&lastHttpStatus==401){
+                    identity.access.clear();identity.renewAt=0;
+                    lastHttpStatus=0;
+                    ok=authenticate()&&http(rpcPath,request,true,reply,false,nullptr,nullptr,false,&lastHttpStatus);
+                }
                 if(turn&&!ok&&lastHttpStatus==404){reply={{"state","disabled"}};ok=true;}
                 if(!ok){
                     fprintf(stderr,"bt4: signaling: RPC %s failed (HTTP %ld)\n",job.op.c_str(),lastHttpStatus);

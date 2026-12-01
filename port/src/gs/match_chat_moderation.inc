@@ -38,7 +38,8 @@ static int matchChatEntry(void*){
         }
         const bool status=job.body.is_null();
         Sj reply;
-        const bool ok=http(job.path,job.body,false,reply,true,"bt4-match-chat-log.mellamannau22.workers.dev",nullptr,status);
+        long lastHttpStatus=0;
+        const bool ok=http(job.path,job.body,false,reply,true,"bt4-match-chat-log.mellamannau22.workers.dev",nullptr,status,&lastHttpStatus);
         if(!reply.is_object())continue;
         const auto muted=reply.find("muted");
         const bool accepted=status&&ok&&muted!=reply.end()&&muted->is_boolean();

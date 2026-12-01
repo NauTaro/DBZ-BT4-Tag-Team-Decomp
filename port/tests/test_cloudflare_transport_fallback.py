@@ -25,12 +25,13 @@ class TransportFallbackTests(unittest.TestCase):
 #include <vector>
 #include "JSON_HEADER"
 #include "PROFILE_HEADER"
+#include "DIOS_HEADER"
 using Sj=nlohmann::json;using Uint64=uint64_t;
 #define BT4_CANONICAL_VERSION "0.1.39.6-R1.5"
 struct Job{int consumer=4;unsigned serial=1;std::string op="nickname_get";Sj args=Sj::object();unsigned session=0;Uint64 notBefore=0,expires=0;};
-struct State{std::mutex lock;bool quit=false;unsigned realtime=0,consumers=1u<<4;std::deque<Job> jobs;std::array<unsigned,6> sessions={};std::array<std::deque<std::string>,6> events;std::string roomGeneration;std::deque<std::string> releasedGenerations;int status=0;void *wake=nullptr;}state;
+struct State{std::mutex lock;bool quit=false;unsigned realtime=0,consumers=1u<<4;std::deque<Job> jobs;std::array<unsigned,6> sessions={};std::array<std::deque<std::string>,6> events;std::string roomGeneration,banReason;bool banned=false;int oauthStatus=0;std::deque<std::string> releasedGenerations;int status=0;void *wake=nullptr;}state;
 struct Identity{std::string access="cached";Uint64 renewAt=840000;};static std::array<Identity,3> identities;
-static Uint64 clockNow=0,rateUntil=0;static int sockets=0,authCalls=0,replies=0,mode=0;static long lastHttpStatus=0;static bool forced=false;
+static Uint64 clockNow=0,rateUntil=0;static int sockets=0,authCalls=0,replies=0,mode=0;static bool forced=false;
 static const char *cloudUrl="https://fixture.invalid",*cloudHost="fixture.invalid";
 static Uint64 SDL_GetTicks(){return clockNow;}
 static const char *SDL_getenv(const char *name){return forced&&!strcmp(name,"BT4_SIGNAL_HTTPS_ONLY")?"1":nullptr;}
@@ -52,11 +53,16 @@ static void SDL_WaitSemaphoreTimeout(void*,int){
  if(clockNow>125000)state.quit=true;
 }
 static void wake(void*){}
+struct OnlineBrowserLogin {};
+static int cloudOAuthTick(OnlineBrowserLogin &, Uint64){return 0;}
+static void cloudRecordBan(const Sj &){}
+constexpr int BT4_ONLINE_LOGIN_DONE=1;
 static std::string str(const Sj &j,const char *k){auto i=j.find(k);return i!=j.end()&&i->is_string()?i->get<std::string>():std::string();}
 static int Update_OnlineRequired(){return 0;}static void Update_SetOnlineRequired(int){}
 namespace bt4route{static bool admission(const std::string &op){return op=="create"||op=="join"||op=="queue"||op=="ranked_queue";}}
-static bool cloudAuthenticate(){++authCalls;if(clockNow<rateUntil){lastHttpStatus=429;return false;}identities[2].access="renewed";identities[2].renewAt=clockNow+840000;lastHttpStatus=200;return true;}
-static bool http(const std::string &,const Sj &request,bool,Sj &answer,bool=false,const char *=nullptr,const std::string *=nullptr){
+static bool cloudAuthenticate(long *status=nullptr){++authCalls;if(clockNow<rateUntil){if(status)*status=429;return false;}identities[2].access="renewed";identities[2].renewAt=clockNow+840000;if(status)*status=200;return true;}
+static bool http(const std::string &,const Sj &request,bool,Sj &answer,bool=false,const char * = nullptr,const std::string * = nullptr,bool=false,long *status=nullptr){
+ if(status)*status=200;
  if(mode==2){
   assert(request["op"]=="profile_media_save");
   assert(request["args"]["frames"][0].get<std::string>().size()==17600);
@@ -112,8 +118,8 @@ int main(){
 }
 '''.replace('"JSON_HEADER"','"'+(ROOT/'port/third_party/voice/json.hpp').as_posix()+'"').replace(
             '"PROFILE_HEADER"','"'+(ROOT/'port/src/gs/profile_cards.h').as_posix()+'"').replace(
-            'PRODUCTION_ENTRY',entry).replace('PRODUCTION_EMIT',emit).replace('PRODUCTION_READ',read).replace(
-            'const char *=nullptr','const char *host=nullptr').replace('const std::string *=nullptr','const std::string *token=nullptr')
+            '"DIOS_HEADER"','"'+(ROOT/'port/include/bt4_dios_tube.h').as_posix()+'"').replace(
+            'PRODUCTION_ENTRY',entry).replace('PRODUCTION_EMIT',emit).replace('PRODUCTION_READ',read)
         with tempfile.TemporaryDirectory() as tmp:
             d=Path(tmp);src=d/'fallback.cpp';src.write_text(fixture,encoding='utf8');exe=d/('fallback.exe' if os.name=='nt' else 'fallback')
             opts={'creationflags':0x08004000} if os.name=='nt' else {}
