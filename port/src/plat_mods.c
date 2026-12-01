@@ -48,6 +48,7 @@ extern int Port_CachedFighterCount(void);
 #include <windows.h>
 #define make_dir_one(p) _mkdir(p)
 #else
+#include <unistd.h>
 #define make_dir_one(p) mkdir(p, 0777)
 #endif
 
@@ -11553,7 +11554,11 @@ static void remove_tree(const char *path, int depth) {
         }
     }
     closedir(dir);
+#ifdef _WIN32
+    _rmdir(path);
+#else
     rmdir(path);
+#endif
 }
 
 /* Unpacks an archive into a folder with the tar that comes with Windows (it reads zip, 7z and rar). 1 = done. */
