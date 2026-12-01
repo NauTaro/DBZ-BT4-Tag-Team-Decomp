@@ -13,6 +13,13 @@ EXPECTED_SHA256 = '8fab2442498f9662e37a2011ee65fe222d0a939f7c14f232c495a3c728391
 PLATFORMS = ('windows-x64', 'linux-x64', 'macos-arm64')
 
 
+def file_hash(file):
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: file.read(1024 * 1024), b''):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
 def bundle(archive, bank):
     with tempfile.NamedTemporaryFile(dir=archive.parent, suffix='.zip', delete=False) as file:
         output = Path(file.name)
@@ -34,7 +41,7 @@ def bundle(archive, bank):
             after = [(m.filename, m.CRC, m.file_size, m.external_attr) for m in result.infolist()]
             assert after[:-1] == before and after[-1][0] == BANK_PATH
             with result.open(BANK_PATH) as contents:
-                assert hashlib.file_digest(contents, 'sha256').hexdigest() == EXPECTED_SHA256
+                assert file_hash(contents) == EXPECTED_SHA256
         output.replace(archive)
     finally:
         output.unlink(missing_ok=True)
@@ -48,7 +55,7 @@ def main():
     with args.bank.open('rb') as file:
         magic, count, _ = struct.unpack('<8sII', file.read(16))
         file.seek(0)
-        if magic != b'BT4BANK1' or count != 2093 or hashlib.file_digest(file, 'sha256').hexdigest() != EXPECTED_SHA256:
+        if magic != b'BT4BANK1' or count != 2093 or file_hash(file) != EXPECTED_SHA256:
             raise SystemExit('Unexpected BT3 appearance bank')
     for platform in PLATFORMS:
         bundle(args.assets / f'BT4decomp-{platform}.zip', args.bank)

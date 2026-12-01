@@ -21,9 +21,13 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
     outputs:
       title: ${{ steps.version.outputs.title }}
       canonical: ${{ steps.version.outputs.canonical }}
+      artifact-run: ${{ steps.previous.outputs.run }}
     steps:
       - uses: actions/checkout@v4
 
@@ -76,8 +80,27 @@ jobs:
               output.write('canonical=' + canonical + '\n')
           PY
 
+      - name: Verify the completed 1.6 platform builds
+        if: github.ref_name == 'v1.6' && vars.BT4_WINDOWS_SIGNING != 'signpath'
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=fc000925f87fdebe40a9c2f1d8fbc24f3553764d
+          run=46703696954
+          git fetch --no-tags --depth=1 origin "$base"
+          git diff --exit-code "$base" HEAD -- . ':!.github/workflows/release.yml' ':!port/tools/bundle_bt3_bank.py'
+          api="repos/$GITHUB_REPOSITORY/actions/runs/$run"
+          test "$(gh api "$api" --jq .head_sha)" = "$base"
+          gh api "$api/jobs?filter=latest" \
+            --jq '[.jobs[] | select(.name == "build" or .name == "native / linux" or .name == "native / macos") | .conclusion] == ["success","success","success"]' \
+            | grep -qx true
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
       - uses: docker/setup-buildx-action@v3
+        if: steps.previous.outputs.run == ''
       - uses: docker/build-push-action@v6
+        if: steps.previous.outputs.run == ''
         with:
           context: port/release
           tags: bt4-port-release:jammy
@@ -86,6 +109,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Build the Windows package
+        if: steps.previous.outputs.run == ''
         env:
           BT3_BUILD_KEY: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.BT3_BUILD_KEY || '' }}
           BT3_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
@@ -95,13 +119,14 @@ jobs:
             bt4-port-release:jammy sh port/release/inside.sh
 
       - uses: actions/upload-artifact@v4
+        if: steps.previous.outputs.run == ''
         with:
           name: DBZ-BT4-Tag-Team-Decomp-windows-x64
           path: port/build/BT4decomp-windows-x64.zip
           if-no-files-found: error
 
   native:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && (github.ref_name != 'v1.6' || vars.BT4_WINDOWS_SIGNING == 'signpath')
     uses: ./.github/workflows/native-platforms.yml
     with:
       version: ${{ github.ref_name }}
@@ -276,24 +301,33 @@ jobs:
   prepare-release:
     if: >-
       ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
-      needs.build.result == 'success' && needs.native.result == 'success' &&
+      needs.build.result == 'success' && (needs.native.result == 'success' || needs.build.outputs.artifact-run != '') &&
       (vars.BT4_WINDOWS_SIGNING != 'signpath' || needs.windows-authenticode.result == 'success') }}
     needs: [build, native, windows-authenticode]
     runs-on: ubuntu-22.04
     timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: ${{ vars.BT4_WINDOWS_SIGNING == 'signpath' && 'BT4decomp-windows-x64-authenticode' || 'DBZ-BT4-Tag-Team-Decomp-windows-x64' }}
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.build.outputs.artifact-run || github.run_id }}
           path: release-assets
       - uses: actions/download-artifact@v4
         with:
           name: BT4decomp-linux-x64
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.build.outputs.artifact-run || github.run_id }}
           path: release-assets
       - uses: actions/download-artifact@v4
         with:
           name: BT4decomp-macos-arm64
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.build.outputs.artifact-run || github.run_id }}
           path: release-assets
       - name: Bundle the verified BT3 appearances for automatic installation
         if: github.ref_name == 'v1.6'
