@@ -2764,6 +2764,11 @@ static void Tb_DrawHub(void) {
 static void Tb_RankedUiView(Bt4RankedView *view){
     memset(view,0,sizeof(*view));
     if(!getenv("BT4_RENDER_TEST"))Port_RankedView(view);
+    else if(sTb->mode==TB_PROFILE){
+        view->state=1;
+        view->wins=18;
+        view->losses=7;
+    }
     else if(getenv("BT4_RENDER_RANKED_WEEKLY")){
         view->state=view->streakScoring=view->monthlyReset=1;
         view->rating=143;view->streakWins=4;view->streakPoints=64;
@@ -3666,12 +3671,14 @@ static void Tb_DrawQuickText(void) {
 static void Tb_DrawProfile(void) {
     Tb_Hosts(TBO_HOSTS_THUMBS_UP, 408.0f, 350.0f, 250.0f);
     Tb_DrawRows(PR_COUNT, sTb->prCur, 110.0f);
+    Ps_Panel(TBO_KIT_WINDOW, 14.0f, 148.0f, 300.0f, 249.0f, 0x80);
 }
 
 static void Tb_DrawProfileText(void) {
     static char value[PR_COUNT][32];
     static char *label[PR_COUNT] = {"Name"};
     s32 i;
+    Bt4RankedView ranked;
 
     Ps_Copy(value[PR_NAME], Port_NetNameGet(), 32);
     Ps_Text(26.0f, 76.0f, "PLAYER CARD", 0.62f, 0.0f, 2);
@@ -3682,6 +3689,22 @@ static void Tb_DrawProfileText(void) {
         Ps_Align(2);
         Ps_TextRaw(252.0f, Ps_TextTop(y + 13.0f, 0.54f), value[i], 0.54f, 126.0f, 3);
         Ps_Align(0);
+    }
+
+    Ps_Text(26.0f, 162.0f, "Ranked record", 0.62f, 260.0f, 2);
+    Tb_RankedUiView(&ranked);
+    if (ranked.state == 1) {
+        char wins[16], losses[16];
+        snprintf(wins, sizeof(wins), "%d", ranked.wins);
+        snprintf(losses, sizeof(losses), "%d", ranked.losses);
+        Ps_Text(36.0f, 191.0f, "Ranked wins", 0.60f, 170.0f, 0);
+        Ps_Text(36.0f, 220.0f, "Ranked losses", 0.60f, 170.0f, 0);
+        Ps_Align(2);
+        Ps_TextRaw(274.0f, 191.0f, wins, 0.60f, 56.0f, 3);
+        Ps_TextRaw(274.0f, 220.0f, losses, 0.60f, 56.0f, 3);
+        Ps_Align(0);
+    } else {
+        Ps_Text(36.0f, 193.0f, ranked.state < 0 ? "Ranked service unavailable" : "Loading Ranked status...", 0.58f, 230.0f, 3);
     }
 }
 

@@ -628,7 +628,7 @@ extern "C" void Port_ProfileCardForPlayer(const char *name,Bt4ProfileCard *out){
         const auto card=member.find("card");
         if(card!=member.end()&&card->is_object())*out=profileCard(*card);
         const auto wins=member.find("wins"), losses=member.find("losses");
-        if(d.ranked&&wins!=member.end()&&losses!=member.end()&&wins->is_number_integer()&&losses->is_number_integer()){
+        if(wins!=member.end()&&losses!=member.end()&&wins->is_number_integer()&&losses->is_number_integer()){
             out->rankedWins=int(std::clamp(wins->get<double>(),0.0,1000000.0));
             out->rankedLosses=int(std::clamp(losses->get<double>(),0.0,1000000.0));
             out->hasRankedRecord=1;

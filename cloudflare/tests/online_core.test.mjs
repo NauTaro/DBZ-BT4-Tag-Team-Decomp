@@ -415,6 +415,23 @@ function rankedPair(f){const a=f.user('First'),b=f.user('Second');const args={..
     f.invoke(a,'ranked_queue',args);const r=f.invoke(b,'ranked_queue',args);
     f.invoke(a,'ranked_heartbeat',{match:r.generation});f.invoke(b,'ranked_heartbeat',{match:r.generation});
     const admitted=f.c.one('SELECT a,b FROM ranked_matches WHERE id=?',r.generation);return {...admitted,id:r.generation};}
+test('match found returns the same Ranked record as Profile in both queues, including newcomers', () => {
+    for (const operation of ['queue', 'ranked_queue']) {
+        const f = fixture(), veteran = f.user('Veteran'), newcomer = f.user('Newcomer');
+        f.c.run("INSERT INTO ranked_players VALUES(?,'solo','Veteran',1000,18,7)", veteran);
+        const args = {...profile, ruleset:'solo'};
+        assert.equal(f.invoke(veteran, operation, args).state, 'waiting');
+        const room = f.invoke(newcomer, operation, args);
+        assert.equal(room.members.length, 2);
+        for (const [user, name] of [[veteran, 'Veteran'], [newcomer, 'Newcomer']]) {
+            const member = room.members.find(row => row.name === name);
+            const record = f.invoke(user, 'ranked_status');
+            assert.deepEqual([member.wins, member.losses], [record.wins, record.losses]);
+            assert.deepEqual([member.wins, member.losses], user === veteran ? [18,7] : [0,0]);
+        }
+        assert.equal(room.members.find(row => row.name === 'Veteran').rating, operation === 'ranked_queue' ? 1000 : undefined);
+    }
+});
 test('ranked matchmaking leaves a veteran waiting and matches the closest rating first',()=>{
     const f=fixture(),veteran=f.user('Veteran'),eligible=f.user('Eligible'),closest=f.user('Closest'),newcomer=f.user('Newcomer');
     const args={...profile,ruleset:'solo'};
@@ -446,7 +463,7 @@ test('ranked rooms return the rating and record of the two competitors only',()=
     const observer=f.user('Observer');
     const casual=f.invoke(observer,'create',profile);
     assert.equal(casual.members[0].rating,undefined);
-    assert.equal(casual.members[0].wins,undefined);
+    assert.deepEqual([casual.members[0].wins,casual.members[0].losses],[0,0]);
     assert.equal(room.generation,id);
 });
 test('a quitter loses points, the connected player gains, and repeated settlement is idempotent',()=>{

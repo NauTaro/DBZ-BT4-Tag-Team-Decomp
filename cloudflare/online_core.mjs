@@ -103,8 +103,8 @@ export class OnlineCore {
             ,(SELECT id FROM online_profile_media WHERE user_id=m.user_id AND kind='banner') banner
             ,(SELECT id FROM online_profile_banner_motion WHERE user_id=m.user_id) banner_motion
             FROM online_members m LEFT JOIN online_profile_cards c ON c.user_id=m.user_id
-            LEFT JOIN ranked_players p ON p.user_id=m.user_id AND p.ruleset='solo' AND ?=1
-            WHERE m.room=? ORDER BY m.peer`,ranked?1:0,r.id);
+             LEFT JOIN ranked_players p ON p.user_id=m.user_id AND p.ruleset='solo' AND m.role='player'
+             WHERE m.room=? ORDER BY m.peer`,r.id);
         const now=this.now();
         const matchV2=ranked&&this.one('SELECT 1 FROM ranked_v2_matches WHERE match_id=?',r.generation);
         const round=matchV2?(this.one('SELECT round FROM ranked_v2_rematches WHERE match_id=?',r.generation)?.round??1):0;
@@ -119,8 +119,11 @@ export class OnlineCore {
             rules:r.rules,host:1,self:m.peer,capacity:r.capacity,joinable:!!r.joinable,expires_at:new Date(r.expires).toISOString(),
             members:members.map(member=>{
                 const {peer,name,role,avatar,motion,banner,banner_motion,rating,wins,losses}=member;
-                const entry={peer,name,role,...(ranked&&role==='player'&&Number.isInteger(rating)?{rating,wins,losses}:{})};
+                const entry={peer,name,role};
                 if (role === 'player') {
+                    entry.wins = wins ?? 0;
+                    entry.losses = losses ?? 0;
+                    if (ranked && Number.isInteger(rating)) entry.rating = rating;
                     const costumes = JSON.parse(member.costumes);
                     if (costumes.length) entry.costumes = costumes;
                 }
