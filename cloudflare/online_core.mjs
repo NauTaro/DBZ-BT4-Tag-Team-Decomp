@@ -74,12 +74,30 @@ export class OnlineCore {
     dragonBallEvent(){
         return this.one("SELECT value FROM online_meta WHERE key='dragon_ball_event'")?.value==='1';
     }
+    costumeAccess(user) {
+        return this.rows('SELECT costume FROM online_costume_grants WHERE user_id=? ORDER BY costume', user)
+            .map(row => row.costume);
+    }
+    setCostumeAccess({user, costume, enabled}) {
+        if (typeof user !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(user) ||
+            !['gohan-black-saiyaman', 'videl-great-saiyawoman'].includes(costume) ||
+            typeof enabled !== 'boolean' || !this.one('SELECT 1 FROM online_users WHERE id=?', user)) {
+            throw new Error('BAD_ACCOUNT');
+        }
+        if (enabled) {
+            this.run('INSERT OR IGNORE INTO online_costume_grants VALUES(?,?)', user, costume);
+        } else {
+            this.run('DELETE FROM online_costume_grants WHERE user_id=? AND costume=?', user, costume);
+        }
+        return {costume, enabled};
+    }
     descriptor(user){
         const m=this.member(user);if(!m||m.expires<=this.now())return {version:1,state:'none'};
         const r=this.one('SELECT * FROM online_rooms WHERE id=?',m.room);
         const ranked=r.wire.startsWith('ranked-v1:');
         const members=this.rows(`SELECT m.peer,m.name,m.role,m.udp,c.name_color,c.background,c.decoration,c.premium_until
             ,p.rating,p.wins,p.losses
+            ,(SELECT json_group_array(costume) FROM online_costume_grants WHERE user_id=m.user_id) costumes
             ,(SELECT id FROM online_profile_media WHERE user_id=m.user_id AND kind='avatar') avatar
             ,(SELECT id FROM online_profile_media WHERE user_id=m.user_id AND kind='motion') motion
             ,(SELECT id FROM online_profile_media WHERE user_id=m.user_id AND kind='banner') banner
@@ -102,6 +120,10 @@ export class OnlineCore {
             members:members.map(member=>{
                 const {peer,name,role,avatar,motion,banner,banner_motion,rating,wins,losses}=member;
                 const entry={peer,name,role,...(ranked&&role==='player'&&Number.isInteger(rating)?{rating,wins,losses}:{})};
+                if (role === 'player') {
+                    const costumes = JSON.parse(member.costumes);
+                    if (costumes.length) entry.costumes = costumes;
+                }
                 if(member.name_color==null&&!avatar)return entry;
                 const card=profileCard(member,now);
                 card.media={...(avatar?{avatar}:{}),...(card.premium&&motion?{motion}:{}),...(card.premium&&banner?{banner}:{}),
@@ -468,6 +490,7 @@ export class OnlineCore {
         if(op==='create')return this.create(user,a);
         if(op==='join')return this.join(user,a);
         if(op==='queue')return this.queue(user,a);
+        if(op==='costume_access')return {costumes:this.costumeAccess(user)};
         if(op==='get')return this.descriptor(user);
         if(op==='signal')return this.signal(user,a);
         if(op==='cancel'){this.run('DELETE FROM online_queue WHERE user_id=?',user);return {state:'cancelled'};}

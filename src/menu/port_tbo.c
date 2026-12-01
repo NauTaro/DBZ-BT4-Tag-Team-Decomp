@@ -3,6 +3,7 @@ extern int Port_TagTeams(int,int),Port_TagSlot(int,int,int),Port_TagSlots(void),
 #include "common.h"
 #include "../../port/src/gs/online_language.h"
 #include "../../port/src/gs/match_supabase.h"
+#include "../../port/src/gs/supabase_signal.h"
 #include "menu/menu_e.h"
 #include "battle/tag_team_native.h"
 #include "sys/pad.h"
@@ -431,6 +432,7 @@ typedef struct TboScreen {
     s32 oldTold;
     char sayLine[256];
     s32 hubCur;
+    s32 loginOpen, loginRow, loginRecover, loginMouse;
     s32 rankedCur, rankedPage;
     s32 nicknameState, nicknameRequired, nicknameSaving;
     f32 hubY;           /* where the hub's cursor plate is drawn: it glides */
@@ -2023,11 +2025,72 @@ static s32 Tb_NicknameCanPlay(void) {
     return 0;
 }
 
+static void Tb_LoginDone(void) {
+    sTb->loginOpen = 0;
+    sTb->loginRecover = 0;
+    if (!getenv("BT4_RENDER_TEST")) Port_OnlineNicknameBegin();
+}
+
+static void Tb_LoginUpdate(s32 live) {
+    extern void Port_MouseState(s32 *out);
+    Pad *pad = &gPad[0];
+    s32 mouse[5], clicked, x, y, activate;
+    s32 status = Bt4OnlineLogin_Status();
+
+    if (!live) return;
+    if (status == BT4_ONLINE_LOGIN_DONE) {
+        Bt4OnlineLogin_Cancel();
+        Tb_LoginDone();
+        return;
+    }
+    if (pad->gamePressed & (PADG_TRIANGLE | PADG_CIRCLE)) {
+        Bt4OnlineLogin_Cancel();
+        if (sTb->loginRecover) {
+            sTb->loginRecover = 0;
+            sTb->loginRow = 3;
+        } else if (status == BT4_ONLINE_LOGIN_IDLE) {
+            sTb->leaving = 1;
+            ColorFade_StartOut(0, 0, 0, 20);
+        }
+        return;
+    }
+    if (status == BT4_ONLINE_LOGIN_PENDING || status == BT4_ONLINE_LOGIN_BROWSER) return;
+    Ps_Move(&sTb->loginRow, sTb->loginRecover ? 2 : 4);
+    Port_MouseState(mouse);
+    clicked = (mouse[2] & 1) && !sTb->loginMouse;
+    sTb->loginMouse = mouse[2] & 1;
+    x = mouse[0] * 512 / 10000;
+    y = mouse[1] * 448 / 10000;
+    activate = (pad->gamePressed & PADG_CROSS) != 0;
+    if (clicked && x >= 105 && x <= 407) {
+        if (y >= 168 && y <= 202) { sTb->loginRow = 0; activate = 1; }
+        if (y >= 210 && y <= 244) { sTb->loginRow = 1; activate = 1; }
+        if (!sTb->loginRecover && y >= 252 && y <= 291) { sTb->loginRow = 2; activate = 1; }
+        if (!sTb->loginRecover && y >= 296 && y <= 324) { sTb->loginRow = 3; activate = 1; }
+    }
+    if (!activate) return;
+    Snd_PlaySe(1, 1);
+    if (sTb->loginRow == 2) {
+        Bt4OnlineLogin_Cancel();
+        Tb_LoginDone();
+    } else if (sTb->loginRow == 3) {
+        Bt4OnlineLogin_Cancel();
+        sTb->loginRecover = 1;
+        sTb->loginRow = 0;
+    } else if (!Bt4OnlineLogin_Start(sTb->loginRow + 1, sTb->loginRecover)) {
+        Tb_Note("Account sign-in is unavailable.");
+    }
+}
+
 static void Tb_HubUpdate(s32 live) {
     Pad *pad = &gPad[0];
     int min = 0;
     int latest = 0;
 
+    if (sTb->loginOpen) {
+        Tb_LoginUpdate(live);
+        return;
+    }
     if (!sTb->oldTold && Port_LobbyRelease(&min, &latest) < min) { /* (the service's answer to hello: PortTbo_Run) */
         sTb->oldTold = 1;
         Tb_Say("Update available. Online servers are unreachable until you update.");
@@ -2738,9 +2801,56 @@ static void Tb_DrawMostWanted(void){
     }
 }
 
+static void Tb_DrawLogin(void) {
+    s32 i;
+    const s32 status = Bt4OnlineLogin_Status();
+    const u32 dark = Ps_Rgba(8, 15, 24, 0x64);
+    const u32 white = Ps_Rgba(255, 255, 255, 0x80);
+    const u32 light = Ps_Rgba(235, 246, 255, 0x80);
+    const u32 ink = Ps_Rgba(31, 31, 31, 0x80);
+    const u32 discord = Ps_Rgba(88, 101, 242, 0x80);
+    const u32 focus = Ps_Rgba(255, 215, 112, 0x80);
+    const char *feedback = status == BT4_ONLINE_LOGIN_BROWSER ? "Finish signing in in your browser."
+        : status == BT4_ONLINE_LOGIN_PENDING ? "Opening sign-in..."
+        : status == BT4_ONLINE_LOGIN_NOT_FOUND ? "This account has not been linked."
+        : status == BT4_ONLINE_LOGIN_ALREADY_LINKED ? "This account is already linked."
+        : status == BT4_ONLINE_LOGIN_UNAVAILABLE ? "Account sign-in is unavailable."
+        : status == BT4_ONLINE_LOGIN_FAILED ? "Could not complete sign-in. Try again."
+        : sTb->loginRecover ? "Choose the provider you linked to your account." : "";
+    Ps_SetShift(0.0f);
+    Ps_Align(1);
+    Ps_Rect(0, 0, 512.0f, 448.0f, dark, dark);
+    Ps_Panel(TBO_KIT_WINDOW, 82.0f, 89.0f, 430.0f, 358.0f, 0x80);
+    Ps_Text(256.0f, 108.0f, sTb->loginRecover ? "Recover your account" : "BT4 Online account", 0.94f, 312.0f, 0);
+    if (!sTb->loginRecover) {
+        Ps_Text(256.0f, 141.0f, "Sign in to save your progress and recover your account.", 0.60f, 302.0f, 0);
+    }
+    for (i = 0; i < 2; i++) {
+        f32 y = 168.0f + 42.0f * i;
+        u32 fill = i ? white : discord;
+        u32 rim = sTb->loginRow == i ? focus : Ps_Rgba(116, 119, 117, 0x80);
+        Ps_Rect(105.0f, y, 407.0f, y + 34.0f, rim, rim);
+        Ps_Rect(106.0f, y + 1.0f, 406.0f, y + 33.0f, fill, fill);
+        Ps_Icon(i ? TBO_GOOGLE_SIGN_IN : TBO_DISCORD, 126.0f, y + 17.0f, 15.0f, 0x80);
+        Ps_TextEx(256.0f, y + 8.0f, i ? "Sign in with Google" : "Sign in with Discord",
+                  0.72f, 252.0f, i ? ink : light, i ? ink : light, 0);
+    }
+    if (!sTb->loginRecover) {
+        Ps_Pill(sTb->loginRow == 2 ? TBO_KIT_SEL : TBO_KIT_BAR, 105, 252, 407, 291, 0x80);
+        Ps_Text(256.0f, 256.0f, "Play as Guest", 0.72f, 270.0f, sTb->loginRow == 2 ? 1 : 0);
+        Ps_Text(256.0f, 274.0f, "Keep your progress with the existing account system.", 0.53f, 276.0f, sTb->loginRow == 2 ? 1 : 0);
+        Ps_Text(256.0f, 303.0f, "Forgot your account?", 0.68f, 250.0f, sTb->loginRow == 3 ? 3 : 0);
+        if (sTb->loginRow == 3) {
+            Ps_Rect(192, 320, 320, 321, focus, focus);
+        }
+    }
+    if (*feedback) Ps_Text(256.0f, 332.0f, (char *)feedback, 0.56f, 306.0f, 0);
+    Ps_Align(0);
+}
+
 static void Tb_DrawHubText(void) {
     s32 i;
-    s32 online=getenv("BT4_RENDER_TEST")?-1:Port_OnlinePresence(1);
+    s32 online=getenv("BT4_RENDER_TEST")||sTb->loginOpen?-1:Port_OnlinePresence(1);
     char presence[80];
     f32 slide = (1.0f - Tb_In(0)) * -160.0f;
 
@@ -6377,7 +6487,11 @@ s32 PortTbo_Run(void) {
     }
     if(!Tb_TagPrivate()){
         Port_NetNameGet();
-        if(!sTagHomeEntry&&!getenv("BT4_RENDER_TEST"))Port_OnlineNicknameBegin();
+        if (!sTagHomeEntry && !fromDiosViewer && !Port_LobbyWantsScreen() && !Port_LobbyInBackground() &&
+            (getenv("BT4_RENDER_TEST") == NULL || getenv("BT4_TBO_LOGIN_PREVIEW"))) {
+            Bt4OnlineLogin_Cancel();
+            sTb->loginOpen = 1;
+        } else if (!sTagHomeEntry && !getenv("BT4_RENDER_TEST")) Port_OnlineNicknameBegin();
     }
     gPortTboSpar = 0;
     if (!sTagHomeEntry&&Port_LobbyWantsScreen()) { /* in a lobby (joined from Dragon Net Battle, or the screens left meanwhile): its page */
@@ -6550,9 +6664,9 @@ s32 PortTbo_Run(void) {
                 sBanAction=0;
                 Tb_SetMode(TB_BANNED);
             }
-            if(sTb->mode==TB_HUB||sTb->mode==TB_NAME||sTb->mode==TB_PROFILE||sTb->mode==TB_RANKED||
-               (sTagHomeEntry&&sTb->mode==TB_TAG))Tb_NicknameUpdate(live);
-            if(sTb->mode==TB_HUB||sTb->mode==TB_PROFILE||sTb->mode==TB_RANKED)Port_RankedRefresh(sTb->mode!=TB_RANKED||!sTb->rankedPage);
+            if(!sTb->loginOpen&&(sTb->mode==TB_HUB||sTb->mode==TB_NAME||sTb->mode==TB_PROFILE||sTb->mode==TB_RANKED||
+               (sTagHomeEntry&&sTb->mode==TB_TAG)))Tb_NicknameUpdate(live);
+            if(!sTb->loginOpen&&(sTb->mode==TB_HUB||sTb->mode==TB_PROFILE||sTb->mode==TB_RANKED))Port_RankedRefresh(sTb->mode!=TB_RANKED||!sTb->rankedPage);
         }
         if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TBO_TEXT_CAPTURE")&&sTb->frames==90){
             extern void Port_TagUiCapture(int);Port_TagUiCapture(1);
@@ -6599,7 +6713,8 @@ s32 PortTbo_Run(void) {
         Ps_PromptsClear();
         Port_LobbyView(&sTbLv);
         const s32 diosSmoke=getenv("BT4_RENDER_TEST")&&getenv("BT4_DIOS_TUBE_NATIVE_SMOKE")&&sTb->mode==TB_DIOS_TUBE;
-        if ((getenv("BT4_RENDER_TBO")==NULL||communityTest||diosSmoke||(getenv("BT4_RENDER_TEST")&&getenv("BT4_TBO_TOP_INPUT_TEST")))&&
+        if ((getenv("BT4_RENDER_TBO")==NULL||communityTest||diosSmoke||
+             (getenv("BT4_RENDER_TEST")&&(getenv("BT4_TBO_TOP_INPUT_TEST")||getenv("BT4_TBO_LOGIN_PREVIEW"))))&&
             (!sTagHomeEntry||!Tb_TagShellUpdate(live))) switch (sTb->mode) {
         case TB_HUB:
             Tb_HubUpdate(live);
@@ -6741,7 +6856,8 @@ s32 PortTbo_Run(void) {
         IconWin_Draw();
         Tb_Draw();
         Tb_DrawText();
-        if (sTb->mode == TB_HUB) Tb_DrawCommunityButton(live);
+        if (sTb->mode == TB_HUB && sTb->loginOpen) Tb_DrawLogin();
+        else if (sTb->mode == TB_HUB) Tb_DrawCommunityButton(live);
         else Ps_PromptsDraw();
         if(sTagHomeEntry&&getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_MENU_CAPTURE")&&sTb->frames==85){
             extern void Port_TagUiCapture(s32);Port_TagUiCapture(91);

@@ -1,6 +1,12 @@
+import {OAUTH_SCHEMA} from './online_oauth.mjs';
 // Persistent data lives in SQLite, not the JavaScript heap. No fight frames are stored here.
-export const ONLINE_SCHEMA = `
+export const ONLINE_SCHEMA = `${OAUTH_SCHEMA}
 CREATE TABLE IF NOT EXISTS online_users(id TEXT PRIMARY KEY, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS online_costume_grants(
+    user_id TEXT NOT NULL REFERENCES online_users(id),
+    costume TEXT NOT NULL CHECK (costume IN ('gohan-black-saiyaman','videl-great-saiyawoman')),
+    PRIMARY KEY(user_id,costume)
+);
 CREATE TABLE IF NOT EXISTS online_aliases(source TEXT NOT NULL, subject TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES online_users(id), PRIMARY KEY(source,subject));
 CREATE TABLE IF NOT EXISTS online_sessions(hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES online_users(id), expires INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS online_sessions_expiry ON online_sessions(expires);

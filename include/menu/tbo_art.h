@@ -58,7 +58,8 @@
     X(TBO_FUKKATSU_BEERUS, "fukkatsu_beerus") \
     X(TBO_FUKKATSU_VEGETA, "fukkatsu_vegeta") \
     X(TBO_FUKKATSU_FRIEZA, "fukkatsu_frieza") \
-    X(TBO_FUKKATSU_GOKU, "fukkatsu_goku")
+    X(TBO_FUKKATSU_GOKU, "fukkatsu_goku") \
+    X(TBO_GOOGLE_SIGN_IN, "google_sign_in")
 
 #define TBO_ZW_ART_LIST(X) \
     X(MM_BG, "mm_bg")               /* the Mod Manager's pictures (src/menu/port_mmkit.c), in mm_sizes.h's order */ \

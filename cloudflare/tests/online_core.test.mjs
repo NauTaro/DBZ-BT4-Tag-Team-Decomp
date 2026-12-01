@@ -584,3 +584,26 @@ test('streak draws preserve the streak and older admitted games settle under Elo
     assert.equal(finishRanked(f,a,b,null).result.delta,0);
     assert.equal(f.invoke(a,'ranked_status').streak_wins,1);
 });
+
+test('costume grants belong to the UUID and are visible to peers without unlocking their selector', () => {
+    const f = fixture();
+    const owner = f.user('CostumeOwner');
+    const rival = f.user('CostumeRival');
+    const viewer = f.user('CostumeViewer');
+    const costume = 'gohan-black-saiyaman';
+    assert.throws(() => f.c.setCostumeAccess({user:owner.slice(0,8),costume,enabled:true}), /BAD_ACCOUNT/);
+    assert.deepEqual(f.invoke(rival, 'costume_access').costumes, []);
+    assert.deepEqual(f.c.setCostumeAccess({user:owner,costume,enabled:true}), {costume, enabled:true});
+    assert.deepEqual(f.invoke(owner, 'costume_access').costumes, [costume]);
+    const room = f.invoke(owner, 'create', {...profile, capacity:4, public:true});
+    f.invoke(rival, 'join', {...profile, code:room.code});
+    f.invoke(viewer, 'join', {...profile, code:room.code, role:'spectator'});
+    for (const user of [rival, viewer]) {
+        const other = f.invoke(user, 'get').members.find(row => row.name === 'CostumeOwner');
+        assert.deepEqual(other.costumes, [costume]);
+        assert.equal(other.user_id, undefined);
+        assert.deepEqual(f.invoke(user, 'costume_access').costumes, []);
+    }
+    f.c.setCostumeAccess({user:owner,costume,enabled:false});
+    assert.equal(f.invoke(rival, 'get').members.find(row => row.name === 'CostumeOwner').costumes, undefined);
+});

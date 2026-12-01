@@ -114,6 +114,21 @@ static const char *const kRankedText[][3]={
  "O serviço verifica os resultados. Repetir um relato não concede pontos novamente. Estas regras seguem a configuração ativa do servidor; instalar uma atualização não reinicia pontos nem inicia uma temporada por conta própria."}
 };
 static const char *const kText[][3]={
+    {"BT4 Online account","Cuenta de BT4 Online","Conta do BT4 Online"},
+    {"Recover your account","Recupera tu cuenta","Recupere sua conta"},
+    {"Sign in to save your progress and recover your account.","Por favor inicia sesión para guardar tu progreso y recuperar tu cuenta.","Faça login para salvar seu progresso e recuperar sua conta."},
+    {"Sign in with Discord","Iniciar sesión con Discord","Entrar com Discord"},
+    {"Sign in with Google","Iniciar sesión con Google","Fazer login com o Google"},
+    {"Play as Guest","Jugar como Invitado","Jogar como convidado"},
+    {"Keep your progress with the existing account system.","Sistema anterior de cuentas. Tu progreso no se perderá.","Sistema anterior de contas. Seu progresso será mantido."},
+    {"Forgot your account?","¿Olvidaste tu cuenta?","Esqueceu sua conta?"},
+    {"Choose the provider you linked to your account.","Elige el proveedor que vinculaste a tu cuenta.","Escolha o provedor vinculado à sua conta."},
+    {"Opening sign-in...","Abriendo inicio de sesión...","Abrindo o login..."},
+    {"Finish signing in in your browser.","Completa el inicio de sesión en tu navegador.","Conclua o login no navegador."},
+    {"This account has not been linked.","Esta cuenta aún no está vinculada.","Esta conta ainda não foi vinculada."},
+    {"This account is already linked.","Esta cuenta ya está vinculada.","Esta conta já foi vinculada."},
+    {"Account sign-in is unavailable.","El inicio de sesión no está disponible.","O login não está disponível."},
+    {"Could not complete sign-in. Try again.","No se pudo iniciar sesión. Inténtalo de nuevo.","Não foi possível entrar. Tente novamente."},
 {"Training Settings","Ajustes de entrenamiento"},
 {"Resources","Recursos"},
 {"Health","Vida"},

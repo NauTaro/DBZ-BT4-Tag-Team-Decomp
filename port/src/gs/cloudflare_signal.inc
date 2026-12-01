@@ -70,6 +70,7 @@ static bool cloudAuthenticate(){
     if(found||recovering)return success;
     return http("/v5/auth/start",Sj::object(),false,answer,false,cloudHost)&&cloudStoreSession(answer);
 }
+#include "online_oauth_client.inc"
 static void cloudRecordBan(const Sj &body){
     const auto error=str(body,"error");
     const auto flag=body.find("banned");
@@ -126,8 +127,25 @@ static int cloudEntry(void*){
             std::lock_guard<std::mutex> guard(state.lock);if(state.jobs.size()<64)state.jobs.push_front(std::move(j));}
         pending.clear();retry=SDL_GetTicks()+std::min(10000u,500u<<std::min(4u,failures++));
     };
+    OnlineBrowserLogin oauth;
     while(!state.quit){
         auto now=SDL_GetTicks();bool wanted;
+        const int login = cloudOAuthTick(oauth, now);
+        if (login == 2) {
+            pending.clear();
+            disconnect();
+            searching = {false,false};
+            onlineMenu = false;
+            retry = 0;
+            std::lock_guard<std::mutex> guard(state.lock);
+            state.jobs.clear();
+            for (auto &events : state.events) events.clear();
+            for (auto &session : state.sessions) ++session;
+            state.roomGeneration.clear();
+            state.banned = false;
+            state.banReason.clear();
+        }
+        if (login) state.oauthStatus = BT4_ONLINE_LOGIN_DONE;
         {std::lock_guard<std::mutex> guard(state.lock);
             wanted=onlineMenu||state.realtime||!state.jobs.empty()||!pending.empty();
             for(const auto &g:state.releasedGenerations)if(g==state.roomGeneration)state.roomGeneration.clear();state.releasedGenerations.clear();}

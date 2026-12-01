@@ -3,6 +3,7 @@ import {OnlineCore,clientAtLeast} from './online_core.mjs';
 import {regionGroup} from './ranked_v2.mjs';
 import {verifyAccess,legacyProof,legacyBootstrap,createSession,sha256} from './online_auth.mjs';
 import {roomTurn} from './online_turn.mjs';
+import {OAUTH_PATH, finishOAuthBrowser, redeemOAuth, startOAuth} from './online_oauth.mjs';
 import {importRows} from './online_migration.mjs';
 import {launchRanked,resetRanked,rankedMonthEnd,monthlyRanked} from './ranked_seasons.mjs';
 import {fulfillProfilePass,grantProfilePass,profileAnimationRequestLimit} from './online_profile_cards.mjs';
@@ -206,6 +207,11 @@ export class OnlineCoordinator {
                         return json({error:'AUTH_REQUIRED'},401);
                     return json(this.ctx.storage.transactionSync(()=>fulfillProfilePass(this.core,body)));
                 }
+                if (path === '/v5/admin/costume-grant' && request.method === 'POST') {
+                    if (!this.env.ADMIN_SECRET || !safeEqual(bearer(request), this.env.ADMIN_SECRET))
+                        return json({error:'AUTH_REQUIRED'},401);
+                    return json(this.ctx.storage.transactionSync(() => this.core.setCostumeAccess(body)));
+                }
                 if(path==='/v5/admin/profile-grant'&&request.method==='POST'){
                     if(!this.env.ADMIN_SECRET||!safeEqual(bearer(request),this.env.ADMIN_SECRET))
                         return json({error:'AUTH_REQUIRED'},401);
@@ -310,6 +316,22 @@ export class OnlineCoordinator {
         }
         return json({ error: "BAD_REQUEST" }, 400);
       }
+            if (path.startsWith(OAUTH_PATH + '/')) {
+                const ip = request.headers.get('CF-Connecting-IP') || 'local';
+                if (request.method === 'GET' && path.startsWith(OAUTH_PATH + '/callback/')) {
+                    this.budget(ip, 'oauth_callback', 60);
+                    return await finishOAuthBrowser(this.core, this.env, path.slice((OAUTH_PATH + '/callback/').length), url);
+                }
+                if (request.method === 'POST' && path === OAUTH_PATH + '/start') {
+                    this.budget(ip, 'oauth_start', 30);
+                    return json(await startOAuth(this.core, this.env, await readJson(request, 2048), await this.user(request)));
+                }
+                if (request.method === 'POST' && path === OAUTH_PATH + '/redeem') {
+                    this.budget(ip, 'oauth_redeem', 60);
+                    return json(await redeemOAuth(this.core, this.ctx.storage, this.env, await readJson(request, 2048), await this.user(request)));
+                }
+                return json({error:'NOT_FOUND'}, 404);
+            }
             if(path.startsWith('/v5/auth/')){
                 if(request.method!=='POST'||!['/v5/auth/start','/v5/auth/exchange','/v5/auth/refresh'].includes(path))return json({error:'BAD_REQUEST'},400);
                 return json(await this.auth(path,await readJson(request),request.headers.get('CF-Connecting-IP')||'local'));
@@ -340,7 +362,7 @@ export class OnlineCoordinator {
             const body=await readJson(request);
             if(path==='/v5/api'&&request.method==='POST')return json(await this.execute(user,body.op,body.args,region));
             return json({error:'BAD_REQUEST'},400);
-        }catch(e){const allowed=/^(AUTH_|BAD_|INVALID_|IMPORT|PROFILE_|MIGRATION_|NICKNAME_|NOT_|ROOM_|RATE_|ALREADY_|INCOMPATIBLE_|RANKED_|RESULT_|ACCOUNT_|UPDATE_|REPLAY_)/.test(e.message);
+        }catch(e){const allowed=/^(AUTH_|BAD_|INVALID_|IMPORT|PROFILE_|MIGRATION_|NICKNAME_|NOT_|ROOM_|RATE_|ALREADY_|INCOMPATIBLE_|RANKED_|RESULT_|ACCOUNT_|UPDATE_|REPLAY_|OAUTH_)/.test(e.message);
             return json({error:allowed?e.message:'SERVICE_UNAVAILABLE'},e.message==='AUTH_REQUIRED'?401:e.message==='RATE_LIMITED'?429:400);}
     }
     async webSocketMessage(ws,message){
@@ -364,6 +386,7 @@ export class OnlineCoordinator {
         this.ctx.storage.transactionSync(()=>{
             this.core.prune();this.core.run('DELETE FROM online_budgets WHERE minute<?',Math.floor(Date.now()/60000)-5);
             this.core.run('DELETE FROM online_turn WHERE expires<=?',Date.now());
+            this.core.run('DELETE FROM online_oauth_flows WHERE expires<=?',Date.now());
         });
     if (this.core.events.length) {
       const byUser = /* @__PURE__ */ new Map();
