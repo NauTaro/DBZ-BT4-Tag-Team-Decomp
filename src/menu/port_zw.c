@@ -86,7 +86,7 @@ enum {
     ROW_FORMCOST, ROW_FORMCOST_END = ROW_FORMCOST + 3, /* its ki bars */
     ROW_FORMKIND, ROW_FORMKIND_END = ROW_FORMKIND + 3, /* power up, back to base */
     ROW_FORMAURA, ROW_FORMAURA_END = ROW_FORMAURA + 3, /* its aura's colour (the form's warrior's) */
-    ROW_FORMKEY, ROW_FORMKEY_END = ROW_FORMKEY + 3,    /* (shown only) the buttons that transform into it */
+    ROW_FORMKEY, ROW_FORMKEY_END = ROW_FORMKEY + 3,    /* the direction assigned to this transformation */
     ROW_XL, ROW_XL_END = ROW_XL + 3, /* more layers: another fighter's part over the look (several hairs, a scouter) */
     ROW_COSEDIT,  /* the costume being edited */
     ROW_DAMAGE,   /* the damaged look: the fighters' own, wear painted on, clean */
@@ -2933,7 +2933,7 @@ static char *Ed_Line(s32 kind) {
     case ROW_FORMCOST + 0: case ROW_FORMCOST + 1: case ROW_FORMCOST + 2: case ROW_FORMCOST + 3:
         return "How many ki bars the transformation costs.";
     case ROW_FORMKEY + 0: case ROW_FORMKEY + 1: case ROW_FORMKEY + 2: case ROW_FORMKEY + 3:
-        return "In battle: build up the ki it costs, then press these buttons.";
+        return "Left or right to assign the transformation input. Save to use it in battle.";
     case ROW_FORMAURA + 0: case ROW_FORMAURA + 1: case ROW_FORMAURA + 2: case ROW_FORMAURA + 3:
         return "The aura colour when it transforms. Left and right to change it.";
     case ROW_FORMKIND + 0: case ROW_FORMKIND + 1: case ROW_FORMKIND + 2: case ROW_FORMKIND + 3:
@@ -3670,6 +3670,7 @@ static void Ed_Update(s32 live) {
         ((pad->gameRepeat & (PADG_LEFT | PADG_LEFT2 | PADG_RIGHT | PADG_RIGHT2)) || (pad->gamePressed & PADG_CROSS))) { /* the warriors round */
         s32 isFusion = kind >= ROW_FUSION;
         char *to = isFusion ? sZw->w.fusionTo[kind - ROW_FUSION] : sZw->w.formTo[kind - ROW_FORM];
+        s32 wasAssigned = to[0] != 0;
         s32 at = -1, i, step = (pad->gameRepeat & (PADG_LEFT | PADG_LEFT2)) ? -1 : 1, n = sZw->count + 1, tries;
 
         for (i = 0; i < sZw->count; i++) {
@@ -3685,7 +3686,7 @@ static void Ed_Update(s32 live) {
             to[0] = 0;
         } else {
             Ps_Copy(to, sZw->list[i].folder, 64);
-            if (!isFusion && sZw->w.formCost[kind - ROW_FORM] <= 0) {
+            if (!isFusion && !wasAssigned) {
                 sZw->w.formCost[kind - ROW_FORM] = 1;
             }
         }
@@ -3716,6 +3717,40 @@ static void Ed_Update(s32 live) {
             *cost = (*cost + ((pad->gameRepeat & (PADG_LEFT | PADG_LEFT2)) ? PORT_ZW_FUSION_MAX_COST : 1)) %
                     (PORT_ZW_FUSION_MAX_COST + 1);
             sZw->w.fusionEdit = 1;
+            sZw->dirty = 1;
+            Snd_PlaySe(1, 0);
+        }
+        pad->gamePressed &= ~PADG_CROSS;
+    }
+    if (kind >= ROW_FORMKEY && kind <= ROW_FORMKEY_END) {
+        s32 from = kind - ROW_FORMKEY;
+        s32 direction = pad->gamePressed & (PADG_LEFT | PADG_LEFT2 | PADG_RIGHT | PADG_RIGHT2);
+
+        if (sZw->w.formTo[from][0] && (direction || (pad->gamePressed & PADG_CROSS))) {
+            s32 to = (from + ((direction & (PADG_LEFT | PADG_LEFT2)) ? 3 : 1)) % 4;
+            s32 cost = sZw->w.formCost[from], type = sZw->w.formKind[from], aura = sZw->w.formAura[from];
+            char target[sizeof(sZw->w.formTo[0])];
+            s32 row;
+
+            memcpy(target, sZw->w.formTo[from], sizeof(target));
+            memcpy(sZw->w.formTo[from], sZw->w.formTo[to], sizeof(target));
+            memcpy(sZw->w.formTo[to], target, sizeof(target));
+            sZw->w.formCost[from] = sZw->w.formCost[to];
+            sZw->w.formKind[from] = sZw->w.formKind[to];
+            sZw->w.formAura[from] = sZw->w.formAura[to];
+            sZw->w.formCost[to] = cost;
+            sZw->w.formKind[to] = type;
+            sZw->w.formAura[to] = aura;
+            for (row = 0; row < n; row++) {
+                if (rows[row].kind == ROW_FORMKEY + to) {
+                    s32 visible = Zw_VisPos(rows, sZw->tab, row);
+                    *cur = row;
+                    if (visible < *top) *top = visible;
+                    if (visible >= *top + ED_LINES) *top = visible - ED_LINES + 1;
+                    sZw->rest = 0;
+                    break;
+                }
+            }
             sZw->dirty = 1;
             Snd_PlaySe(1, 0);
         }
