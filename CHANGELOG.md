@@ -8,6 +8,12 @@
 
 Existing installations receive the release through the in-game updater. For a fresh installation, extract the ZIP for Windows x64, Linux x64, or macOS Apple Silicon and run BT4decomp Setup. Setup downloads and verifies the compact Spanish base data automatically when no ISO is selected. Other language profiles can still be installed through the existing ISO workflow.
 
+<!-- bt4-update:en
+- Added Z Warriors and its Workshop. The updater installs the original BT3 appearances used by imported warriors.
+- Restored the Fukkatsu title screen and integrated Ranked 2.0.
+- Ranked wins and losses now appear in Match Found and Profile.
+-->
+
 # BT4decomp 0.1.39.6 R3 1.7
 
 - Save Dios Tube replays as MP4 on Windows. Press R2 or RT from the catalogue to start recording at the beginning of a fight.

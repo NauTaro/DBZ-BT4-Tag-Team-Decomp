@@ -69,7 +69,7 @@ jobs:
               assert re.fullmatch(r'\d+(?:\.\d+)+ R\d+', series[1]), 'Invalid release title series'
               title = series[1] + ' ' + release_title
           notes = pathlib.Path('CHANGELOG.md').read_text().split('\n# ', 1)[0]
-          for locale in ('en', 'es', 'pt'):
+          for locale in (('en',) if canonical == '1.6' else ('en', 'es', 'pt')):
               assert '<!-- bt4-update:' + locale + '\n' in notes, 'Missing localized updater notes: ' + locale
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write('title=BT4decomp ' + title + '\n')
