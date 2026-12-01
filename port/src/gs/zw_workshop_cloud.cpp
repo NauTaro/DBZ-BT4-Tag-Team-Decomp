@@ -206,8 +206,11 @@ bool loginRestart;
 
 bool readable(LoginSocket sock, int milliseconds) {
 #ifdef _WIN32
-    WSAPOLLFD descriptor{sock, POLLRDNORM, 0};
-    return WSAPoll(&descriptor, 1, milliseconds) > 0 && (descriptor.revents & POLLRDNORM);
+    fd_set readableSockets;
+    FD_ZERO(&readableSockets);
+    FD_SET(sock, &readableSockets);
+    timeval timeout{milliseconds / 1000, (milliseconds % 1000) * 1000};
+    return select(0, &readableSockets, nullptr, nullptr, &timeout) > 0;
 #else
     pollfd descriptor{sock, POLLIN, 0};
     return poll(&descriptor, 1, milliseconds) > 0 && (descriptor.revents & POLLIN);

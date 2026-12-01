@@ -18,8 +18,12 @@ extern void Port_SettingTextSave(const char *,const char *);
 extern void Port_SettingsWrite(void);
 extern int Port_Setting(const char *,int);
 
+const char *Port_GameBasePath(void) {
+    return SDL_GetBasePath();
+}
+
 void Port_GokuCostumePath(const char *relative, char *path, unsigned capacity) {
-    const char *base = SDL_GetBasePath();
+    const char *base = Port_GameBasePath();
     snprintf(path, capacity, "%s%s", base ? base : "", relative);
 }
 

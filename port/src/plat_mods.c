@@ -292,13 +292,13 @@ static int bt3_appearance(int who) {
 static const char *root(void);
 static long file_size(const char *path);
 
-#include <SDL3/SDL_filesystem.h>
+#include "gs/game_profile.h"
 
 static const char *bt3_source(void) {
     static char location[1024];
     static int checked;
     const char *override = getenv("BT4_ZW_BT3_DATA");
-    const char *base = SDL_GetBasePath();
+    const char *base = Port_GameBasePath();
     char model[1100];
 
     if (!checked) {
