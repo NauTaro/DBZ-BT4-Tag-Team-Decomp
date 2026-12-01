@@ -1736,7 +1736,13 @@ s32 BtlSkill_GetStatLevel3(BtlTechBChr *chr, s32 slot) {
 
 /* Duration of the skill's effect (table +0xA0 in seconds) in frames. */
 s32 BtlSkill_GetFrames(BtlTechBChr *chr, s32 slot) {
-    return BtlChar_GetObj(chr)->skill->time[slot] * 30.0f;
+    BtlTechBObj *obj = BtlChar_GetObj(chr);
+#ifdef PORT
+    if (Bt4Balance_UsesOnlineRules() && obj->chara == 215 && slot == 0 && obj->skill->id[slot] == 39) {
+        return 20 * 30; /* Doore's False Courage. */
+    }
+#endif
+    return obj->skill->time[slot] * 30.0f;
 }
 
 /* Health the skill gives (negative: takes): table percent of the maximum health. */

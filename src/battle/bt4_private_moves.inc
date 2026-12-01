@@ -557,6 +557,7 @@ static void Bt4Balance_BindMoves(BObjMdl *mdl, s32 chara, u8 *tables) {
     if (online) {
         if (chara == 3) Bt4Balance_Animation(mdl, 31, 0x90, 3);
         if (chara == 203) Bt4Balance_Animation(mdl, 69, 0x90, 3);
+        if (chara == 184) Bt4Balance_Animation(mdl, 44, 0x71, 6); /* Saibaman: Kid Trunks ki blasts. */
         if (chara == 35) Bt4Balance_Animation(mdl, 142, 0x37, 10);
         if (chara == 73) Bt4Balance_Animation(mdl, 59, 0x93, 1);
         if (chara == 77 || chara == 151) Bt4Balance_Animation(mdl, 29, 0x93, 1);

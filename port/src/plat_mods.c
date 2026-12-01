@@ -8032,11 +8032,14 @@ int Port_WarriorTextures(uint32_t warriorAddr, uint32_t outAddr, int max) {
     for (t = 0; t < ti.texCount && n < max; t++) {
         int tw, th, kind;
         uint8_t *ix;
-        const uint8_t *pal = (was ? sLookTex : sTintTex) + ti.ent[t].clutOfs * 4 + 0x60;
+        const uint64_t paletteOffset = (uint64_t)ti.ent[t].clutOfs * 4 + 0x60;
+        const uint8_t *pal;
 
-        if (ti.slots[t] == 0 || ti.hash[t] == 0) {
+        if (ti.slots[t] == 0 || ti.hash[t] == 0 || !ti.ent[t].clutOfs ||
+            ti.most[t] >= 16 || paletteOffset + 64 > sLookTexSize) {
             continue;
         }
+        pal = (was ? sLookTex : sTintTex) + paletteOffset;
         for (i = 0; i < n && (uint32_t)out[i * 4] != (uint32_t)WT_KEY(ti.hash[t], 16); i++) {
         }
         if (i < n) { /* (the same picture again: one row, drawn where both are) */
@@ -8228,10 +8231,14 @@ static int warrior_write(const char *folder, const PortWarrior *w) {
     FILE *fp;
     int k, ok;
 
-    if (!warrior_save_shapes(folder, w)) return 0;
+    if (!warrior_save_shapes(folder, w)) {
+        fprintf(stderr, "Z Warriors: could not save the shapes for %s\n", folder);
+        return 0;
+    }
     snprintf(path, sizeof(path), "%s/mods/%s/warrior.txt", root(), folder);
     snprintf(temp, sizeof(temp), "%s.tmp", path);
     if ((fp = fopen(temp, "w")) == NULL) {
+        fprintf(stderr, "Z Warriors: could not open %s for writing: %s\n", temp, strerror(errno));
         return 0;
     }
     fprintf(fp, "# A custom warrior, made in Z Warriors. The game makes this mod's files from the fighters named here.\n");
@@ -8394,7 +8401,8 @@ static int warrior_write(const char *folder, const PortWarrior *w) {
     }
     ok = !ferror(fp);
     if (fclose(fp) != 0) ok = 0;
-    if (ok && SDL_RenamePath(temp, path)) return 1;
+    if (ok && warrior_voice_swap(temp, path)) return 1;
+    fprintf(stderr, "Z Warriors: could not replace %s with the saved recipe\n", path);
     remove(temp);
     return 0;
 }

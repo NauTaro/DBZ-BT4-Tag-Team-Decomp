@@ -3827,6 +3827,22 @@ static void Ed_Update(s32 live) {
         Zw_Note(line);
         Snd_PlaySe(1, 0);
     }
+    if ((kind == ROW_WHOLEHEAD || kind == ROW_OUTFIT) &&
+        (pad->gamePressed & (PADG_LEFT | PADG_LEFT2 | PADG_RIGHT | PADG_RIGHT2)) && Zw_RosterCount() > 0) {
+        s32 first, count, i;
+        const s32 donor = (s32)(Zw_Rand() % Zw_RosterCount());
+        Zw_Slots(kind, &first, &count);
+        for (i = first; i < first + count; i++) {
+            if (sZw->lockMask & (1 << i)) continue;
+            sZw->w.part[i] = donor == sZw->w.body ? -1 : donor;
+            sZw->w.partCostume[i] = 0;
+            sZw->w.layer[i] = -1;
+            sZw->w.layerCostume[i] = 0;
+        }
+        Zw_Changed();
+        Snd_PlaySe(1, 1);
+        return;
+    }
     if ((pad->gamePressed & PADG_CROSS) && IS_SIZE(kind)) {
         /* (a size has no picker) */
     } else if ((pad->gamePressed & PADG_CROSS) && kind >= ROW_LAB && kind <= ROW_LAB_END) { /* the Technique Lab */
@@ -3840,7 +3856,11 @@ static void Ed_Update(s32 live) {
         Tx_Open();
     } else if ((pad->gamePressed & PADG_CROSS) && kind == ROW_SHADING) { /* each part's shading, a screen of its own */
         Snd_PlaySe(1, 1);
-        Port_WarriorShadeScan(&sZw->w);
+        if (!Port_WarriorShadeScan(&sZw->w)) {
+            Zw_Note("Could not load this warrior's shading.");
+            return;
+        }
+        sZw->shByTex = 0;
         sZw->shRow = 0;
         sZw->shFocus = 0;
         Zw_SetMode(ZW_SHADEPK);
@@ -7476,7 +7496,8 @@ static void Po_EulerOf(const f32 *q, s32 *deg) { /* (q = rx * ry * rz: its x, y,
 static void Po_LiveSet(void) {
     s32 b;
 
-    gPortLivePoseObj = Mm_ViewObjPtr();
+    gPortLivePoseObj = NULL;
+    if (sZw->tpose || Mm_ViewLoading() || !Mm_ViewObjPtr()) return;
     for (b = 0; b < ZW_POSE_BONES; b++) {
         f32 now[4], was[4];
 
@@ -7491,6 +7512,7 @@ static void Po_LiveSet(void) {
         Po_Mul((f32 *)&gPortLivePose[b], was, now);
         gPortLivePoseNode[b] = kPoNode[b];
     }
+    gPortLivePoseObj = Mm_ViewObjPtr();
     sPoLive = 1;
 }
 
