@@ -1,4 +1,4 @@
-# BT4decomp 1.0.6
+# BT4decomp 1.6
 
 - Added Z Warriors and its Workshop, including support for importing BT3 recipes and original appearances when their data is installed.
 - The game reads compressed, indexed asset banks. Existing installations convert eligible local game data and verify it before removing loose copies.

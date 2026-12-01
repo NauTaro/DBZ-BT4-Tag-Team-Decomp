@@ -555,7 +555,6 @@ extern "C" int Bt4Discovery_Begin(unsigned generation,int role,int protocol,uint
         if(!rankedRematchNext.empty())d.profile["rematch"]=rankedRematchNext;
         rankedRematchNext.clear();
     }
-    if(d.quick)d.profile["rock_version"]=1;
     d.began=SDL_GetTicks();d.leaseAt=d.began+60000;
     if(!Bt4Signal_Open()){d.on=false;rankedActive=false;return 0;}
     // Explicit reset precedes the new admission in the single HTTP queue.

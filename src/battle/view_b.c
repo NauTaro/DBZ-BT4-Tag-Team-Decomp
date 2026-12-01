@@ -3,6 +3,9 @@
 #include "battle/view_a.h"
 #include "battle/view_b.h"
 #include "menu/port_screen.h"
+#ifdef PORT
+#include "bt4_goku_costumes.h"
+#endif
 #include <stdio.h>
 
 /*
@@ -380,7 +383,9 @@ void Bt4Costume_AttachCaption(Flash *flash, FlashRef *ref, s32 chara, s32 number
     if(!caption)caption=&sCostumeCaptions[pick];
     caption->key=storage;caption->stamp=++sCostumeCaptionStamp;
     caption->number=number;caption->total=total;
-    {
+    if (Bt4Costume_IsGohanSaiyaman(chara, number - 1)) {
+        strcpy(caption->name,"Traje negro de Saiyaman");
+    } else {
         const u32 *row=*(const u32 **)((const u8 *)storage+4);
         u32 offset=(u32)name-(u32)row;
         /* A costume name is a short line in the current character's table.

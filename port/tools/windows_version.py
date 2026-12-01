@@ -11,7 +11,7 @@ def render(role):
         return re.search(r'^#define '+key+r' "([^"]+)"$',version,re.M)[1]
     project=re.search(r'^#define BT4_PROJECT_VERSION "([^"]+)"$',version,re.M)
     numeric=(project[1] if project else value('BT4_UPSTREAM_VERSION')).split('.')
-    assert len(numeric) in (3, 4) and all(n.isdigit() and int(n)<=65535 for n in numeric)
+    assert 2 <= len(numeric) <= 4 and all(n.isdigit() and int(n)<=65535 for n in numeric)
     numeric += ['0'] * (4 - len(numeric))
     canonical=value('BT4_CANONICAL_VERSION')
     filename='BT4decomp.exe' if role=='game' else 'BT4decomp-setup.exe'

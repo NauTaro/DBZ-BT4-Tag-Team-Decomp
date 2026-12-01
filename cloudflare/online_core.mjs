@@ -11,7 +11,7 @@ const error=code=>{throw new Error(code);};
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const ROOM_LEASE_MS=60*60*1000;
 export function clientAtLeast(actual,minimum){
-    const parse=v=>typeof v==='string'&&v.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)(?:-R(\d+)(?:\.(\d+))?)?$/);
+    const parse=v=>typeof v==='string'&&v.match(/^(\d+)\.(\d+)(?:\.(\d+)(?:\.(\d+))?)?(?:-R(\d+)(?:\.(\d+))?)?$/);
     const a=parse(actual),b=parse(minimum);if(!a||!b)return false;
     for(let i=1;i<=6;i++){const x=Number(a[i]||0),y=Number(b[i]||0);if(!Number.isSafeInteger(x)||!Number.isSafeInteger(y))return false;if(x!==y)return x>y;}
     return true;
@@ -71,6 +71,9 @@ export class OnlineCore {
             GROUP BY r.id HAVING COUNT(m.user_id)<r.capacity
             ORDER BY r.id LIMIT 40`,this.now(),a.wire,a.content,a.tag_content)};
     }
+    dragonBallEvent(){
+        return this.one("SELECT value FROM online_meta WHERE key='dragon_ball_event'")?.value==='1';
+    }
     descriptor(user){
         const m=this.member(user);if(!m||m.expires<=this.now())return {version:1,state:'none'};
         const r=this.one('SELECT * FROM online_rooms WHERE id=?',m.room);
@@ -87,9 +90,10 @@ export class OnlineCore {
         const now=this.now();
         const matchV2=ranked&&this.one('SELECT 1 FROM ranked_v2_matches WHERE match_id=?',r.generation);
         const round=matchV2?(this.one('SELECT round FROM ranked_v2_rematches WHERE match_id=?',r.generation)?.round??1):0;
-        const rock=r.wire.startsWith('ranked-v1:')&&r.wire.endsWith(RANKED_ROCK_WIRE)&&m.role==='player'
+        const event=this.dragonBallEvent();
+        const rock=event&&r.wire.startsWith('ranked-v1:')&&r.wire.endsWith(RANKED_ROCK_WIRE)&&m.role==='player'
             ?this.one('SELECT seed FROM ranked_rock_rolls WHERE match_id=?',r.generation):null;
-        const quick=m.role==='player'&&r.mode==='duel'&&!r.wire.startsWith('ranked-v1:')
+        const quick=event&&m.role==='player'&&r.mode==='duel'&&!r.wire.startsWith('ranked-v1:')
             ? this.one('SELECT seed FROM quick_rock_matches WHERE match_id=? AND (a=? OR b=?)',r.generation,user,user) : null;
         return {version:1,room:r.id,code:r.code,generation:r.generation,mode:r.mode,wire:r.wire,content:r.content,
             ...(rock?{ranked_rock_seed:rock.seed}:{}),...(round?{ranked_round:round}:{}),
@@ -169,14 +173,17 @@ export class OnlineCore {
             if(!rematch.winner||rematch.completed<this.now()-120000||rematch.digest.startsWith('forfeit:'))
                 error('RANKED_REMATCH_UNAVAILABLE');
         }
-        const wire=ranked?'ranked-v1:'+a.wire:a.wire;
+        const event=this.dragonBallEvent();
+        const roomWire=ranked&&!event&&a.wire.endsWith(RANKED_ROCK_WIRE)?a.wire.slice(0,-RANKED_ROCK_WIRE.length):a.wire;
+        const wire=ranked?'ranked-v1:'+roomWire:roomWire;
         const desired=a.mode==='tag'?({'ffa6-114':6,'2v2-114':4,'5v5-114':10}[a.rules]||0):2;
         if(!desired)error('BAD_PROFILE');
         this.run('INSERT INTO online_queue VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET expires=excluded.expires',user,a.mode,wire,a.content,a.rules,name,this.now()+60000,this.now());
         // Changing queue requires an explicit cancellation; it cannot mutate an existing match.
+        if(ranked&&!event)this.run('UPDATE online_queue SET wire=? WHERE user_id=? AND wire=?',wire,user,wire+RANKED_ROCK_WIRE);
         const own=this.one('SELECT * FROM online_queue WHERE user_id=?',user);
         if(own.mode!==a.mode||own.wire!==wire||own.content!==a.content||own.rules!==a.rules)error('ALREADY_QUEUED');
-        const quickRocks=!ranked&&a.mode==='duel'&&(a.rules==='S'||a.rules==='T');
+        const quickRocks=event&&!ranked&&a.mode==='duel'&&(a.rules==='S'||a.rules==='T');
         if(quickRocks){
             if(a.rock_version===1)this.run('INSERT OR IGNORE INTO quick_rock_queue VALUES(?)',user);
             else this.run('DELETE FROM quick_rock_queue WHERE user_id=?',user);
@@ -252,7 +259,7 @@ export class OnlineCore {
             if(rankedV2(this))this.run('INSERT INTO ranked_v2_matches VALUES(?)',first.generation);
             if(rematch)this.run('INSERT INTO ranked_v2_rematches VALUES(?,?,?)',first.generation,rematch.id,rematch.round+1);
             if(streak)this.run('INSERT INTO ranked_streak_matches VALUES(?)',first.generation);
-            if(monthlyRanked(this)&&a.wire.endsWith(RANKED_ROCK_WIRE))rollRankedRock(this,first.generation);
+            if(event&&monthlyRanked(this)&&a.wire.endsWith(RANKED_ROCK_WIRE))rollRankedRock(this,first.generation);
         }else if(quickRocks&&waiting.every(player=>player.supports_rocks))rollQuickRock(this,first.generation,host,waiting[1].user_id);
         this.changed(first.room);return {...this.descriptor(user),...(ranked?{ranked:true,ruleset:'solo'}:{})};
     }
@@ -348,8 +355,8 @@ export class OnlineCore {
             const scoring=this.rankedScoring();
             const v2=rankedV2(this);
             const streak=v2||scoring==='streak'?this.one('SELECT wins,points FROM ranked_streaks WHERE user_id=?',user):null;
-            return {version:1,enabled:!paused,season,scoring:v2?'ranked_v2':scoring,filter_timeout_seconds:v2?FILTER_TIMEOUT_MS/1000:0,normal_loss_policy:'opponent_rating_v1',forfeit_penalty:abandonmentEnabled(this)?ABANDONMENT_PENALTY:0,forfeit_grace_seconds:ABANDONMENT_GRACE_MS/1000,weekly_reset:false,monthly_reset:monthly,reset_period:monthly?'monthly':null,ranked_rocks:monthly,next_reset_at:monthly?new Date(rankedMonthEnd(this.now())).toISOString():null,
-                ...rankedCollection(this,user),streak_wins:streak?.wins??0,streak_points:streak?.points??0,
+            return {version:1,enabled:!paused,season,scoring:v2?'ranked_v2':scoring,filter_timeout_seconds:v2?FILTER_TIMEOUT_MS/1000:0,normal_loss_policy:'opponent_rating_v1',forfeit_penalty:abandonmentEnabled(this)?ABANDONMENT_PENALTY:0,forfeit_grace_seconds:ABANDONMENT_GRACE_MS/1000,weekly_reset:false,monthly_reset:monthly,reset_period:monthly?'monthly':null,ranked_rocks:monthly&&this.dragonBallEvent(),next_reset_at:monthly?new Date(rankedMonthEnd(this.now())).toISOString():null,
+                ...(this.dragonBallEvent()?rankedCollection(this,user):{dragon_balls:0,collection_position:0}),streak_wins:streak?.wins??0,streak_points:streak?.points??0,
                 ...(this.one("SELECT rating,wins,losses FROM ranked_players WHERE user_id=? AND ruleset='solo'",user)||{rating:scoring==='streak'?0:1000,wins:0,losses:0})};
         }
         if(op==='top'){
@@ -361,11 +368,13 @@ export class OnlineCore {
                     FROM ranked_weekly w JOIN ranked_players p ON p.user_id=w.user_id AND p.ruleset='solo'
                     WHERE w.season=? ORDER BY p.rating DESC,w.wins DESC,w.losses ASC,p.user_id LIMIT 100`,season);
                 top={updated:this.now(),entries:JSON.stringify(rows)};this.run('INSERT INTO ranked_top VALUES(?,?,?) ON CONFLICT(season) DO UPDATE SET updated=excluded.updated,entries=excluded.entries',season,top.updated,top.entries);
-            }return {season,updated_at:new Date(top.updated).toISOString(),entries:JSON.parse(top.entries)};
+            }const entries=JSON.parse(top.entries);
+            if(!this.dragonBallEvent())for(const row of entries)row.dragon_balls=0;
+            return {season,updated_at:new Date(top.updated).toISOString(),entries};
         }
         if(typeof a.match!=='string'||!UUID.test(a.match))error('BAD_REQUEST');
         const m=this.one('SELECT * FROM ranked_matches WHERE id=?',a.match);if(!m||![m.a,m.b].includes(user))error('NOT_A_PARTICIPANT');
-        if(op==='rock')return claimRankedRock(this,m,user,a.event);
+        if(op==='rock')return this.dragonBallEvent()?claimRankedRock(this,m,user,a.event):{state:'unavailable'};
         if(op==='performance'){
             if(!this.one('SELECT 1 FROM ranked_v2_matches WHERE match_id=?',m.id))error('BAD_REQUEST');
             if(m.void)return {state:m.digest==='performance'?'cancelled':'expired'};
@@ -453,7 +462,7 @@ export class OnlineCore {
         if(op==='match_report')return reportOnlineMatch(this,user,a);
         if(op==='quick_rock'){
             if(typeof a.match!=='string'||!UUID.test(a.match))error('BAD_REQUEST');
-            return claimQuickRock(this,user,a);
+            return this.dragonBallEvent()?claimQuickRock(this,user,a):{state:'unavailable'};
         }
         if(op.startsWith('ranked_'))return this.ranked(user,op.slice(7),a,region);
         if(op==='create')return this.create(user,a);

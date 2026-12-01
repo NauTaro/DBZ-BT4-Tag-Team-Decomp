@@ -25,4 +25,29 @@ static inline int Bt4_GokuOutfitLabelChara(int chara) {
     return chara;
 }
 
+
+#define BT4_GOHAN_SAIYAMAN_SLOT 7
+#define BT4_GOHAN_SAIYAMAN_PART_INDEX 150000
+#define BT4_GOHAN_SAIYAMAN_FILE_COUNT 10
+#define BT4_GOHAN_GREAT_SAIYAMAN 20
+
+int Port_GohanSaiyamanReady(void);
+
+static inline int Bt4Costume_GohanFormAt(int slot) {
+    static const int forms[] = {17, 18, 19, 21, 205};
+    return slot >= 0 && slot < BT4_GOHAN_SAIYAMAN_FILE_COUNT / 2 ? forms[slot] : -1;
+}
+
+static inline int Bt4Costume_GohanFormIndex(int chara) {
+    int i;
+    for (i = 0; i < BT4_GOHAN_SAIYAMAN_FILE_COUNT / 2; ++i) {
+        if (Bt4Costume_GohanFormAt(i) == chara) return i;
+    }
+    return -1;
+}
+
+static inline int Bt4Costume_IsGohanSaiyaman(int chara, int costume) {
+    return costume == BT4_GOHAN_SAIYAMAN_SLOT && Bt4Costume_GohanFormIndex(chara) >= 0;
+}
+
 #endif

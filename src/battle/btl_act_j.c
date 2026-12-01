@@ -311,7 +311,14 @@ s32 BtlAct_QueueTransform(BtlActJChr *chr, s32 index) {
         const s32 source = BtlMember_GetActive(chr)->chara;
         const s32 extra = Bt4_ExtraTransformTarget(chr, index);
 
-        if (Bt4_ExtraFormsAllowed() && Bt4_GokuSharedOutfits(source) && Bt4_GokuSharedOutfits(chara) &&
+        if (chr->form.costume == BT4_GOHAN_SAIYAMAN_SLOT && Port_GohanSaiyamanReady() &&
+            (Bt4Costume_GohanFormIndex(source) >= 0 || source == BT4_GOHAN_GREAT_SAIYAMAN) &&
+            (Bt4Costume_GohanFormIndex(chara) >= 0 || chara == BT4_GOHAN_GREAT_SAIYAMAN)) {
+            chr->form.unk28 = chr->form.costume;
+            if (unk24 >= 0x100) chr->form.unk24 = unk24 + chr->form.costume;
+            customOutfit = 1;
+            preserveDamage = 1;
+        } else if (Bt4_ExtraFormsAllowed() && Bt4_GokuSharedOutfits(source) && Bt4_GokuSharedOutfits(chara) &&
             Port_GokuCostumesReady()) {
             chr->form.unk28 = chr->form.costume;
             if (unk24 >= 0x100) chr->form.unk24 = unk24 + chr->form.costume;

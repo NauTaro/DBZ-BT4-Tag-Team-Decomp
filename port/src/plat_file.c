@@ -191,6 +191,23 @@ int Port_GokuCostumesReady(void) {
     return 1;
 }
 
+int Port_GohanSaiyamanReady(void) {
+    static int checked, ready;
+    extern int Port_NetSession(void);
+    int i;
+    /* The offline fixture uses the same assets and transitions as the game.
+       Online selection requires a separate, authenticated account grant. */
+    if (Port_NetSession() || !getenv("BT4_RENDER_TEST") || !getenv("BT4_QA_GOHAN_OUTFIT")) return 0;
+    if (checked) return ready;
+    checked = 1;
+    for (i = 0; i < BT4_GOHAN_SAIYAMAN_FILE_COUNT; ++i) {
+        char relative[64];
+        snprintf(relative, sizeof(relative), "pzs4us3/%05d.bin", BT4_GOHAN_SAIYAMAN_PART_INDEX + i);
+        if (Port_FileSize(relative) <= 0) return 0;
+    }
+    return ready = 1;
+}
+
 void *ADXF_OpenAfs(int ptid, int flid) {
     char rel[128];
 

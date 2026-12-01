@@ -142,7 +142,9 @@ int __wrap_main(int argc, char **argv) {
     void **dealloc = (void **)((uint8_t *)tib + 0x1478); /* TEB.DeallocationStack */
     void *base = tib->StackBase, *limit = tib->StackLimit, *old = *dealloc;
     uint8_t *stack;
+    extern void PortInput_ConfigureWindowsBackend(void);
 
+    PortInput_ConfigureWindowsBackend();
     sArgc = argc;
     sArgv = argv;
     if (getenv("BT3_SIGN_TEST") != NULL) { /* testing the build key's signature (gs/net_match.c): prints and ends */

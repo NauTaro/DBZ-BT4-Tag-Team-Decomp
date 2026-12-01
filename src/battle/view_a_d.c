@@ -110,6 +110,15 @@ s32 Bt4_DiosTubeValidOutfit(s32 chara,s32 costume) {
 }
 s32 Bt4_ModelFile(s32 chara, s32 costume, s32 damaged) {
     s32 i, file = 0x1612;
+#ifdef PORT
+    if (costume == BT4_GOHAN_SAIYAMAN_SLOT && Port_GohanSaiyamanReady()) {
+        s32 form = Bt4Costume_GohanFormIndex(chara);
+        if (form >= 0) {
+            return 0x20000 + BT4_GOHAN_SAIYAMAN_PART_INDEX + form * 2 + (damaged != 0);
+        }
+        if (chara == BT4_GOHAN_GREAT_SAIYAMAN) costume = 0;
+    }
+#endif
 #ifdef BT4_TAG_TEAM_EXPANDED
     /* Super Saiyan 1–3 already have all six outfits on disc, including their
      * damaged textures, facial tracks and transformation lighting. */
@@ -126,6 +135,12 @@ s32 Bt4_ModelFile(s32 chara, s32 costume, s32 damaged) {
 
 s32 Bt4_CharaFromModelFile(s32 id) {
     s32 c, base = 0x1612;
+#ifdef PORT
+    if (id >= 0x20000 + BT4_GOHAN_SAIYAMAN_PART_INDEX &&
+        id < 0x20000 + BT4_GOHAN_SAIYAMAN_PART_INDEX + BT4_GOHAN_SAIYAMAN_FILE_COUNT) {
+        return Bt4Costume_GohanFormAt((id - 0x20000 - BT4_GOHAN_SAIYAMAN_PART_INDEX) / 2);
+    }
+#endif
 #ifdef BT4_TAG_TEAM_EXPANDED
     if (id >= BT4_GOKU_COSTUME_FILE_FIRST && id < BT4_GOKU_COSTUME_FILE_FIRST + BT4_GOKU_COSTUME_FILE_COUNT) {
         static const s32 forms[] = {BT4_GOKU_END, BT4_GOKU_INSTINCT_SIGN, BT4_GOKU_MASTERED_INSTINCT};

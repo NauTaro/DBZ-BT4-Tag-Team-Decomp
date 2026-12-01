@@ -1432,7 +1432,8 @@ void CharSel_Draw(void) {
             Flash_FindLabel(f, NULL, "mc_color_name_text", &ref);
             if(gCharSel->side[i]->colorPlate>=0 && gCharSel->side[i]->colorPlate<gCharSel->colorCount[i]) {
                 u32 *row = *(u32 **)((u8 *)&gCharSel->costumeBox[i] + 4);
-                const u16 *label = (const u16 *)((u8 *)row + (row[1 + gCharSel->side[i]->colorPlate] & ~3u));
+                const u16 *label = Bt4Costume_IsGohanSaiyaman(gCharSel->side[i]->chara, gCharSel->side[i]->colorPlate) ? NULL :
+                    (const u16 *)((u8 *)row + (row[1 + gCharSel->side[i]->colorPlate] & ~3u));
                 Bt4Costume_AttachCaption(f, &ref, gCharSel->side[i]->chara, gCharSel->side[i]->colorPlate + 1, gCharSel->colorCount[i], label, &gCharSel->costumeBox[i]);
             } else {
                 /* Native TextBox_AttachLine also clears its callback for line -1. */

@@ -27,6 +27,9 @@ s32 ChrTbl_WrapCostume(s32 chara, s32 *costume) {
 
     s32 count = table[chara].costumes;
 #ifdef PORT
+    if (Bt4Costume_IsGohanSaiyaman(chara, count) && Port_GohanSaiyamanReady()) {
+        count++;
+    }
     if (Bt4_GokuOutfitLabelChara(chara) != chara) {
         count = BT4_GOKU_OUTFIT_COUNT;
     }

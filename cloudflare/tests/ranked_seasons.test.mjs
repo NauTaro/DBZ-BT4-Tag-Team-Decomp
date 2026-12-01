@@ -8,15 +8,33 @@ import {rankedRockSeed,RANKED_ROCK_ODDS} from '../ranked_rocks.mjs';
 
 const LAUNCH=Date.parse('2026-11-16T03:00:00Z'),NEXT=Date.parse('2026-12-01T03:00:00Z');
 const plan={id:'launch:2026-11-16',not_before:LAUNCH};
-function fixture(){
+function fixture(event=true){
     const db=new DatabaseSync(':memory:');let now=LAUNCH-1000;
     const sql={exec(q,...args){if(!args.length&&!/^(SELECT|PRAGMA table_info)/i.test(q)){db.exec(q);return [];}return db.prepare(q).all(...args);}};
     const c=new OnlineCore(sql,()=>now);
+    if(event)c.run("INSERT INTO online_meta VALUES('dragon_ball_event','1')");
     function tx(fn){db.exec('BEGIN');try{const r=fn();db.exec('COMMIT');return r;}catch(e){db.exec('ROLLBACK');throw e;}}
     function user(name,rating=0){const u=crypto.randomUUID();c.run('INSERT INTO online_users VALUES(?,?)',u,now);c.command(u,'nickname_set',{name});c.run("INSERT INTO ranked_players VALUES(?,'solo',?,?,0,0)",u,name,rating);return u;}
     function win(u,rating=13,wins=1,losses=0){c.run("UPDATE ranked_players SET rating=? WHERE user_id=?",rating,u);c.run('INSERT OR REPLACE INTO ranked_weekly VALUES(?,?,?,?)',rankedMonthAt(now),u,wins,losses);c.run('INSERT OR REPLACE INTO ranked_streaks VALUES(?,?,?)',u,wins,rating);}
     return {c,db,tx,user,win,now:n=>now=n,launch:()=>tx(()=>launchRanked(c,plan)),command:(u,op,a={})=>tx(()=>c.command(u,op,a))};
 }
+test('retired event keeps ranked and quick matching compatible and stops awards',()=>{
+    const f=fixture(false),a=f.user('Alpha'),b=f.user('Beta');
+    f.now(LAUNCH);f.launch();
+    const args={mode:'duel',wire:'test',content:'abcd',rules:'S',ruleset:'solo'};
+    assert.equal(f.command(a,'ranked_status').ranked_rocks,false);
+    assert.equal(f.command(a,'ranked_queue',{...args,wire:'test:rock1'}).state,'waiting');
+    const ranked=f.command(b,'ranked_queue',args);
+    assert.ok(ranked.generation);
+    assert.equal(ranked.ranked_rock_seed,undefined);
+    assert.equal(f.command(a,'ranked_rock',{match:ranked.generation,event:513}).state,'unavailable');
+    f.command(a,'leave');f.command(b,'leave');
+    assert.equal(f.command(a,'queue',{...args,rock_version:1}).state,'waiting');
+    const quick=f.command(b,'queue',{...args,rock_version:1});
+    assert.ok(quick.generation);
+    assert.equal(quick.quick_rock_seed,undefined);
+    assert.equal(f.command(b,'quick_rock',{match:quick.generation,event:513}).state,'unavailable');
+});
 test('monthly boundary is day one at 00:00 Argentina, including year and leap-year changes',()=>{
     const boundary=Date.parse('2026-12-01T03:00:00Z');
     assert.equal(rankedMonthAt(boundary-1),'2026-11-01');

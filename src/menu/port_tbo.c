@@ -2698,18 +2698,12 @@ static void Tb_DrawHub(void) {
     }
 }
 
-/* High-resolution artwork is cached by the presentation renderer. */
-static void Tb_DragonBall(f32 x,f32 y,f32 r,s32 stars,s32 earned){
-    f32 rx=r*.857f;
-    if(stars<1||stars>7||r<=0)return;
-    Ps_Sprite(TBO_RANKED_BALL_BASE+(earned?stars:0),x-rx,y-r,x+rx,y+r,0,0,1,1,PS_PLAIN,0x80);
-}
 static void Tb_RankedUiView(Bt4RankedView *view){
     memset(view,0,sizeof(*view));
     if(!getenv("BT4_RENDER_TEST"))Port_RankedView(view);
     else if(getenv("BT4_RENDER_RANKED_WEEKLY")){
         view->state=view->streakScoring=view->monthlyReset=1;
-        view->dragonBalls=4;view->rating=143;view->streakWins=4;view->streakPoints=64;
+        view->rating=143;view->streakWins=4;view->streakPoints=64;
         strcpy(view->season,"2026-11-16");
     }
 }
@@ -2733,8 +2727,7 @@ static void Tb_DrawMostWanted(void){
         f32 y=Ps_TextTop(115.0f+15.0f*i,.50f);
         sprintf(value,"%02d",i+1);
         Ps_TextRaw(x+12.0f,y,value,.48f,16.0f,i<3?1:3);
-        if(entries[i].dragonBalls)Tb_DragonBall(x+35,115.0f+15.0f*i,5.5f,entries[i].dragonBalls,1);
-        Ps_TextRaw(x+31.0f+(entries[i].dragonBalls?12:0),y,entries[i].name,.50f,77.0f-(entries[i].dragonBalls?12:0),0);
+        Ps_TextRaw(x+31.0f,y,entries[i].name,.50f,77.0f,0);
         sprintf(value,"%d",entries[i].rating);
         Ps_Align(2);Ps_TextRaw(x+141.0f,y,value,.50f,32.0f,i<3?1:3);Ps_Align(0);
     }
@@ -2869,9 +2862,7 @@ static const char *Tb_RankedGuideText(const Bt4RankedView *v,s32 section){
     if(section==1)return v->monthlyReset?
         "A new month starts on the 1st at 00:00 in Argentina. Points and streaks go back to zero.":
         "The weekly leaderboard starts fresh on Sundays at 23:59 in Argentina. You keep your points.";
-    return v->monthlyReset?
-        "Break rocks in Ranked and Quick Match to look for Dragon Balls. They're very rare, with at most one per match. Collect all seven!":
-        "If you leave a match early, your opponent gets the win. If it's unclear who left, neither player loses points.";
+    return "If you leave a match early, your opponent gets the win. If it's unclear who left, neither player loses points.";
 }
 
 static void Tb_DrawRankedText(void) {
@@ -2907,8 +2898,7 @@ static void Tb_DrawRankedText(void) {
         if(ranked.count){
             for(i=0;i<ranked.count;++i){
                 sprintf(line,"%d. %s",ranked.page*5+i+1,ranked.top[i].name);
-                if(ranked.top[i].dragonBalls)Tb_DragonBall(31,120+30*i,6,ranked.top[i].dragonBalls,1);
-                Ps_TextRaw(28+(ranked.top[i].dragonBalls?12:0),112+30*i,line,.62f,190-(ranked.top[i].dragonBalls?12:0),0);
+                Ps_TextRaw(28,112+30*i,line,.62f,190,0);
                 sprintf(line,"%d",ranked.top[i].rating);
                 Ps_Align(2);Ps_TextRaw(282,112+30*i,line,.62f,58,1);Ps_Align(0);
             }
@@ -2926,7 +2916,7 @@ static void Tb_DrawRankedText(void) {
         f32 y=108;
         y=Tb_RankedRuleBlock(0,"Points and streaks",Tb_RankedGuideText(&ranked,0),y);
         y=Tb_RankedRuleBlock(1,ranked.monthlyReset?"Monthly reset":"Weekly standings",Tb_RankedGuideText(&ranked,1),y);
-        Tb_RankedRuleBlock(2,ranked.monthlyReset?"Dragon Balls":"Fair play",Tb_RankedGuideText(&ranked,2),y);
+        Tb_RankedRuleBlock(2,"Fair play",Tb_RankedGuideText(&ranked,2),y);
     }
 }
 
@@ -3566,14 +3556,12 @@ static void Tb_DrawQuickText(void) {
 static void Tb_DrawProfile(void) {
     Tb_Hosts(TBO_HOSTS_THUMBS_UP, 408.0f, 350.0f, 250.0f);
     Tb_DrawRows(PR_COUNT, sTb->prCur, 110.0f);
-    Ps_Panel(TBO_KIT_WINDOW,14,162,300,290,0x80);
 }
 
 static void Tb_DrawProfileText(void) {
     static char value[PR_COUNT][32];
     static char *label[PR_COUNT] = {"Name"};
     s32 i;
-    Bt4RankedView ranked;char caption[96];Tb_RankedUiView(&ranked);
 
     Ps_Copy(value[PR_NAME], Port_NetNameGet(), 32);
     Ps_Text(26.0f, 76.0f, "PLAYER CARD", 0.62f, 0.0f, 2);
@@ -3585,12 +3573,6 @@ static void Tb_DrawProfileText(void) {
         Ps_TextRaw(252.0f, Ps_TextTop(y + 13.0f, 0.54f), value[i], 0.54f, 126.0f, 3);
         Ps_Align(0);
     }
-    Ps_Text(30,174,"Dragon Balls",.66f,250,2);
-    if(!ranked.season[0]){Ps_Text(30,213,ranked.state<0?"Ranked service unavailable":"Loading Ranked status...",.55f,250,0);return;}
-    sprintf(caption,Tb_Fmt("Collection: %d/7"),ranked.dragonBalls);
-    Ps_Text(30,200,caption,.56f,250,3);
-    for(i=0;i<7;i++)Tb_DragonBall(46+37*i,239,15.5f,i+1,i<ranked.dragonBalls);
-    Ps_Text(30,265,"Find them in Ranked and Quick Match.",.50f,250,0);
 }
 
 /* ---------------------------------------------------------------------------------------------- the lobby */
@@ -6267,10 +6249,8 @@ static void Tb_DrawText(void) {
         const f32 right=sTb->mode==TB_HUB?Tb_MostWantedLeft()+TB_MOST_WANTED_WIDTH:
                         full?512.0f-Ps_Left()-16.0f:504.0f+Tb_TagCardShift();
         const f32 width=full?196.0f:204.0f;
-        Bt4RankedView ranked;
-        Tb_RankedUiView(&ranked);
         Port_UiProfileHeader(Port_NetNameGet(),(s32)Ps_X(right-width),(s32)Ps_Y(full?14.0f:10.0f),
-                            (s32)Ps_X(right),(s32)Ps_Y(full?79.0f:44.0f),ranked.dragonBalls!=0);
+                            (s32)Ps_X(right),(s32)Ps_Y(full?79.0f:44.0f),0);
     }else{
         Port_UiProfileHeader(NULL,0,0,0,0,0);
     }

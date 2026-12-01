@@ -23,6 +23,14 @@
 #include "ui.h"
 #include "presentation.h"
 
+
+#ifdef _WIN32
+void PortInput_ConfigureWindowsBackend(void) {
+    /* DirectInput polling can stall frames even with a controller on another
+       backend. SDL's default hint priority leaves user overrides intact. */
+    SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_DIRECTINPUT, "0", SDL_HINT_DEFAULT);
+}
+#endif
 int gPortOverlayOpen, gPortInputCapture, gPortChatTyping;
 extern int Port_Setting(const char *name, int def); /* plat_settings.c */
 extern void Port_SettingSave(const char *name, int value), Port_SettingsWrite(void);
