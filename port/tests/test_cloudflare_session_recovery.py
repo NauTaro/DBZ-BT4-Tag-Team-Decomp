@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 class SessionRecoveryTests(unittest.TestCase):
     def test_recovery_and_identity_preservation(self):
         source = (ROOT / 'port/src/gs/cloudflare_signal.inc').read_text(encoding='utf-8')
-        auth = source[source.index('static bool cloudStoreSession('):source.index('static int cloudEntry(')]
+        auth = source[source.index('static bool cloudStoreSession('):source.index('#include "online_oauth_client.inc"')]
         header = (ROOT / 'port/third_party/voice/json.hpp').as_posix()
         fixture = r'''
 #include <array>
@@ -29,8 +29,8 @@ using Uint64=unsigned long long;
 struct Identity {std::string access,refresh,user,file;Uint64 renewAt=0;};
 static std::array<Identity,3> identities;
 static int activeProject=0,saves=0;
-static long lastHttpStatus=0;
 static const char *cloudHost="fixture.invalid";
+static bool cloudPreview(){return false;}
 static std::string str(const Sj &j,const char *k){auto i=j.find(k);return i!=j.end()&&i->is_string()?i->get<std::string>():std::string();}
 static Uint64 SDL_GetTicks(){return 100;}
 static bool identitySlotFor(Identity &,const std::string &){return true;}
@@ -41,16 +41,16 @@ static void saveIdentity(){++saves;}
 struct Reply {std::string path;int project;long code;Sj body;};
 static std::vector<Reply> replies;
 static size_t consumed;
-static bool http(const std::string &path,const Sj &,bool,Sj &answer,bool=false,const char *=nullptr){
+static bool http(const std::string &path,const Sj &,bool,Sj &answer,bool=false,const char * = nullptr,const std::string * = nullptr,bool=false,long *status=nullptr){
  assert(consumed<replies.size());const auto &r=replies[consumed++];
- assert(path==r.path);assert(activeProject==r.project);lastHttpStatus=r.code;answer=r.body;return r.code>=200&&r.code<300;
+ assert(path==r.path);assert(activeProject==r.project);if(status)*status=r.code;answer=r.body;return r.code>=200&&r.code<300;
 }
 PRODUCTION_AUTH
 static const std::string uid="11111111-1111-4111-8111-111111111111";
 static Sj session(const std::string &id=uid){return {{"access_token","cloud-access"},{"refresh_token","cloud-new"},{"user",{{"id",id}}}};}
 static Sj legacy(const std::string &id=uid){return {{"access_token","legacy-access"},{"refresh_token","legacy-new"},{"user",{{"id",id}}}};}
 static Sj rejected(){return {{"error","AUTH_REQUIRED"}};}
-static void reset(){identities={};activeProject=0;lastHttpStatus=0;saves=0;replies.clear();consumed=0;}
+static void reset(){identities={};activeProject=0;saves=0;replies.clear();consumed=0;}
 static void done(const char *name){assert(consumed==replies.size());assert(activeProject==0);std::cout<<name<<": PASS\n";}
 int main(){
  reset();identities[2].refresh="old";replies={{"/v5/auth/refresh",0,200,session()}};
@@ -84,7 +84,7 @@ int main(){
  reset();identities[1].refresh="retained";replies={{"/auth/v1/token?grant_type=refresh_token",1,0,Sj()}};
  assert(!cloudAuthenticate());assert(identities[1].refresh=="retained");done("legacy outage preserves identity");
 }
-'''.replace('"JSON_HEADER"', '"' + header + '"').replace('PRODUCTION_AUTH', auth).replace('const char *=nullptr','const char *host=nullptr')
+'''.replace('"JSON_HEADER"', '"' + header + '"').replace('PRODUCTION_AUTH', auth)
         with tempfile.TemporaryDirectory(prefix='bt4-session-test-') as temp:
             path=Path(temp)
             cpp=path/'session.cpp';cpp.write_text(fixture,encoding='utf-8')
