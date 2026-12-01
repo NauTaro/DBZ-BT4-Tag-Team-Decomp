@@ -45,6 +45,10 @@ extern int Port_CachedFighterName(int chara, char *out, int cap);
 extern int Port_CachedFighterCount(void);
 #ifdef _WIN32
 #include <direct.h>
+/* MinGW 8 otherwise declares its fallback SIMD types again under Clang's soft-float flags. */
+#if defined(__clang__) && defined(__MINGW32__) && !defined(__MINGW_FORCE_SYS_INTRINS)
+#define __MINGW_FORCE_SYS_INTRINS
+#endif
 #include <windows.h>
 #define make_dir_one(p) _mkdir(p)
 #else
