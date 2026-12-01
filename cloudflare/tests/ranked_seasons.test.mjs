@@ -283,3 +283,33 @@ test('temporary release access can back up approved tables without exposing sess
     assert.equal((await call('ranked-audit','test-release')).status,401);
     assert.equal((await call('ranked-audit','test-admin')).status,200);
 });
+
+test('the release reset archives points and retries without resetting the new season', async () => {
+    const f = fixture(false);
+    const player = f.user('Alpha');
+    f.now(LAUNCH);
+    f.launch();
+    f.win(player, 321, 4, 1);
+    f.c.run('UPDATE ranked_players SET wins=4,losses=1 WHERE user_id=?', player);
+    const coordinator = Object.assign(Object.create(OnlineCoordinator.prototype), {
+        core: f.c, env: {ADMIN_SECRET:'test-admin'},
+        ctx: {storage: {transactionSync: fn => f.tx(fn)}}
+    });
+    const body = {id:'reset:bt4-1.6', not_before:LAUNCH + 1000};
+    const call = token => coordinator.fetch(new Request('https://unit.invalid/v5/admin/ranked-reset', {
+        method:'POST', headers:{Authorization:'Bearer ' + token}, body:JSON.stringify(body)
+    }));
+    assert.equal((await call('wrong')).status, 401);
+    assert.equal((await (await call('test-admin')).json()).error, 'RANKED_RESET_TOO_EARLY');
+    assert.equal(f.command(player,'ranked_status').rating, 321);
+    f.now(body.not_before);
+    const result = await (await call('test-admin')).json();
+    assert.equal(result.state, 'applied');
+    assert.equal(result.scores.total, 0);
+    assert.equal(result.archived.total, 321);
+    const ranked = f.c.one('SELECT rating,wins,losses FROM ranked_players WHERE user_id=?', player);
+    assert.deepEqual({...ranked}, {rating:0, wins:4, losses:1});
+    f.win(player, 15);
+    assert.equal((await (await call('test-admin')).json()).state, 'already_applied');
+    assert.equal(f.command(player,'ranked_status').rating, 15);
+});
