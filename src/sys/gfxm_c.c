@@ -1532,7 +1532,7 @@ void FlashShape_Draw(FlashShape *shape, FlashProp *prop, Flash *flash) {
                 s32 corner;
                 for (corner = 0; corner < 4; ++corner) {
                     pq->pt[corner][0] = 256.0f + (pq->pt[corner][0] - 256.0f) * scaleX;
-                    pq->pt[corner][1] = pq->pt[corner][1] * 0.90f - 4.0f;
+                    pq->pt[corner][1] = pq->pt[corner][1] * 0.90f + 10.0f;
                 }
             }
         }
