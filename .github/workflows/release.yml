@@ -295,6 +295,17 @@ jobs:
         with:
           name: BT4decomp-macos-arm64
           path: release-assets
+      - name: Bundle the verified BT3 appearances for automatic installation
+        if: github.ref_name == 'v1.6'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl --fail --silent --show-error --location \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Accept: application/octet-stream' \
+            --output "$RUNNER_TEMP/bt3-bank.b4p" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/818350962"
+          python3 port/tools/bundle_bt3_bank.py release-assets "$RUNNER_TEMP/bt3-bank.b4p"
       - name: Sign and verify every automatic update package
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
@@ -324,5 +335,8 @@ jobs:
           assert changelog_title == os.environ['RELEASE_TITLE'], 'Changelog and release title disagree'
           pathlib.Path('release-assets/notes.md').write_text(body.strip() + '\n')
           PY
-          python3 port/tools/release_draft.py --assets release-assets             --notes release-assets/notes.md --title "$RELEASE_TITLE"             --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA"
+          draft=()
+          if [ "$GITHUB_REF_NAME" = v1.6 ]; then draft=(--draft-id 465084435); fi
+          python3 port/tools/release_draft.py --assets release-assets --notes release-assets/notes.md \
+            --title "$RELEASE_TITLE" --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" "${draft[@]}"
           echo "Signed packages are ready in a draft. Publish explicitly after gameplay validation." >> "$GITHUB_STEP_SUMMARY"

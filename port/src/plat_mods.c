@@ -313,6 +313,9 @@ static const char *bt3_source(void) {
             snprintf(model, sizeof(model), "%s/pzs3us1/%05d.bin", location, MODEL_FILE - 1);
             if (file_size(model) <= 0)
                 snprintf(location, sizeof(location), "%sbt3-assets", base);
+            snprintf(model, sizeof(model), "%s/pzs3us1/%05d.bin", location, MODEL_FILE - 1);
+            if (file_size(model) <= 0)
+                snprintf(location, sizeof(location), "%sbt3-models", base);
         }
         snprintf(model, sizeof(model), "%s/pzs3us1/%05d.bin", location, MODEL_FILE - 1);
         if (location[0] == '\0' || file_size(model) <= 0) {

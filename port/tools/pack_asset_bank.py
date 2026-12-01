@@ -1,6 +1,8 @@
 """Pack the BT4 archives and original BT3 models into one indexed asset bank."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
+from itertools import islice
 from pathlib import Path
 import os
 import tempfile
@@ -13,12 +15,36 @@ GROUPS = ("pzs4us0", "pzs4us1", "pzs4us2", "pzs4us3", "pzs3us1")
 HEADER = struct.Struct("<8sII")
 ENTRY = struct.Struct("<IIQII")
 MAX_FILE_SIZE = 64 * 1024 * 1024
+SOURCE_ROOT = Path(__file__).resolve().parents[2]
+
+
+def bt3_appearance_keys():
+    """Return the indices looked up by warrior_src for original BT3 appearances."""
+    src = (SOURCE_ROOT / "port/src/plat_mods.c").read_text(encoding="utf-8")
+    prefixes = (SOURCE_ROOT / "port/src/plat_mods_prefix.inc").read_text(encoding="utf-8")
+    roster_size = len(re.findall(r'"[^"\n]*"', prefixes))
+    if not roster_size:
+        raise ValueError("Empty BT3 appearance roster")
+    keys = set()
+    for constant, entries_per_fighter in (("MODEL_FILE", 10), ("FACE_FILE", 1), ("DATA_FILE", 2)):
+        base = int(re.search(rf"^#define {constant} (\w+)$", src, re.M)[1], 0) - 1
+        keys.update(range(base, base + entries_per_fighter * roster_size))
+    return keys
+
+
+def bt3_appearance_files(bt3_data):
+    folder = bt3_data / GROUPS[-1]
+    for index in sorted(bt3_appearance_keys()):
+        path = folder / f"{index:05d}.bin"
+        if not path.is_file():
+            raise ValueError(f"Missing BT3 appearance entry: {path}")
+        yield ((len(GROUPS) - 1) << 24 | index, path)
 
 
 def write_bank(out, bt4_data, bt3_data, progress=None):
     files = []
-    for group, name in enumerate(GROUPS):
-        folder = (bt3_data if group == 4 else bt4_data) / name
+    for group, name in enumerate(GROUPS[:-1]):
+        folder = bt4_data / name
         items = []
         for path in folder.iterdir():
             if not path.is_file() or not re.fullmatch(r"[0-9]{1,6}[.]bin", path.name):
@@ -27,6 +53,23 @@ def write_bank(out, bt4_data, bt3_data, progress=None):
         if not items:
             raise ValueError(f"Empty archive folder: {folder}")
         files.extend(sorted(items))
+    files.extend(bt3_appearance_files(bt3_data))
+    return write_entries(out, files, progress)
+
+
+def read_entry(path):
+    with path.open("rb") as source:
+        data = source.read(MAX_FILE_SIZE + 1)
+    if len(data) > MAX_FILE_SIZE:
+        raise ValueError(f"Archive entry exceeds the runtime limit: {path}")
+    compressed = zlib.compress(data, 7)
+    stored = compressed if len(compressed) < len(data) else data
+    return sha256(data).digest(), len(data), zlib.crc32(data), stored
+
+
+def write_entries(out, files, progress=None):
+    if not files:
+        raise ValueError("No archive entries")
     if len({key for key, _ in files}) != len(files):
         raise ValueError("Duplicate archive entry number")
 
@@ -34,25 +77,24 @@ def write_bank(out, bt4_data, bt3_data, progress=None):
     offset = HEADER.size
     unique = {}
     index = bytearray()
-    previous_group = 0
-    for key, path in files:
-        group = key >> 24
-        if progress and group != previous_group:
-            progress(GROUPS[previous_group], offset)
-        previous_group = group
-        if path.stat().st_size > MAX_FILE_SIZE:
-            raise ValueError(f"Archive entry exceeds the runtime limit: {path}")
-        data = path.read_bytes()
-        digest = sha256(data).digest()
-        record = unique.get(digest)
-        if record is None:
-            compressed = zlib.compress(data, 7)
-            stored = compressed if len(compressed) < len(data) else data
-            record = len(data), offset, len(stored), zlib.crc32(data)
-            unique[digest] = record
-            out.write(stored)
-            offset += len(stored)
-        index.extend(ENTRY.pack(key, *record))
+    previous_group = files[0][0] >> 24
+    workers = min(6, os.cpu_count() or 1)
+    pending = iter(files)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        while batch := list(islice(pending, workers * 2)):
+            encoded = pool.map(read_entry, (path for _, path in batch))
+            for (key, _), (digest, size, crc, stored) in zip(batch, encoded):
+                group = key >> 24
+                if progress and group != previous_group:
+                    progress(GROUPS[previous_group], offset)
+                previous_group = group
+                record = unique.get(digest)
+                if record is None:
+                    record = size, offset, len(stored), crc
+                    unique[digest] = record
+                    out.write(stored)
+                    offset += len(stored)
+                index.extend(ENTRY.pack(key, *record))
     out.write(index)
     if progress:
         progress(GROUPS[previous_group], offset)

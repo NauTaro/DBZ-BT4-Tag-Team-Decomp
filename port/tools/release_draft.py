@@ -34,7 +34,7 @@ def request(method, url, data=None, binary=False):
     return json.loads(body) if body else None
 
 
-def refresh(repository, tag, title, commit, notes, assets, api=request):
+def refresh(repository, tag, title, commit, notes, assets, api=request, draft_id=None):
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository):
         raise ValueError('Invalid repository')
     base = 'https://api.github.com/repos/' + repository
@@ -46,7 +46,12 @@ def refresh(repository, tag, title, commit, notes, assets, api=request):
             break
     else:
         raise ValueError('Release listing exceeded its review limit')
-    old = select_draft(releases, tag, title)
+    if draft_id is not None:
+        old = next((r for r in releases if r['id'] == draft_id), None)
+        if not old or not old['draft'] or old['tag_name'] not in (tag, 'bt4-1.6-staging-inputs'):
+            raise ValueError('The requested release is not the staged draft')
+    else:
+        old = select_draft(releases, tag, title)
     fields = dict(tag_name=tag, name=title, target_commitish=commit, body=notes, draft=True)
     if old:
         fields.pop('draft')  # Do not change an existing release's publication status.
@@ -57,9 +62,11 @@ def refresh(repository, tag, title, commit, notes, assets, api=request):
     release_url = base + '/releases/' + str(release['id'])
     existing = api('GET', release_url)['assets']
     expected = {p.name: p for p in assets}
+    staged_assets = {'BT4decomp-GameData.zip.001', 'BT4decomp-GameData.zip.002',
+                     'BT4decomp-bt3-bank.b4p'} if draft_id is not None else set()
     if len(expected) != len(assets) or len({a['name'] for a in existing}) != len(existing):
         raise ValueError('Duplicate asset names')
-    if any(a['name'] not in expected for a in existing):
+    if any(a['name'] not in expected and a['name'] not in staged_assets for a in existing):
         raise ValueError('Unexpected assets require review before replacing this draft')
     upload = release['upload_url'].split('{', 1)[0]
     parts = urlsplit(upload)
@@ -79,9 +86,10 @@ def refresh(repository, tag, title, commit, notes, assets, api=request):
         if result.get('digest') != digest or result['size'] != len(content):
             raise ValueError('Uploaded asset digest or size differs: ' + name)
     final = api('GET', release_url)
-    if not final['draft'] or final['name'] != title or {a['name'] for a in final['assets']} != set(expected):
+    packaged = [a for a in final['assets'] if a['name'] not in staged_assets]
+    if not final['draft'] or final['name'] != title or {a['name'] for a in packaged} != set(expected):
         raise ValueError('Incomplete draft release')
-    for asset in final['assets']:
+    for asset in packaged:
         if asset['digest'] != 'sha256:' + hashlib.sha256(expected[asset['name']].read_bytes()).hexdigest():
             raise ValueError('Final asset differs: ' + asset['name'])
     return final
@@ -94,6 +102,7 @@ if __name__ == '__main__':
     parser.add_argument('--title', required=True)
     parser.add_argument('--tag', required=True)
     parser.add_argument('--commit', required=True)
+    parser.add_argument('--draft-id', type=int)
     args = parser.parse_args()
     names = ['BT4decomp-' + platform + '.zip' + suffix
              for platform in ('windows-x64', 'linux-x64', 'macos-arm64') for suffix in ('', '.sig')]
@@ -101,6 +110,6 @@ if __name__ == '__main__':
     if not all(p.is_file() and p.stat().st_size > 0 for p in assets):
         raise SystemExit('Missing release assets')
     result = refresh(os.environ['GITHUB_REPOSITORY'], args.tag, args.title, args.commit,
-                     args.notes.read_text(encoding='utf8'), assets)
+                     args.notes.read_text(encoding='utf8'), assets, draft_id=args.draft_id)
     print(json.dumps({'release_id': result['id'], 'draft': result['draft'],
                       'assets': len(result['assets']), 'url': result['html_url']}))

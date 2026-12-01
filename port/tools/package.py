@@ -18,7 +18,7 @@ Contents:  BT4decomp, BT4decomp.dat   the game without the data tables of the or
            translations/port/     text added by the PC port
            tbo/ui/         the pictures of the Tenkaichi Budokai Online screens (port/tbo/ui), their credits in licenses/
            README.txt, licenses/
-The user needs nothing but their disc image. Nothing from the disc is in the zip."""
+ Setup can download compact base game data on supported releases or use a disc image."""
 import hashlib, json, os, pathlib, re, shutil, subprocess, sys, zipfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -35,7 +35,8 @@ BT4decomp together in the installation folder.
 
 1. Start  BT4decomp-setup
 2. Choose the setup language and the game language or languages.
-3. Select your own Spanish LATINO or English BT4 B14 Rev2 ISO (SLUS-21978).
+3. For the default Spanish profile, Setup can download and verify the compact game data automatically.
+   To install from a disc image, select your own Spanish LATINO or English BT4 B14 Rev2 ISO (SLUS-21978).
 4. Complete setup, then start  BT4decomp  itself.
 
 A single-language installation starts in that language. A bilingual installation
@@ -56,7 +57,7 @@ Installation is deferred to the main menu outside an active online session.
 Existing game data, saves, settings and custom content are preserved. Launchers
 that predate automatic updates need one manual installation of an updater build.
 
-This package contains no ISO or extracted game data. Setup reads the player's ISO.
+The native ZIP and the automatically managed base game data are distributed separately.
 The exact BT4 build identity is recorded in BT4_VERSION.txt.
 
 Source and releases: https://github.com/NauTaro/DBZ-BT4-Tag-Team-Decomp
