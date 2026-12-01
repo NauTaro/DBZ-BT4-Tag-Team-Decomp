@@ -181,7 +181,7 @@ int PortChat_Say(const char *text) {
     int len, k, slot = 0;
     const char *name;
 
-    if (text == NULL || !PortChat_Enabled()) {
+    if (text == NULL || !PortChat_Enabled() || Bt4MatchChat_MuteUntil(Port_NetName(Port_NetMe()))) {
         return 0;
     }
     len = clean(text, (int)strlen(text), line);
@@ -214,6 +214,7 @@ int PortChat_Say(const char *text) {
     sOut[slot].len = len;
     memcpy(sOut[slot].text, line, (size_t)len);
     SDL_UnlockSpinlock(&sLock);
+    Port_MatchChatLog(Port_NetName(Port_NetMe()), Port_NetName(!Port_NetMe()), line);
     return 1;
 }
 

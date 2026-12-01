@@ -32,6 +32,10 @@ void PortChat_Reset(void);          /* clears all lines, outbox, and sequence tr
 int PortChat_Outgoing(uint32_t nowMs, uint32_t *seq, char *text); /* a line due to be sent now: its length, -1 = none */
 void PortChat_Heard(uint32_t seq, const char *text, int len);     /* a line of the other player came in */
 
+void Port_MatchChatLog(const char *local, const char *rival, const char *line);
+void Port_MatchChatCheck(const char *player);
+int64_t Bt4MatchChat_MuteUntil(const char *player);
+
 #ifdef __cplusplus
 }
 #endif

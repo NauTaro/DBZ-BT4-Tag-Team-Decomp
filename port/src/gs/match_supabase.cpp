@@ -22,6 +22,8 @@
 #include "supabase_signal.h"
 #include "voice.h"
 #include "update_sign.h"
+extern "C" void Bt4MatchChat_Log(const char *,const char *,const char *,const char *);
+extern "C" void Bt4MatchChat_Check(const char *);
 extern "C" void Port_RankedShutdown(void);
 #define JSON_NOEXCEPTION
 #include "../../third_party/voice/json.hpp"
@@ -376,6 +378,7 @@ bool takeSignal(const Dj &body){
 void metadata(const Dj &body){
     auto generation=text(body,"generation");if(generation.empty())return;
     if(d.descriptor.is_object()&&!text(d.descriptor,"generation").empty()&&generation!=text(d.descriptor,"generation"))return;
+    const bool admitted=!d.descriptor.is_object();
     d.descriptor=body;d.waiting=false;
     if(d.ranked)rankedRound=int(std::min(number(body,"ranked_round"),3u));auto members=body.find("members");if(members==body.end()||!members->is_array())return;
     if((d.ranked||d.quick)&&!d.rockRoundEnded){
@@ -392,6 +395,9 @@ void metadata(const Dj &body){
     }
     PortVoice_P2PSession(1,body.dump().c_str(),nullptr,0);
     unsigned self=number(body,"self");std::string nonce;for(char c:generation)if(c!='-')nonce+=c;
+    if(admitted&&(d.quick||d.ranked))for(const auto &member:*members){
+        if(self&&number(member,"peer")==self)Bt4MatchChat_Check(text(member,"name").c_str());
+    }
     if(d.turnState==Discovery::NoPeer&&self&&members->size()>1){
         d.turnRequest=++serial;
         auto args=Dj{{"generation",generation}}.dump();
@@ -696,6 +702,22 @@ extern "C" int Port_RankedPrepareRematch(void){
     if(!d.ranked||rankedRound<1||rankedRound>=3)return 0;
     rankedRematchNext=text(d.descriptor,"generation");
     return !rankedRematchNext.empty();
+}
+extern "C" void Port_MatchChatLog(const char *local,const char *rival,const char *line){
+    std::string match;
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        if(!d.on||(!d.ranked&&!d.quick))return;
+        match=text(d.descriptor,d.ranked?"generation":"code");
+    }
+    Bt4MatchChat_Log(match.c_str(),local,rival,line);
+}
+extern "C" void Port_MatchChatCheck(const char *player){
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        if(!d.on||(!d.ranked&&!d.quick))return;
+    }
+    Bt4MatchChat_Check(player);
 }
 extern "C" int Port_RankedActive(void){return rankedActive.load();}
 extern "C" int Port_RankedRivalPoints(const char *name){
@@ -1631,11 +1653,11 @@ extern "C" int Port_OnlineNicknameView(char name[20]){
         if(!nicknameRequest){nicknameState=BT4_NICKNAME_UNAVAILABLE;nextNicknameCheck=now+15000;}
     }
     if(name)snprintf(name,20,"%s",nickname.c_str());
-    return nicknameState;
+    return Bt4Signal_Ban(nullptr,0)?BT4_NICKNAME_BANNED:nicknameState;
 }
 extern "C" void Port_OnlineBanReason(char *out,unsigned size){
     std::lock_guard<std::mutex> guard(rankedLock);
-    if(size)snprintf(out,size,"%s",banReason.c_str());
+    if(size&&!Bt4Signal_Ban(out,size))snprintf(out,size,"%s",banReason.c_str());
 }
 extern "C" int Port_OnlineNicknameSubmit(const char *name){
     std::lock_guard<std::mutex> guard(rankedLock);

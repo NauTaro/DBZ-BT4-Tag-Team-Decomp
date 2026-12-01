@@ -6,6 +6,7 @@
 extern "C" {
 #endif
 int Bt4Signal_Open(void);
+int Bt4Signal_Ban(char *reason, size_t capacity);
 int Bt4Signal_Status(void); /* 0 connecting, 1 subscribed, -1 failed */
 void Bt4Signal_Listen(int consumer,int enabled);
 /* consumer 0 room/duel, 1 Tag, 2 voice, 3 HTTP-only presence, 4 HTTP-only ranked reads, 5 fight liveness/forfeits.

@@ -70,6 +70,15 @@ static bool cloudAuthenticate(){
     if(found||recovering)return success;
     return http("/v5/auth/start",Sj::object(),false,answer,false,cloudHost)&&cloudStoreSession(answer);
 }
+static void cloudRecordBan(const Sj &body){
+    const auto error=str(body,"error");
+    const auto flag=body.find("banned");
+    if(error!="ACCOUNT_BANNED"&&str(body,"state")!="banned"&&
+       (error!="ACCOUNT_UNAVAILABLE"||flag==body.end()||*flag!=true))return;
+    std::lock_guard<std::mutex> guard(state.lock);
+    state.banned=true;
+    state.banReason=str(body,"reason");
+}
 static int cloudEntry(void*){
     const bool diagnostics=SDL_getenv("BT4_SIGNAL_DIAGNOSTICS")!=nullptr;
     const bool forceHttp=SDL_getenv("BT4_SIGNAL_HTTPS_ONLY")!=nullptr;
@@ -81,6 +90,7 @@ static int cloudEntry(void*){
     auto current=[](const Job &j){std::lock_guard<std::mutex> guard(state.lock);return j.session==state.sessions[j.consumer];};
     auto pin=[](const std::string &g){std::lock_guard<std::mutex> guard(state.lock);state.roomGeneration=g;};
     auto complete=[&](const Job &job,const Sj &body){
+        cloudRecordBan(body);
         if(str(body,"error")=="UPDATE_REQUIRED")Update_SetOnlineRequired(1);
         const bool admission=bt4route::admission(job.op);
         const auto generation=str(body,"generation");
@@ -142,6 +152,7 @@ static int cloudEntry(void*){
             while(socket->read(packet)){
                 if(packet.binary)continue;std::string raw(packet.bytes.begin(),packet.bytes.end());if(raw=="pong")continue;
                 auto e=Sj::parse(raw,nullptr,false);if(!e.is_object())continue;auto event=str(e,"event");auto body=e.find("body");if(body==e.end()||!body->is_object())continue;
+                cloudRecordBan(*body);
                 if(diagnostics)fprintf(stderr,"bt4: Cloudflare event=%s consumer=%d serial=%u error=%s\n",event.c_str(),e.value("consumer",-1),e.value("serial",0u),str(*body,"error").c_str());
                 if(event=="bt4.ready"){
                     ready=true;state.status=1;failures=0;
@@ -204,7 +215,9 @@ static int cloudEntry(void*){
         if(httpFallback&&now>=pollAt){
             pollAt=now+2000;
             for(int c=0;c<2;c++)if(searching[c]){
-                Sj body;if(http("/v5/api",{{"op","get"},{"args",Sj::object()}},true,body,false,cloudHost,&identities[2].access)&&!str(body,"generation").empty()){
+                Sj body;const bool ok=http("/v5/api",{{"op","get"},{"args",Sj::object()}},true,body,false,cloudHost,&identities[2].access);
+                cloudRecordBan(body);
+                if(ok&&!str(body,"generation").empty()){
                     searching[c]=false;pin(str(body,"generation"));emit(c,{{"event","bt4.room"},{"body",body}});
                 }
             }

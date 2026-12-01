@@ -1356,6 +1356,30 @@ static void build_profile_editor() {
     }
 }
 
+extern "C" int Bt4Signal_Ban(char *,size_t);
+extern "C" void PortTbo_OpenCommunity(void);
+
+static void ban_draw(const char *reason) {
+    constexpr const char *id="###online-ban";
+    if (!ImGui::IsPopupOpen(id)) ImGui::OpenPopup(id);
+    const auto display=ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos(ImVec2(display.x*.5f,display.y*.5f),ImGuiCond_Always,ImVec2(.5f,.5f));
+    if (ImGui::BeginPopupModal(id,nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoMove)) {
+        const float width=std::min(U(420.0f),display.x*.8f);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+width);
+        ImGui::TextUnformatted(PortOnline_Text(*reason?"You have been banned for:":"You have been banned from the server."));
+        if (*reason) ImGui::TextUnformatted(reason);
+        ImGui::Spacing();
+        ImGui::TextUnformatted(PortOnline_Text("If you believe this was unfair, please contact the official DBZ BT4 Decomp Discord."));
+        ImGui::PopTextWrapPos();
+        ImGui::Spacing();
+        if (ImGui::Button(PortOnline_Text("Go to Discord"))) PortTbo_OpenCommunity();
+        ImGui::SameLine();
+        if (ImGui::Button(PortOnline_Text("Exit Online"))) exit(0);
+        ImGui::EndPopup();
+    }
+}
+
 static void build_net(void) {
     static char name[17] = "Player", address[64] = "", port[8] = "7000";
     static int tab, roll = -1, delay = 1, battle = -1, timeLimit = 3, speed = -1;
@@ -3830,11 +3854,14 @@ static void chat_draw(void) {
         }
 
         if (sChat) {
-            if (sChatFocus) {
+            Port_MatchChatCheck(names[0]);
+            const auto muteUntil=Bt4MatchChat_MuteUntil(names[0]);
+            if (sChatFocus && !muteUntil) {
                 ImGui::SetKeyboardFocusHere();
                 sChatFocus = false;
             }
             ImGui::SetNextItemWidth(w);
+            ImGui::BeginDisabled(muteUntil!=0);
             if (ImGui::InputText("##chatline", sChatBuf, sizeof(sChatBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
                 const char *p = sChatBuf;
                 while (*p == ' ') {
@@ -3850,7 +3877,16 @@ static void chat_draw(void) {
                     sChatFocus = true;
                 }
             }
-            ImGui::TextDisabled(sChatSoon ? "1 line/s: Enter to send" : "Enter: send   Esc/Tab: close   Ctrl+V: paste");
+            ImGui::EndDisabled();
+            if (muteUntil != 0) {
+                char date[64]={};
+                SDL_DateTime local={};
+                if (muteUntil>0 && muteUntil<=INT64_MAX/1000000000 &&
+                    SDL_TimeToDateTime(muteUntil*1000000000,&local,true))
+                    SDL_snprintf(date,sizeof(date),"%04d-%02d-%02d %02d:%02d",local.year,local.month,local.day,local.hour,local.minute);
+                if (date[0]) ImGui::TextDisabled(PortOnline_Text("Chat muted until %s."),date);
+                else ImGui::TextDisabled("%s",PortOnline_Text("You are muted."));
+            } else ImGui::TextDisabled(sChatSoon ? "1 line/s: Enter to send" : "Enter: send   Esc/Tab: close   Ctrl+V: paste");
         }
     }
     ImGui::End();
@@ -4056,7 +4092,18 @@ static bool frame_build(void) {
         } else if (sNet&&sProfileEditor) {
             build_profile_editor();
         } else if (sNet) {
-            build_net();
+            char reason[768];
+            if (Bt4Signal_Ban(reason,sizeof(reason))) {
+                static bool cleaned=false;
+                if (!cleaned) {
+                    Port_LobbyCancel();
+                    Port_LobbyDo(LOBBY_LEAVE,0,0);
+                    cleaned=true;
+                }
+                ban_draw(reason);
+            } else {
+                build_net();
+            }
         } else {
             build();
         }

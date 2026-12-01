@@ -44,6 +44,7 @@ extern void PortTbo_PasteText(void);        /* the clipboard's plain characters,
 extern void PortTbo_CommunityBounds(int active, float left, float top, float right, float bottom);
 extern int PortTbo_CommunityTake(void);
 extern void PortTbo_OpenCommunity(void);
+extern int Bt4Signal_Ban(char *,size_t);
 extern int PortChat_PlayerMuted(const char *name),PortChat_PlayerMute(const char *name,int on);
 
 /* The game's windows of every menu (battle/view_a_b.c, view_a_c.c), made from the Duel menu's data as
@@ -2850,8 +2851,8 @@ static void Tb_DrawOnlinePolicyText(void){
     }else{
         char reason[768];
         Port_OnlineBanReason(reason,sizeof(reason));
-        Ps_Text(28,78,"Online access blocked",.76f,420,2);
-        Tb_RankedRuleBlock(0,"You have been banned for:",reason[0]?reason:"No reason was recorded.",108);
+        Ps_Text(28,78,reason[0]?"You have been banned for:":"You have been banned from the server.",.76f,420,2);
+        if(reason[0])Tb_RankedRuleBlock(0,"",reason,95);
         Tb_RankedRuleBlock(1,"","If you believe this was unfair, please contact the official DBZ BT4 Decomp Discord.",217);
         for(s32 i=0;i<2;i++)Ps_Text(36,260+27*i,sBanActions[i],.67f,420,i==sBanAction?1:0);
     }
@@ -6559,6 +6560,16 @@ s32 PortTbo_Run(void) {
             }
         }
         if(!Tb_TagPrivate()&&!getenv("BT4_RENDER_TEST")){
+            if(sTb->mode!=TB_BANNED&&Bt4Signal_Ban(NULL,0)){
+                if(sTb->lbChat)Tb_ChatClose();
+                Port_TextMode(0);
+                Port_LobbyCancel();
+                Port_LobbyDo(LOBBY_LEAVE,0,0);
+                Port_TagClose();
+                sTb->nicknameState=BT4_NICKNAME_BANNED;
+                sBanAction=0;
+                Tb_SetMode(TB_BANNED);
+            }
             if(sTb->mode==TB_HUB||sTb->mode==TB_NAME||sTb->mode==TB_PROFILE||sTb->mode==TB_RANKED||
                (sTagHomeEntry&&sTb->mode==TB_TAG))Tb_NicknameUpdate(live);
             if(sTb->mode==TB_HUB||sTb->mode==TB_PROFILE||sTb->mode==TB_RANKED)Port_RankedRefresh(sTb->mode!=TB_RANKED||!sTb->rankedPage);
