@@ -1189,7 +1189,7 @@ static void Zw_Stage(s32 key, s32 chara, s32 mod, f32 cx, f32 feet, f32 height, 
                                                                                                                          (not on the Workshop's pages) */
         s32 top = sZw->mode == ZW_LIBRARY || sZw->mode == ZW_EDIT || sZw->mode == ZW_PICK || sZw->mode == ZW_SHADEPK;
         f32 x = library ? 665.0f : sZw->mode == ZW_EDIT ? 700.0f : cx - 250.0f;
-        f32 y = sZw->mode == ZW_EDIT ? 174.0f : top ? 128.0f : feet + 52.0f;
+        f32 y = library ? 128.0f : top ? 174.0f : feet + 52.0f;
         f32 hintSize = framed ? 14.0f : 16.0f;
         f32 buttonSize = framed ? 18.0f : 20.0f;
         static const s32 kinds[4] = {16, 10, 17, 13};
@@ -4178,7 +4178,7 @@ static void Pk_Draw(void) {
     if (side) { /* on the left: the warrior stays in sight, wearing the fighter under the cursor a moment later */
         Mx_Rect(24.0f, 90.0f, 690.0f, 634.0f, Mx_Rgba(28, 18, 70, (s32)(0x70 * pop)), Mx_Rgba(16, 10, 44, (s32)(0x70 * pop)));
         Mx_Box(ZW_WINDOW, 30.0f - 40.0f * (1.0f - pop), 96.0f, 680.0f - 40.0f * (1.0f - pop), 626.0f, 26.0f, a);
-        Mx_Heading(60.0f, 136.0f, sZw->pickLayer ? "LAYER ON TOP" : "TRY IT ON", 34.0f * s, 400.0f, 0);
+        Mx_Heading(60.0f, 136.0f, sZw->pickLayer ? "LAYER ON TOP" : "TRY IT ON", 34.0f * s, 345.0f, 0);
         PortZw_Format(line, sizeof(line), "%s", sZw->pickRow->label);
         Mx_Bar(ZW_PILL, 440.0f, 118.0f, 660.0f, 154.0f, a);
         Mx_TextA(550.0f, 136.0f, line, 18.0f, 200.0f, MX_DARK, 1, a);

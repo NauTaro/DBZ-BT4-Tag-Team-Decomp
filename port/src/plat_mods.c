@@ -1394,7 +1394,7 @@ static long mods_stamp(void) {
 #define WARRIOR_INTRO_PART (WARRIOR_META_PART + 1)
 #define WARRIOR_VICTORY_PART (WARRIOR_META_PART + 2)
 #define WARRIOR_MODEL_PARTS (WARRIOR_META_PART + 3)
-#define WARRIOR_VERSION "#warrior 52 zw-bt4-106"
+#define WARRIOR_VERSION "#warrior 52 zw-bt4-106-2"
 static int warrior_model_parts(uint32_t n) {
     return n == WARRIOR_PARTS || n == WARRIOR_META_PART + 1 || n == WARRIOR_MODEL_PARTS;
 }
@@ -2236,6 +2236,7 @@ static int warrior_stock_tables(WarriorPak *model, int fighter);
 static int warrior_open(WarriorPak *p, int id) {
     char path[600];
     uint32_t i, prev;
+    int nativeModel;
 
     memset(p, 0, sizeof(*p));
     if (!warrior_src(id, path, sizeof(path))) {
@@ -2249,11 +2250,16 @@ static int warrior_open(WarriorPak *p, int id) {
     if (p->n == 0 || p->n > 4096 || (long)(4 + 4 * (p->n + 1)) > p->len) {
         return 0;
     }
+    nativeModel = (p->n == WARRIOR_PARTS || p->n == BT4_EXTENDED_COSTUME_PARTS) &&
+                  id >= MODEL_FILE && id < MODEL_FILE + CHARA_COUNT * 10 && (id - MODEL_FILE) % 10 < 8;
     for (i = 0, prev = 0; i <= p->n; i++) {
         uint32_t o;
 
         memcpy(&o, p->d + 4 + i * 4, 4);
-        if (o < prev || (long)o > p->len) {
+        /* Stock Beerus and a few other BT4 files retain offsets for optional
+           tail sections omitted from the disc. The model and camera header end
+           at section 28; only stock models are rebuilt from available sections. */
+        if (o < prev || ((uint64_t)p->len < o && (!nativeModel || i <= 28))) {
             return 0;
         }
         prev = o;
@@ -2265,9 +2271,7 @@ static int warrior_open(WarriorPak *p, int id) {
         p->n = WARRIOR_PARTS;
         return 1;
     }
-    if ((p->n == WARRIOR_PARTS || p->n == BT4_EXTENDED_COSTUME_PARTS) &&
-        id >= MODEL_FILE && id < MODEL_FILE + CHARA_COUNT * 10 &&
-        (id - MODEL_FILE) % 10 < 8) {
+    if (nativeModel) {
         return warrior_stock_tables(p, (id - MODEL_FILE) / 10);
     }
     return 1;
@@ -2337,7 +2341,10 @@ static int warrior_stock_tables(WarriorPak *model, int fighter) {
     if (pack == NULL) return 0;
     tables = warrior_sub(pack, (uint32_t)length, 1, &tableSize);
     if (tables == NULL || tableSize < 0x3000) { free(pack); return 0; }
-    for (i = 0; i < WARRIOR_PARTS; i++) parts[i] = warrior_part(model, i, &sizes[i]);
+    for (i = 0; i < WARRIOR_PARTS; i++) {
+        sizes[i] = 0;
+        parts[i] = warrior_sub(model->d, (uint32_t)model->len, i, &sizes[i]);
+    }
     parts[17] = tables + 0x2D50; sizes[17] = 0x200;
     parts[23] = tables + 0x29D0; sizes[23] = 0x280;
     parts[24] = tables + 0x2C50; sizes[24] = 0x100;
@@ -4219,7 +4226,7 @@ static int warrior_model(const WarriorSpec *ws, const WarriorDonors *dn, int k, 
     const int who[3] = {ws->body, ws->moves, ws->voice};
     uint8_t *own[WARRIOR_MODEL_PARTS]; /* parts made here (freed at the end) */
     float shapeLo[3] = {0, 0, 0}, shapeHi[3] = {0, 0, 0}; /* the face's box the mouth's shapes were made for */
-    int shapeRef = 0;
+    int shapeRef = 0, borrowedGlow = -1;
     uint32_t i, n;
     int j, ok = -1, composed = 0; /* composed: part 2 made by wp_compose (wp_lastFrom is its) */
     uint8_t *dropLayout = NULL; /* (an outfit's pieces taken off: the model made first, the pieces numbered on it) */
@@ -4502,6 +4509,9 @@ static int warrior_model(const WarriorSpec *ws, const WarriorDonors *dn, int k, 
             xl[8 + j] = ws->xcos[j];
         }
         r = warrior_parts_open(&wp, ws->part, ws->layer, k, cs, xl) ? 1 : -1;
+        if (r > 0 && wp.dm[WP_SHF] != NULL && wp.dmn[WP_SHF] > 0x10) {
+            borrowedGlow = wp.dm[WP_SHF][0x0F] & 1;
+        }
         wp_txN = 0; /* (shading by texture) */
         for (j = 0; j < 16; j++) {
             if (ws->texShade[j][0] != 0 && ws->texShade[j][1] >= 0x1000000) {
@@ -4757,23 +4767,10 @@ static int warrior_model(const WarriorSpec *ws, const WarriorDonors *dn, int k, 
             }
         }
     }
-    if (size[2] > 0x10 && (ws->dynShade == 1 || ws->dynShade == 2 || ws->shadeFrom >= 0)) { /* the Super Saiyan lighting: the model's
-                                                                                                  flag (header byte 0x0F bit 0) */
-        int on = ws->dynShade == 1;
+    if (size[2] > 0x10 && (ws->dynShade == 1 || ws->dynShade == 2 || borrowedGlow >= 0)) {
+        /* Use the same costume-aware donor as the shading ramps. */
+        int on = ws->dynShade == 0 ? borrowedGlow : ws->dynShade == 1;
 
-        if (ws->dynShade == 0) { /* (as the shading fighter's model has it) */
-            WarriorPak sp;
-            uint32_t sn;
-            const uint8_t *sm;
-
-            memset(&sp, 0, sizeof(sp));
-            if (warrior_open(&sp, MODEL_FILE + ws->shadeFrom * 10) && warrior_model_parts(sp.n) && (sm = warrior_part(&sp, 2, &sn)) != NULL && sn > 0x10) {
-                on = sm[0x0F] & 1;
-            } else {
-                on = part[2][0x0F] & 1;
-            }
-            free(sp.d);
-        }
         if ((part[2][0x0F] & 1) != on) {
             if (own[2] == NULL && (own[2] = malloc(size[2])) != NULL) {
                 memcpy(own[2], part[2], size[2]);
