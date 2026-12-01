@@ -14,6 +14,7 @@
 #define BT4_DISPLAY_VERSION "1.6 Dev"
 #endif
 #define BT4_RELEASE_TITLE "1.6"
+#define BT4_RELEASE_SERIES "0.1.39.6 R3"
 #define BT4_CANONICAL_VERSION "1.6"
 #define BT4_LEGACY_BRIDGE_VERSION "0.1.39.5"
 #endif

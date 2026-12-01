@@ -64,6 +64,10 @@ jobs:
           title = release_title
           marker = pathlib.Path('port/release/BT4_VERSION.txt').read_text().splitlines()[0]
           assert marker.endswith(title), 'Package marker and BT4 version disagree'
+          series = re.search(r'^#define BT4_RELEASE_SERIES "([^"]+)"$', source, re.M)
+          if series:
+              assert re.fullmatch(r'\d+(?:\.\d+)+ R\d+', series[1]), 'Invalid release title series'
+              title = series[1] + ' ' + release_title
           notes = pathlib.Path('CHANGELOG.md').read_text().split('\n# ', 1)[0]
           for locale in ('en', 'es', 'pt'):
               assert '<!-- bt4-update:' + locale + '\n' in notes, 'Missing localized updater notes: ' + locale
