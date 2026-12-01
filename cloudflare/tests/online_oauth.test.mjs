@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {OnlineCore} from '../online_core.mjs';
 import {verifyAccess} from '../online_auth.mjs';
 import {finishOAuthBrowser, redeemOAuth, startOAuth} from '../online_oauth.mjs';
+import {OnlineCoordinator} from '../online_worker.mjs';
 
 const env = {
     AUTH_SECRET: 'test-key-'.repeat(8),
@@ -126,4 +127,29 @@ test('wrong issuer, expired state and mismatched browser ticket cannot redeem a 
     const two = await authorize(f, 'google', 'sign_in', null);
     await assert.rejects(redeemOAuth(f.core, f.storage, env, {...one, ticket: two.ticket}, null), /AUTH_REQUIRED/);
     await assert.rejects(startOAuth(f.core, {}, {provider: 'google', action: 'sign_in'}, null), /OAUTH_NOT_CONFIGURED/);
+});
+
+test('the Worker keeps Google and existing guest sessions usable while Discord is unconfigured', async () => {
+    const {core, storage} = fixture();
+    const worker = Object.assign(Object.create(OnlineCoordinator.prototype), {
+        core, ctx: {storage}, authTail: Promise.resolve(),
+        env: {
+            AUTH_SECRET: env.AUTH_SECRET,
+            OAUTH_PUBLIC_ORIGIN: env.OAUTH_PUBLIC_ORIGIN,
+            OAUTH_GOOGLE_CLIENT_ID: env.OAUTH_GOOGLE_CLIENT_ID,
+            OAUTH_GOOGLE_CLIENT_SECRET: env.OAUTH_GOOGLE_CLIENT_SECRET,
+        },
+    });
+    const call = (path, body) => worker.fetch(new Request(env.OAUTH_PUBLIC_ORIGIN + path, {
+        method: 'POST', body: JSON.stringify(body),
+    }));
+    const guest = await (await call('/v5/auth/start', {})).json();
+    assert.ok(guest.user.id);
+    const discord = await call('/v5/auth/oauth/start', {provider: 'discord', action: 'recover'});
+    assert.equal((await discord.json()).error, 'OAUTH_NOT_CONFIGURED');
+    const google = await call('/v5/auth/oauth/start', {provider: 'google', action: 'recover'});
+    assert.equal(google.status, 200);
+    assert.equal(new URL((await google.json()).authorization_url).hostname, 'accounts.google.com');
+    const refreshed = await (await call('/v5/auth/refresh', {refresh_token: guest.refresh_token})).json();
+    assert.equal(refreshed.user.id, guest.user.id);
 });
