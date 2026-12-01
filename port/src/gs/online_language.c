@@ -122,6 +122,7 @@ static const char *const kText[][3]={
     {"Sign in to save your progress and recover your account.","Por favor inicia sesión para guardar tu progreso y recuperar tu cuenta.","Faça login para salvar seu progresso e recuperar sua conta."},
     {"Sign in with Discord","Iniciar sesión con Discord","Entrar com Discord"},
     {"Sign in with Google","Iniciar sesión con Google","Fazer login com o Google"},
+    {"Discord (Soon)","Discord (Pronto)","Discord (Em breve)"},
     {"Play as Guest","Jugar como Invitado","Jogar como convidado"},
     {"Keep your progress with the existing account system.","Sistema anterior de cuentas. Tu progreso no se perderá.","Sistema anterior de contas. Seu progresso será mantido."},
     {"Forgot your account?","¿Olvidaste tu cuenta?","Esqueceu sua conta?"},

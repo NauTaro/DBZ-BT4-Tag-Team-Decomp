@@ -4,17 +4,22 @@
 - The game reads compressed, indexed asset banks. Existing installations convert eligible local game data and verify it before removing loose copies.
 - Restored the Fukkatsu title screen and integrated Ranked 2.0.
 
+- Ranked wins and losses are displayed in Match Found and Profile.
+
 <!-- bt4-update:en
 - Added Z Warriors, the Workshop, and compressed asset banks.
 - Restored the Fukkatsu title screen and integrated Ranked 2.0.
+- Ranked wins and losses are displayed in Match Found and Profile.
 -->
 <!-- bt4-update:es
 - Añadidos Z Warriors, la Workshop y los bancos de datos comprimidos.
 - Restaurada la pantalla de Fukkatsu e integrado Clasificatorias 2.0.
+- El historial de victorias y derrotas aparece en Rival encontrado y Perfil.
 -->
 <!-- bt4-update:pt
 - Adicionados Z Warriors, Workshop e bancos de dados compactados.
 - Restaurada a tela de Fukkatsu e integrado o modo Ranqueado 2.0.
+- As vitórias e derrotas das ranqueadas aparecem em Partida encontrada e Perfil.
 -->
 
 # BT4decomp 0.1.39.6 R3 1.7

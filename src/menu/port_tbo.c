@@ -2034,7 +2034,7 @@ static void Tb_LoginDone(void) {
 static void Tb_LoginUpdate(s32 live) {
     extern void Port_MouseState(s32 *out);
     Pad *pad = &gPad[0];
-    s32 mouse[5], clicked, x, y, activate, busy;
+    s32 mouse[5], clicked, x, y, activate, busy, row;
     s32 status = Bt4OnlineLogin_Status();
 
     if (!live) return;
@@ -2055,7 +2055,9 @@ static void Tb_LoginUpdate(s32 live) {
         return;
     }
     busy = status == BT4_ONLINE_LOGIN_PENDING || status == BT4_ONLINE_LOGIN_BROWSER;
-    Ps_Move(&sTb->loginRow, sTb->loginRecover ? 2 : 4);
+    row = sTb->loginRow - 1;
+    if (!sTb->loginRecover) Ps_Move(&row, 3);
+    sTb->loginRow = sTb->loginRecover ? 1 : row + 1;
     Port_MouseState(mouse);
     clicked = (mouse[2] & 1) && !sTb->loginMouse;
     sTb->loginMouse = mouse[2] & 1;
@@ -2063,7 +2065,6 @@ static void Tb_LoginUpdate(s32 live) {
     y = mouse[1] * 448 / 10000;
     activate = (pad->gamePressed & PADG_CROSS) != 0;
     if (clicked && x >= 105 && x <= 407) {
-        if (y >= 168 && y <= 202) { sTb->loginRow = 0; activate = 1; }
         if (y >= 210 && y <= 244) { sTb->loginRow = 1; activate = 1; }
         if (!sTb->loginRecover && y >= 252 && y <= 291) { sTb->loginRow = 2; activate = 1; }
         if (!sTb->loginRecover && y >= 296 && y <= 324) { sTb->loginRow = 3; activate = 1; }
@@ -2076,8 +2077,8 @@ static void Tb_LoginUpdate(s32 live) {
     } else if (sTb->loginRow == 3) {
         Bt4OnlineLogin_Cancel();
         sTb->loginRecover = 1;
-        sTb->loginRow = 0;
-    } else if (!Bt4OnlineLogin_Start(sTb->loginRow + 1, sTb->loginRecover)) {
+        sTb->loginRow = 1;
+    } else if (!Bt4OnlineLogin_Start(2, sTb->loginRecover)) {
         Tb_Note("Account sign-in is unavailable.");
     }
 }
@@ -2813,7 +2814,7 @@ static void Tb_DrawLogin(void) {
     const u32 white = Ps_Rgba(255, 255, 255, 0x80);
     const u32 light = Ps_Rgba(235, 246, 255, 0x80);
     const u32 ink = Ps_Rgba(31, 31, 31, 0x80);
-    const u32 discord = Ps_Rgba(88, 101, 242, 0x80);
+    const u32 disabled = Ps_Rgba(68, 74, 82, 0x80);
     const u32 focus = Ps_Rgba(255, 215, 112, 0x80);
     const char *feedback = status == BT4_ONLINE_LOGIN_BROWSER ? "Finish signing in in your browser."
         : status == BT4_ONLINE_LOGIN_PENDING ? "Opening sign-in..."
@@ -2832,12 +2833,12 @@ static void Tb_DrawLogin(void) {
     }
     for (i = 0; i < 2; i++) {
         f32 y = 168.0f + 42.0f * i;
-        u32 fill = i ? white : discord;
+        u32 fill = i ? white : disabled;
         u32 rim = sTb->loginRow == i ? focus : Ps_Rgba(116, 119, 117, 0x80);
         Ps_Rect(105.0f, y, 407.0f, y + 34.0f, rim, rim);
         Ps_Rect(106.0f, y + 1.0f, 406.0f, y + 33.0f, fill, fill);
-        Ps_Icon(i ? TBO_GOOGLE_SIGN_IN : TBO_DISCORD, 126.0f, y + 17.0f, 15.0f, 0x80);
-        Ps_TextEx(256.0f, y + 8.0f, i ? "Sign in with Google" : "Sign in with Discord",
+        Ps_Icon(i ? TBO_GOOGLE_SIGN_IN : TBO_DISCORD, 126.0f, y + 17.0f, 15.0f, i ? 0x80 : 0x45);
+        Ps_TextEx(256.0f, y + 8.0f, i ? "Sign in with Google" : "Discord (Soon)",
                   0.72f, 252.0f, i ? ink : light, i ? ink : light, 0);
     }
     if (!sTb->loginRecover) {
@@ -6514,6 +6515,7 @@ s32 PortTbo_Run(void) {
             (getenv("BT4_RENDER_TEST") == NULL || getenv("BT4_TBO_LOGIN_PREVIEW"))) {
             Bt4OnlineLogin_Cancel();
             sTb->loginOpen = 1;
+            sTb->loginRow = 1;
         } else if (!sTagHomeEntry && !getenv("BT4_RENDER_TEST")) Port_OnlineNicknameBegin();
     }
     gPortTboSpar = 0;
