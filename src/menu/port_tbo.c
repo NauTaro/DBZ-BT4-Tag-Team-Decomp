@@ -2034,7 +2034,7 @@ static void Tb_LoginDone(void) {
 static void Tb_LoginUpdate(s32 live) {
     extern void Port_MouseState(s32 *out);
     Pad *pad = &gPad[0];
-    s32 mouse[5], clicked, x, y, activate;
+    s32 mouse[5], clicked, x, y, activate, busy;
     s32 status = Bt4OnlineLogin_Status();
 
     if (!live) return;
@@ -2054,7 +2054,7 @@ static void Tb_LoginUpdate(s32 live) {
         }
         return;
     }
-    if (status == BT4_ONLINE_LOGIN_PENDING || status == BT4_ONLINE_LOGIN_BROWSER) return;
+    busy = status == BT4_ONLINE_LOGIN_PENDING || status == BT4_ONLINE_LOGIN_BROWSER;
     Ps_Move(&sTb->loginRow, sTb->loginRecover ? 2 : 4);
     Port_MouseState(mouse);
     clicked = (mouse[2] & 1) && !sTb->loginMouse;
@@ -2068,7 +2068,7 @@ static void Tb_LoginUpdate(s32 live) {
         if (!sTb->loginRecover && y >= 252 && y <= 291) { sTb->loginRow = 2; activate = 1; }
         if (!sTb->loginRecover && y >= 296 && y <= 324) { sTb->loginRow = 3; activate = 1; }
     }
-    if (!activate) return;
+    if (!activate || (busy && sTb->loginRow != 2)) return;
     Snd_PlaySe(1, 1);
     if (sTb->loginRow == 2) {
         Bt4OnlineLogin_Cancel();
