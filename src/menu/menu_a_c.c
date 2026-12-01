@@ -33,7 +33,7 @@ static void Title_EventScene(f32 aspect) {
         {TBO_FUKKATSU_BEERUS, 0.13f, 25, 544},
         {TBO_FUKKATSU_VEGETA, 0.88f, 47, 555},
         {TBO_FUKKATSU_FRIEZA, 0.27f, 89, 400},
-        {TBO_FUKKATSU_GOKU, 0.72f, 106, 640},
+        {TBO_FUKKATSU_GOKU, 0.73f, 87, 765},
     };
     const f32 background = (f32)sTboSize[TBO_FUKKATSU_TITLE][0] / sTboSize[TBO_FUKKATSU_TITLE][1];
     f32 u = aspect < background ? aspect / background : 1.0f;
@@ -265,7 +265,7 @@ void Title_Draw(void) {
         sprintf(name, "mc_menu_plate_%d", i + 1);
         Flash_FindLabel(flash, NULL, name, &ref);
 #ifdef PORT
-        if (sTitleLayered) {
+        if (sTitleLayered && gTitle->state == 2) {
             Flash_ClipSetOffset(flash, &ref, plateOffset, 0);
             Flash_ClipSetScale(flash, &ref, plateScale, 1.0f);
         }
