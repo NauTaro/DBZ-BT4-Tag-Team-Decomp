@@ -488,6 +488,7 @@ static uint32_t clut_hash(uint32_t cbp, uint32_t cpsm, uint32_t count) {
    next to the program the first time and kept, at the PNG's own size, so it is drawn at full resolution and in the
    game's own order. */
 #include "../../../include/menu/tbo_art.h"
+#include "google_sign_in_png.h"
 #define TBO_NAME(id, name) [id] = name,
 static const char *const kTboNames[TBO_ART_COUNT] = {TBO_ART_LIST(TBO_NAME)};
 #undef TBO_NAME
@@ -763,7 +764,11 @@ static GsTex tbo_texture(uint32_t id) {
     if (sBackend->texSlotsLeft() <= 0) {
         return gsWhite; /* (no room this frame: the next one tries again) */
     }
-    if (languageArt) {
+    if (id == TBO_GOOGLE_SIGN_IN) {
+        SDL_IOStream *logo = SDL_IOFromConstMem(kGoogleSignInPng, sizeof(kGoogleSignInPng));
+        if (logo != NULL) png = SDL_LoadPNG_IO(logo, true);
+        snprintf(path, sizeof(path), "built-in Google sign-in logo");
+    } else if (languageArt) {
         if (MenuLabels_LanguageArtPixels((int)id, &native, &nativeW, &nativeH)) {
             w = (uint32_t)nativeW;
             h = (uint32_t)nativeH;

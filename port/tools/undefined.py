@@ -253,6 +253,11 @@ def main():
     bars = "".join(f"static const unsigned char kBars{n.capitalize()}Png[] = {{" + ",".join(str(b) for b in (ROOT / "port/assets/bars" / (n + ".png")).read_bytes()) + "};\n"
                    for n in ("trim", "fill"))
     (gen / "bars_png.h").write_text("/* generated from port/assets/bars by port/tools/undefined.py */\n" + bars)
+    google_logo = (ROOT / "port/tbo/ui/google_sign_in.png").read_bytes()
+    logo_rows = [",".join(str(byte) for byte in google_logo[i:i + 24]) for i in range(0, len(google_logo), 24)]
+    (gen / "google_sign_in_png.h").write_text(
+        "/* Generated from port/tbo/ui/google_sign_in.png. */\n"
+        "static const unsigned char kGoogleSignInPng[] = {\n" + ",\n".join(logo_rows) + "\n};\n")
     (gen / "shaders.h").write_text("/* generated from port/src/gs/shaders by port/tools/undefined.py */\n" + "".join(arrays))
     import dx12_shaders
     dx12_shaders.prepare(ROOT, gen, WIN)
