@@ -717,17 +717,28 @@ s32 BtlAct_ChargeHandler(Chr *chr, s32 phase) {
                     amount = BtlParam_GetRateA(chr);
                 }
                 BtlMember_AddKi(chr, amount);
+                s32 reserveStocks = 0;
+#ifdef BT4_TAG_TEAM_EXPANDED
+                extern s32 TagFusion_CpuReservingSplitStocks(s32);
+                reserveStocks = TagFusion_CpuReservingSplitStocks(chr->player);
+#endif
                 if (BtlMember_IsKiFull(chr)) {
-                    if (BtlMember_HasBlast(chr, 100000)) {
+                    if (!reserveStocks && BtlMember_HasBlast(chr, 100000)) {
                         BtlMember_AddMaxPower(chr, BtlParam_GetStepA(chr));
                         BtlChar_SetFlag(chr, 0xBB);
                     }
                     BtlStat_ClearPenalty(chr);
                 }
-                if (BtlMember_IsMaxPowerFull(chr)) {
+                if (!reserveStocks && BtlMember_IsMaxPowerFull(chr)) {
                     BtlAnim_Request(chr, 0x36, 0.15f);
                     BtlChar_SetFxBit(chr, 8);
                     BtlChar_SetFlag(chr, 0xD);
+#ifdef BT4_TAG_TEAM_EXPANDED
+                    if(BtlMember_HasBlast(chr,100000)){
+                        extern void TagFusion_RecordSparkingStock(s32);
+                        TagFusion_RecordSparkingStock(chr->player);
+                    }
+#endif
                     BtlMember_SubBlast(chr, 100000);
                     BtlCharSnd_PlayCommon(chr, BtlParam_GetMaxPowerSound(chr));
                     BtlChar_PlayVoice(chr, 0x13);
@@ -932,7 +943,7 @@ s32 BtlAct_Action39(Chr *chr, s32 phase) {
         BtlAnim_Play(chr, 0xEC, 0.0f);
         /* BT4: successful Z-counter grants stock and one Ki bar (20000), capped by the member maximum. */
 #ifdef PORT
-        BattleReplay_RankedCounter();
+        BattleReplay_RankedCounter(chr->side);
 #endif
         {
             s32 *m = (s32 *)BtlMember_GetActive(chr);
@@ -1378,12 +1389,60 @@ s32 BtlAct_PlaySubAnim(Chr *chr, s32 anim) {
  * and restarts a 30 frame timer (chr +0xDE4). The aim direction (chr +0xDD0) is the facing, or toward the
  * opponent from node 0x11 within 36 degrees under lock-on.
  */
+#ifdef PORT
+static u8 sPlainSpherePending[10];
+
+void BtlAct_SetPlainSpherePending(s32 player,s32 plain){
+    if((u32)player<sizeof(sPlainSpherePending))sPlainSpherePending[player]=plain!=0;
+}
+
+/* The native charge buys one volley. Weight each projectile's surcharge
+ * equally so a multi-projectile volley keeps its full native base cost. */
+s32 BtlAct_PlainSphereCost(s32 base,s32 limit,s32 fired,s32 hits){
+    if(base<=0||hits<=0)return base;
+    const s64 afterNative=(s64)fired+hits-limit;
+    if(afterNative<=0)return base;
+    const s64 doubled=afterNative<hits?afterNative:hits;
+    const s64 total=base+((s64)base*doubled+hits-1)/hits;
+    return total>2147483647?2147483647:(s32)total;
+}
+#endif
+
+#ifdef BT4_TAG_TEAM_EXPANDED
+static s32 sTagPlainSphereShots,sTagPlainSphereBadCost,sTagPlainSpherePeak,sTagPlainSphereExtra;
+
+s32 BtlAct_PlainSphereAudit(s32 *badCost,s32 *peak,s32 *extra){
+    *extra=sTagPlainSphereExtra;
+    *badCost=sTagPlainSphereBadCost;
+    *peak=sTagPlainSpherePeak;
+    return sTagPlainSphereShots;
+}
+#endif
+
 s32 BtlAct_KiBlastHandler(Chr *chr, s32 phase) {
     Vec4 pos;
     s32 idle;
     f32 zero;
 
     if (phase == 0) {
+        s32 cost=BtlKiBlast_GetKiCost(chr);
+#ifdef BT4_TAG_TEAM_EXPANDED
+        const s32 nativeCost=cost;
+#endif
+#ifdef PORT
+        if((u32)chr->player<sizeof(sPlainSpherePending)&&sPlainSpherePending[chr->player]){
+            extern s32 BtlParam_GetCount80(Chr *),BtlMember_HasKi(Chr *,s32);
+            BtlAct_SetPlainSpherePending(chr->player,0);
+            const s32 nativeLimit=BtlParam_GetCount80(chr);
+            const s32 hits=BtlKiBlast_GetHitsOf(chr,0);
+            const s32 volley=hits>0?hits:1;
+            cost=BtlAct_PlainSphereCost(cost,nativeLimit,chr->unkDE0,volley);
+            if(nativeLimit<=0||chr->unkDE0>2*(s64)nativeLimit-volley||!BtlMember_HasKi(chr,cost)){
+                BtlAct_Request(chr,0xB);
+                return 0;
+            }
+        }
+#endif
         if (BtlAct_GetPrev(chr) != 0xAE) {
             chr->unkDE8 = 0;
         }
@@ -1396,9 +1455,28 @@ s32 BtlAct_KiBlastHandler(Chr *chr, s32 phase) {
                 chr->unkDE8 = 0;
             }
         }
-        BtlMember_SpendKi(chr, BtlKiBlast_GetKiCost(chr), 0);
+#ifdef BT4_TAG_TEAM_EXPANDED
+        extern char *getenv(const char *);
+        extern s32 BtlCharApi_GetKi(s32);
+        const s32 audit=chr->objId==0&&getenv("BT4_RENDER_TEST")&&getenv("BT4_PLAIN_SPHERE_AUDIT");
+        const s32 before=audit?BtlCharApi_GetKi(chr->objId):0;
+#endif
+        BtlMember_SpendKi(chr,cost,0);
+#ifdef BT4_TAG_TEAM_EXPANDED
+        if(audit){
+            ++sTagPlainSphereShots;
+            if(cost>nativeCost)++sTagPlainSphereExtra;
+            extern s32 BtlParam_GetCount80(Chr *);
+            if(BtlKiBlast_GetHitsOf(chr,0)==1&&
+               cost!=nativeCost*(chr->unkDE0>=BtlParam_GetCount80(chr)?2:1))++sTagPlainSphereBadCost;
+            if(cost<=0||before-BtlCharApi_GetKi(chr->objId)!=cost)++sTagPlainSphereBadCost;
+        }
+#endif
         BtlChar_PlayVoice(chr, 0xC);
         chr->unkDE0 += BtlKiBlast_GetHitsOf(chr, 0);
+#ifdef BT4_TAG_TEAM_EXPANDED
+        if(audit&&chr->unkDE0>sTagPlainSpherePeak)sTagPlainSpherePeak=chr->unkDE0;
+#endif
         chr->unkDE4 = 0x1E;
     }
     if (phase == 1) {

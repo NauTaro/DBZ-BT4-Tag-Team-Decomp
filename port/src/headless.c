@@ -141,7 +141,7 @@ int __wrap_Progress_Main(int arg) {
                     }
                     if (!getenv("BT4_TAG_VIDEO_TEST") && (getenv("BT4_RENDER_TBO") != NULL || getenv("BT4_TAG_DRAFT_TEST") != NULL || getenv("BT4_TAG_PREVIEW") != NULL)) {
                         extern int gPortScreen;
-                        gProgress->mode=80;gPortScreen=1;
+                        gProgress->mode=80;gPortScreen=getenv("BT4_RENDER_TEST")&&getenv("BT4_NATIVE_TAG_OFFLINE_TEST")?3:1;
                     }
                     testEntered = 1;
                     fprintf(stderr, "bt4: test menu mode %d\n", gProgress->mode);
@@ -213,7 +213,7 @@ int __wrap_Progress_Main(int arg) {
 
                 if (!tboEntered && getenv("BT3_TBO") != NULL && !Port_NetSession() && gProgress != NULL && gSaveData != NULL) {
                     tboEntered = 1;
-                    gPortScreen = 1; /* PORT_SCREEN_TBO */
+                    gPortScreen = getenv("BT4_RENDER_TEST")&&getenv("BT4_NATIVE_TAG_OFFLINE_TEST")?3:1; /* native offline Tag entry only for the scoped regression */
                     gProgress->mode = 80; /* MPROG_MODE_PORT_SCREEN */
                 }
             }
@@ -291,10 +291,24 @@ int __wrap_Progress_Main(int arg) {
         /* BT3_CHARA=<id> (and BT3_COSTUME=<n>, BT3_VARIANT=1 for the damaged model): side 0's fighter of the demo
            battle, for looking at one character's model without going through the menus */
         extern struct { int chara, costume, variant; } GAME_PTR BattleSide_GetMember(int side, int index);
+        if (getenv("BT4_RENDER_TEST") && getenv("BT4_ZW_TEST_FUSION")) {
+            extern void BattleSetup_SetSide(int,int,int,int,int,int,int,void GAME_PTR);
+            extern void BattleSetup_SetMember(int,int,int,int,int,int,float,void GAME_PTR);
+            const char *partner = getenv("BT4_ZW_TEST_PARTNER");
+            if (!partner) exit(4);
+            BattleSetup_SetSide(0,0,0,2,1,1,0,NULL);
+            BattleSetup_SetMember(0,1,atoi(partner),0,0,1,100.0f,NULL);
+        }
         if (getenv("BT3_CHARA") != NULL) {
             BattleSide_GetMember(0, 0)->chara = atoi(getenv("BT3_CHARA"));
             BattleSide_GetMember(0, 0)->costume = getenv("BT3_COSTUME") != NULL ? atoi(getenv("BT3_COSTUME")) : 0;
             BattleSide_GetMember(0, 0)->variant = getenv("BT3_VARIANT") != NULL;
+            if (getenv("BT4_RENDER_TEST") && BattleSide_GetMember(0, 0)->chara == -1 && BattleSide_GetMember(0, 0)->costume >= 8) {
+                extern int Port_SkinChara(int skin), Port_SkinIsWarrior(int skin);
+                int skin = (BattleSide_GetMember(0, 0)->costume - 8) / 4;
+                if (!Port_SkinIsWarrior(skin)) exit(4);
+                BattleSide_GetMember(0, 0)->chara = Port_SkinChara(skin);
+            }
             /* Rebuild startForm too: the loader reads that snapshot, not members[]. */
             { extern void BattleSetup_Finish(void); BattleSetup_Finish(); }
             printf("bt3: side 0 is character %d, costume %d\n", BattleSide_GetMember(0, 0)->chara, BattleSide_GetMember(0, 0)->costume);
@@ -492,6 +506,51 @@ unsigned long long Port_NetDigest(void) {
 }
 
 void Port_Trace(unsigned vblanks) {
+    if (getenv("BT4_RENDER_TEST") && getenv("BT4_RUINS_GROUND_AUDIT") &&
+        gBtlSeq && gBtlSeq->state == 3) {
+        extern int Battle_GetStage(void);
+        extern int BtlStage_GetStartPlace(int, float *, float *, int);
+        extern int BtlStage_ProbeGround(int, float *, float *);
+        const int craters = strcmp(getenv("BT4_RUINS_GROUND_AUDIT"), "craters") == 0;
+        const int radius = craters ? 250 : strcmp(getenv("BT4_RUINS_GROUND_AUDIT"), "near") == 0 ? 96 : 288;
+        const float spacing = craters ? 1.0f : .25f;
+        int side, x, z;
+        if (Battle_GetStage() != 76) exit(4);
+        for (side = 0; side < 2; ++side) {
+            float start[4], rot[4];
+            int missing = 0, nearMissing = 0, recovered = 0, slopes = 0, slopeMiss = 0, otherPlane = 0;
+            BtlStage_GetStartPlace(side, start, rot, 0);
+            for (x = -radius; x <= radius; ++x) {
+                for (z = -radius; z <= radius; ++z) {
+                    float p[4] = {start[0] + x * spacing, start[1] - (craters ? 200.f : 40.f), start[2] + z * spacing, 1.f};
+                    float hit[12];
+                    BtlStage_ProbeGround(-1, p, hit);
+                    if (hit[1] > 1e20f) {
+                        ++missing;
+                        nearMissing += x * x + z * z <= 96 * 96;
+                    } else if (craters && hit[5] < -0.50f && hit[5] > -0.99f) {
+                        const float ground = hit[1];
+                        ++slopes;
+                        p[1] = ground + 3.5f;
+                        BtlStage_ProbeGround(-1, p, hit);
+                        slopeMiss += hit[1] > 1e20f;
+                        otherPlane += hit[1] <= 1e20f && (hit[1] < ground - 0.25f || hit[1] > ground + 0.25f);
+                    } else if (x * x + z * z <= 96 * 96) {
+                        const float ground = hit[1];
+                        p[1] = ground + 2.5f;
+                        BtlStage_ProbeGround(-1, p, hit);
+                        recovered += hit[1] >= ground - 0.1f && hit[1] <= ground + 0.1f;
+                    }
+                }
+            }
+            fprintf(stderr, "Ruins ground: spawn %d, samples without contact %d\n", side, missing);
+            if (!craters) fprintf(stderr, "Ruins ground: spawn %d, within 24 units missed %d, shallow contacts recovered %d\n",
+                    side, nearMissing, recovered);
+            if (craters)
+                fprintf(stderr, "Ruins slopes: side %d, %d samples, %d without contact, %d on another plane\n", side, slopes, slopeMiss, otherPlane);
+        }
+        exit(0);
+    }
     if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TEST_CAMERA_GEOMETRY")&&gBtlSeq&&gBtlSeq->state==3&&BtlSeq_GetClock()[0]>=150){
         extern int ChrCam_TagRegression(void);
         int failed=ChrCam_TagRegression();fflush(stdout);exit(failed?3:0);
@@ -592,6 +651,50 @@ void Port_Trace(unsigned vblanks) {
     int *clock;
     int i;
 
+    if (getenv("BT4_RENDER_TEST") && getenv("BT4_ZW_TEST_FUSION") &&
+        !Port_NetSession() && gBtlSeq != NULL && gBtlSeq->state == 3) {
+        extern unsigned char GAME_PTR BtlChar_Get(int side);
+        extern int GAME_PTR BtlMember_GetActive(void *chr);
+        extern int GAME_PTR BtlMember_GetActiveGauge(void *chr);
+        extern int BtlAct_CanFuse(void *chr, int index, int need, int allowed, int *partner);
+        extern int BtlAct_QueueFusion(void *chr, int index, int partner);
+        extern int BtlAct_GetQueued(void *chr);
+        extern void BtlAct_Request(void *chr, int action);
+        extern unsigned char GAME_PTR BtlParam_Block(void *chr);
+        extern int Port_FormSkin(uint32_t param, int kind, int index);
+        extern int Port_SkinChara(int skin);
+        static unsigned began;
+        static int target, costume;
+        unsigned char GAME_PTR chr = BtlChar_Get(0);
+        int GAME_PTR member = BtlMember_GetActive(chr);
+        int action = *(int GAME_PTR)(chr + 0x948);
+        *(int GAME_PTR)(chr + 0x1278) = 0;
+        *(int GAME_PTR)(BtlChar_Get(1) + 0x1278) = 0;
+        if (began == 0 && BtlSeq_GetClock()[0] >= 150) {
+            int index = atoi(getenv("BT4_ZW_TEST_FUSION"));
+            int partner, skin = Port_FormSkin((uint32_t)(uintptr_t)BtlParam_Block(chr), 1, index);
+            BtlMember_GetActiveGauge(chr)[3] = 100000;
+            if (skin < 0 || !BtlAct_CanFuse(chr,index,1,1,&partner) || !BtlAct_QueueFusion(chr,index,partner)) {
+                fprintf(stderr,"ZW fusion unavailable: slot=%d skin=%d\n",index,skin);
+                exit(4);
+            }
+            target = Port_SkinChara(skin);
+            costume = 8 + 4 * skin;
+            fprintf(stderr,"ZW fusion start: slot=%d partner=%d target=%d costume=%d action=%x\n",
+                    index,partner,target,costume,BtlAct_GetQueued(chr));
+            BtlAct_Request(chr,BtlAct_GetQueued(chr));
+            began = vblanks;
+        }
+        if (began && vblanks-began > 180 && member[0] == target && member[1] == costume &&
+            action != 0xF1 && action != 0xF2) {
+            fprintf(stderr,"ZW fusion PASS: fighter=%d costume=%d action=%x\n",member[0],member[1],action);
+            exit(0);
+        }
+        if (began && vblanks-began > 1500) {
+            fprintf(stderr,"ZW fusion FAIL: fighter=%d costume=%d action=%x\n",member[0],member[1],action);
+            exit(3);
+        }
+    }
     if (getenv("BT4_TEST_TRANSFORM") != NULL &&
         (!Port_NetSession() || (getenv("BT4_RENDER_TEST") && getenv("BT4_NET_TEST_LOOPBACK"))) &&
         gBtlSeq != NULL && gBtlSeq->state == 3) {
@@ -780,6 +883,16 @@ void Port_Trace(unsigned vblanks) {
                 BtlCharApi_GetChara(BattleSide_GetObjId(0)),BtlCharApi_GetChara(BattleSide_GetObjId(1)));
         exit(0);
     }
+    if (getenv("BT4_RENDER_TEST") && getenv("BT4_ZW_DEMO_CAMERA_AUDIT") &&
+        gBtlSeq && gBtlSeq->state == 3 && BtlSeq_GetClock()[0] >= 60) {
+        extern unsigned char GAME_PTR BtlChar_Get(int side);
+        extern int BtlMember_Damage(void *chr, int damage, int flags);
+        static int defeated;
+        if (!defeated) {
+            defeated = 1;
+            BtlMember_Damage(BtlChar_Get(1), 1000000, 0x3C1);
+        }
+    }
     if (getenv("BT4_RENDER_TEST") && getenv("BT4_BALANCE_AUDIT") && gBtlSeq && gBtlSeq->state == 3) {
         extern int Bt4_RunBalanceAudit(void);
         exit(Bt4_RunBalanceAudit());
@@ -803,6 +916,56 @@ void Port_Trace(unsigned vblanks) {
         const int bodyTest = getenv("BT4_RENDER_TEST") && getenv("BT4_BODY_CHANGE_TRACE");
         extern int Bt4BodyChange_Active(int), Port_NetActive(void);
         extern int BtlCharApi_GetChara(int), BattleSide_GetObjId(int);
+        if (getenv("BT4_RENDER_TEST") && getenv("BT4_ZW_DAMAGE_STATUS_AUDIT")) {
+            extern void *BtlChar_GetObj(void *);
+            extern void BtlObj_SetColorMode(void *, int, int);
+            extern int BtlObj_GetColorMode(void *);
+            static int phase;
+            void *obj = BtlChar_GetObj(chr);
+            if (obj && tick >= 240 && phase == 0) {
+                BtlObj_SetColorMode(obj, 2, 1);
+                fprintf(stderr, "Z Warriors damage audit: special lighting mode=%d\n", BtlObj_GetColorMode(obj));
+                phase = 1;
+            } else if (obj && tick >= 480 && phase == 1) {
+                BtlObj_SetColorMode(obj, 2, 0);
+                BtlObj_SetColorMode(obj, 3, 1);
+                fprintf(stderr, "Z Warriors damage audit: status color mode=%d\n", BtlObj_GetColorMode(obj));
+                phase = 2;
+            } else if (obj && tick >= 720 && phase == 2) {
+                BtlObj_SetColorMode(obj, 3, 0);
+                fprintf(stderr, "Z Warriors damage audit: restored color mode=%d\n", BtlObj_GetColorMode(obj));
+                phase = 3;
+            }
+        }
+        if (getenv("BT4_RENDER_TEST") && getenv("BT4_ZW_CINEMATIC_AUDIT") && tick >= 30) {
+            extern int BtlSuper_GetThrowChara(void *, int), BtlSuper_GetThrowCostume(void *, int);
+            extern int Port_SkinFile(int, int, int, int), Port_ZwIsCostume(int);
+            extern void BtlChange_RequestObject(int, int, int, int, int);
+            extern int BtlChange_IsLoadedFor(int);
+            extern void BtlChange_SetReady(int), BtlChange_SetDone(int);
+            extern int BtlPartner_IsActive(void *), BtlPartner_TechniqueModelVisible(void *);
+            extern void BtlPartner_PlayTechniqueAnim(void *, int, int);
+            static int submitted, ready;
+            if (!submitted) {
+                const int who = BtlSuper_GetThrowChara(chr, 4);
+                const int costume = BtlSuper_GetThrowCostume(chr, 4);
+                if (who != BtlCharApi_GetChara(actor) || !Port_ZwIsCostume(costume) ||
+                    Port_SkinFile(who, costume, 0, 0) < 0x100000) exit(5);
+                BtlChange_RequestObject(actor, who, costume, 0, 0);
+                submitted = tick;
+            } else if (!ready && BtlChange_IsLoadedFor(actor)) {
+                BtlChange_SetReady(actor);
+                ready = 1;
+            } else if (ready && BtlPartner_IsActive(chr)) {
+                BtlChange_SetDone(actor);
+                BtlPartner_PlayTechniqueAnim(chr, 0x19E, 2);
+                const int visible = BtlPartner_TechniqueModelVisible(chr);
+                fprintf(stderr, "Z Warriors cinematic: custom actor animation visible=%d in %d ticks\n",
+                        visible, tick - submitted);
+                exit(visible ? 0 : 7);
+            } else if (tick - submitted > 120) exit(6);
+            return;
+        }
         if (bodyTest && started && Bt4BodyChange_Active(actor) &&
             BtlCharApi_GetChara(BattleSide_GetObjId(0)) == BtlCharApi_GetChara(BattleSide_GetObjId(1))) {
             static int interrupted;
@@ -826,6 +989,22 @@ void Port_Trace(unsigned vblanks) {
                 if(!placed)BtlAct_Request(BtlChar_Get(n),0xB);
                 if(n==actor){pos[0]=0.f;pos[2]=getenv("BT4_TEST_BEAM_SCENE")?-800.f:-40.f;}
                 if(n==victim){pos[0]=0.f;pos[2]=0.f;rot[1]=3.14159265f;}
+                if (getenv("BT4_ZW_TEST_GROUND_CONTACT") && (n == actor || n == victim)) {
+                    pos[1] = 0.0f;
+                    pos[2] = n == actor ? -18.0f : 0.0f;
+                    if (getenv("BT4_GRAB_TEST_STAGE_SPAWN")) {
+                        extern int BtlStage_GetStartPlace(int, float *, float *, int);
+                        extern int BtlStage_ProbeGround(int, float *, float *);
+                        float start[4], startRot[4], hit[12];
+                        BtlStage_GetStartPlace(0, start, startRot, 0);
+                        pos[0] += start[0];
+                        pos[1] = start[1] - 10.0f;
+                        pos[2] += start[2];
+                        BtlStage_ProbeGround(-1, pos, hit);
+                        if (!(hit[1] >= pos[1] && hit[1] <= pos[1] + 22.0f)) exit(5);
+                        pos[1] = hit[1];
+                    }
+                }
                 if (getenv("BT4_TEST_BEAM_DEFENSE") && (n == actor || n == victim)) {
                     pos[1] = -30.f;
                     pos[2] = n == actor ? -200.f : 0.f;
@@ -859,7 +1038,14 @@ void Port_Trace(unsigned vblanks) {
                 extern int TagBattle_SetTarget(int,int);
                 TagBattle_SetTarget(2,3);TagBattle_SetTarget(3,2);
             }
-            BtlAct_Request(chr, act);
+            if (getenv("BT4_RENDER_TEST") && getenv("BT4_ZW_TEST_ULTIMATE_QUEUE") && slot == 4) {
+                extern void BtlAct_SetQueue(void *, unsigned, int);
+                BtlAct_SetQueue(chr, 0, 0x105);
+                BtlAct_SetQueue(chr, 1, act);
+                BtlAct_Request(chr, 0x105);
+            } else {
+                BtlAct_Request(chr, act);
+            }
             if(simultaneous){
                 extern int TagBattle_ReservePair(int,int);
                 int GAME_PTR extraGauge=BtlMember_GetActiveGauge(other);
@@ -872,6 +1058,35 @@ void Port_Trace(unsigned vblanks) {
             fprintf(stderr,"bt4: requested tech actor=%d\n",actor);
             started = 1; began = vblanks;
             fprintf(stderr, "bt4: tech start slot=%d action=%x tick=%d vb=%u\n", slot, act, tick, vblanks);
+        }
+        if (started && getenv("BT4_RENDER_TEST") && getenv("BT4_ZW_GRAB_AUDIT")) {
+            static int lastAction = -1;
+            unsigned char GAME_PTR target = BtlChar_Get(victim);
+            int action = *(int GAME_PTR)(chr + 0x948);
+            if (action != lastAction) {
+                lastAction = action;
+                fprintf(stderr, "zw grab action=%x victim=%x hp=%d tick=%d\n", action,
+                        *(int GAME_PTR)(target + 0x948), BtlMember_GetActiveGauge(target)[0], tick);
+                if (getenv("BT4_GRAB_TEST_STAGE_SPAWN")) {
+                    extern int Battle_GetStage(void);
+                    extern int BtlStage_ProbeGround(int, float *, float *);
+                    float pos[4], floor[12];
+                    BtlCharApi_GetPos(actor, pos);
+                    fprintf(stderr, "zw grab stage=%d attacker=%.2f,%.2f,%.2f",
+                            Battle_GetStage(), pos[0], pos[1], pos[2]);
+                    BtlCharApi_GetPos(victim, pos);
+                    {
+                        float probe[4] = {pos[0], pos[1] - 2.0f, pos[2], 1.0f};
+                        BtlStage_ProbeGround(-1, probe, floor);
+                    }
+                    if (floor[1] < 1e20f)
+                        fprintf(stderr, " victim=%.2f,%.2f,%.2f floor=%.2f\n",
+                                pos[0], pos[1], pos[2], floor[1]);
+                    else
+                        fprintf(stderr, " victim=%.2f,%.2f,%.2f floor=none at probe height\n",
+                                pos[0], pos[1], pos[2]);
+                }
+            }
         }
         if (started && *(int GAME_PTR)(chr+0x948) >= 0x106 && *(int GAME_PTR)(chr+0x948) <= 0x126) entered = 1;
         if(started&&getenv("BT4_TEST_ACTION")&&*(int GAME_PTR)(chr+0x948)>=0xB4&&*(int GAME_PTR)(chr+0x948)<=0xBF)entered=1;

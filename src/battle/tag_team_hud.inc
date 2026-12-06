@@ -8,6 +8,7 @@ static u8 sTagBeans[10];
 #include "battle/tag_team_revive.h"
 #include "battle/tag_team_fusion.h"
 #include "battle/tag_team_hud_math.h"
+#include "battle/btl_native_lives.h"
 static void TagHud_Assist(s32 actor,f32 x,f32 y);
 #endif
 
@@ -99,17 +100,20 @@ static void TagHud_Key(f32 x,f32 y,const char *key,s32 stick,u32 color){
     }
     Ps_Align(1);TagHud_Label(x,Ps_TextTop(y,.32f),(char*)key,.32f,14,color);Ps_Align(0);
 }
+#include "tag_team_choice_hud35.inc"
 static void TagHud_Assist(s32 actor,f32 x,f32 y){
     extern const char *PortOnline_Text(const char *);
     s32 partner=-1,ticks=0,total=0,links=0;
-    s32 fusion=TagFusion_Hud(actor,&partner,&ticks,&total),state=0,relay=0,key=0;
+    s32 fusion=TagFusion_Hud(actor,&partner,&ticks,&total),state=0,relay=0,key=0,swap=-1;
     const char *label=NULL;
     char detail[64]="";
     u32 gold=TagHud_Color(255,208,94),blue=TagHud_Color(105,230,251),white=TagHud_Color(237,248,253);
     if(!BtlSeq_IsFighting())return;
+    if(fusion==1||fusion==2||fusion==5)return; /* Request feedback / head-anchored preparation timers. */
     if(fusion){
         label="Fusion";
-        if(fusion==1||fusion==5)label="Waiting for fusion";
+        if(fusion==1)label="Waiting for fusion";
+        else if(fusion==5){label="Fusion preparation";snprintf(detail,sizeof(detail),"%d s   HOLD R3: CANCEL",(ticks+29)/30);}
         else if(fusion==2){label="Accept fusion";key=1;}
         else{
             s32 controller=TagFusion_Controller(actor);
@@ -119,7 +123,8 @@ static void TagHud_Assist(s32 actor,f32 x,f32 y){
                 if(!TagBattle_Network()||!Port_TagActorName(controller,detail,40))
                     snprintf(detail,sizeof(detail),"P%d",BattleSide_GetPad(TagFusion_ViewActor(actor))+1);
             }
-            if(total>0){s32 n=strlen(detail);snprintf(detail+n,sizeof(detail)-n,"   %d s",(ticks+29)/30);}
+            extern s32 TagFusion_SwapRemaining(s32);
+            swap=TagFusion_SwapRemaining(actor);
         }
     }else if((relay=TagRelay_Hud(actor,&partner,&links,&ticks))!=0){
         label=relay==4?"No compatible beam":relay==5?"Not enough Ki":relay==3?"Combined finish":"Rush relay";
@@ -131,8 +136,9 @@ static void TagHud_Assist(s32 actor,f32 x,f32 y){
         key=state==1?2:state==3?1:0;
     }
     u32 ink=Ps_Rgba(7,19,29,0x64),clear=Ps_Rgba(7,19,29,0);
-    Ps_Quad(x,y,x+146,y,x,y+34,x+138,y+34,ink,clear,ink,clear);
-    Ps_Rect(x,y,x+1,y+32,relay?gold:blue,relay?gold:blue);
+    f32 height=fusion?60:34;
+    Ps_Quad(x,y,x+146,y,x,y+height,x+138,y+height,ink,clear,ink,clear);
+    Ps_Rect(x,y,x+1,y+height-2,relay?gold:blue,relay?gold:blue);
     if(partner>=0&&partner<TagBattle_Count())TagHud_Portrait(partner,x+5,y+3,21,27);
     else{
         TagHud_Stroke(x+8,y+10,x+20,y+22,1.5f,gold);
@@ -152,8 +158,22 @@ static void TagHud_Assist(s32 actor,f32 x,f32 y){
         Ps_Rect(x+31,y+28,x+124,y+29,Ps_Rgba(32,51,61,0x60),Ps_Rgba(32,51,61,0x60));
         Ps_Rect(x+31,y+28,x+31+93*ratio,y+29,blue,blue);
     }else if(fusion&&detail[0]){
-        TagHud_Label(x+31,Ps_TextTop(y+23,.35f),detail,.35f,100,gold);
-        if(total>0)TagHud_Fill(x+31,y+30,101,2,(f32)ticks/total,gold);
+        TagHud_Label(x+68,Ps_TextTop(y+9,.44f),detail,.44f,78,white);
+        char timer[40];s32 seconds=(ticks+29)/30;
+        if(total>0)snprintf(timer,sizeof(timer),"Fusion left  %02d:%02d",seconds/60,seconds%60);
+        else Ps_Copy(timer,"Fusion  No time limit",sizeof(timer));
+        TagHud_Label(x+31,Ps_TextTop(y+24,.52f),timer,.52f,115,gold);
+        if(swap>=0){
+            seconds=(swap+29)/30;
+            snprintf(timer,sizeof(timer),"Control swap  %02d:%02d",seconds/60,seconds%60);
+            TagHud_Label(x+31,Ps_TextTop(y+36,.52f),timer,.52f,115,blue);
+        }
+        if(total>0)TagHud_Fill(x+31,y+48,101,2,(f32)ticks/total,gold);
+        if(swap>=0){
+            extern s32 TagFusion_SwapInterval(s32);
+            s32 interval=TagFusion_SwapInterval(actor);
+            if(interval>0)TagHud_Fill(x+31,y+54,101,2,(f32)swap/interval,blue);
+        }
     }else if(ticks>0)TagHud_Fill(x+31,y+24,101,2,(f32)ticks/90,blue);
 }
 #endif
@@ -222,6 +242,37 @@ static void TagHud_Clock(s32 view,s32 count,s32 split){
     }
 }
 
+static s32 TagHud_NativeEnemy(void){
+    extern s32 Port_Setting(const char *,s32);
+    return Port_Setting("enemy_health_position",0)==1;
+}
+#ifdef BT4_TAG_TEAM_EXPANDED
+static void TagHud_FusionRemaining(s32 actor,f32 x,f32 y){
+    s32 other,ticks,total;
+    char text[24];
+    if(TagFusion_Hud(actor,&other,&ticks,&total)!=3||total<=0||ticks<=0)return;
+    s32 seconds=ticks/30+(ticks%30!=0);
+    snprintf(text,sizeof(text),"%02d:%02d",seconds/60,seconds%60);
+    TagHud_Fill(x,y+3,43,3,(f32)ticks/total,TagHud_Color(255,214,100));
+    Ps_Align(0);
+    TagHud_Label(x+47,y,text,.39f,36,TagHud_Color(255,239,191));
+}
+#endif
+static s32 TagHud_FormatHealth(s32 actor,s32 mode,char *out,s32 capacity){
+    if(mode<1||mode>3)return 0;
+    const s32 hp=BtlCharApi_GetHp(actor),maximum=BtlCharApi_GetHpMax(actor);
+    if(mode==1)snprintf(out,capacity,"%d",hp>0?1+(hp-1)/10000:0);
+    else if(mode==3){
+        extern s32 BtlCharApi_GetNativeHpMax(s32);
+        const s32 native=BtlCharApi_GetNativeHpMax(actor);
+        if(native<=0)return 0;
+        const BtlNativeLives lives=BtlNativeLives_FromHealth(hp,native);
+        if(lives.count)snprintf(out,capacity,"x%d",lives.count);
+        else snprintf(out,capacity,"KO");
+    }
+    else snprintf(out,capacity,"%d%%",hp>0&&maximum>0?(s32)((s64)hp*100/maximum):0);
+    return 1;
+}
 static void TagHud_Target(s32 viewer,s32 target){
     static const f32 ring[32][2]={{1,0},{.9808f,.1951f},{.9239f,.3827f},{.8315f,.5556f},
         {.7071f,.7071f},{.5556f,.8315f},{.3827f,.9239f},{.1951f,.9808f},{0,1},
@@ -282,9 +333,22 @@ static void TagHud_Target(s32 viewer,s32 target){
         if(x<left+65)x=left+65;
         if(x>right-65)x=right-65;
     }
+    if(!ally&&(!Port_Setting("hp_hud_enemies",1)||TagHud_NativeEnemy()))return;
     Ps_Rect(x-30,y-1,x+30,y+5,shadow,shadow);
     TagHud_Fill(x-29,y,58,3,TagHud_Hp(target),TagHud_Color(116,235,83));
+    {
+        /* Reuse native moving overhead anchor; this is presentation only. */
+        extern s32 Port_Setting(const char *,s32);
+        s32 mode=ally?Port_Setting("allied_health_display",0):
+            Port_Setting("enemy_health_display",Port_Setting("tag_enemy_health_displa",1));
+        char count[24];
+        if(TagHud_FormatHealth(target,mode,count,sizeof(count))){
+            Ps_Align(0);TagHud_Label(x+33,y-3,count,.40f,45,TagHud_Color(245,248,255));
+        }
+    }
+
 #ifdef BT4_TAG_TEAM_EXPANDED
+    if(!ally)TagHud_FusionRemaining(target,x-30,y+7);
     {
         extern s32 Port_TagActorName(s32,char *,s32);
         char name[80];
@@ -313,11 +377,29 @@ static void TagHud_NativeGauge(s32 actor,f32 x,f32 y,f32 scale,s32 small,s32 mir
     if(BtlCharApi_GetHp(actor)<=0){if(mirror)Ps_Align(2);TagHud_Label(x+(mirror?-5:5),y+10,"KO",.58f,30,TagHud_Color(255,110,84));Ps_Align(0);}
     Port_GsMarker(0x73);Port_GsMarker(0x13);
 }
-static void TagHud_NativeAllies(s32 view,s32 count,f32 left,s32 mirror){
+static void TagHud_HealthDetail(s32 actor,s32 allied,f32 x,f32 y,f32 scale,s32 mirror){
+    const s32 mode=allied?Port_Setting("allied_health_display",0):
+        Port_Setting("enemy_health_display",Port_Setting("tag_enemy_health_displa",1));
+    char text[24];
+    if(!TagHud_FormatHealth(actor,mode,text,sizeof(text)))return;
+    if(mirror)Ps_Align(2);
+    TagHud_Label(x+(mirror?-62:62)*scale,y,text,.39f,44,TagHud_Color(238,248,251));
+    Ps_Align(0);
+}
+
+static s32 TagHud_RosterMember(s32 actor,s32 view,s32 allied){
+    return actor!=view&&!TagFusion_Absent(actor)&&TagBattle_Allied(actor,view)==allied;
+}
+
+static void TagHud_HealthRoster(s32 view,s32 count,f32 x,s32 allied,s32 mirror,s32 compact){
     s32 actor,n=0,index=0;
-    for(actor=0;actor<count;++actor)if(actor!=view&&!TagFusion_Absent(actor)&&TagBattle_Allied(actor,view))++n;
-    for(actor=0;actor<count;++actor)if(actor!=view&&!TagFusion_Absent(actor)&&TagBattle_Allied(actor,view)){
-        TagHud_NativeGauge(actor,mirror?512-Ps_Left()-8:left+8,400-(n-1-index++)*39,.48f,1,mirror);
+    for(actor=0;actor<count;++actor)if(TagHud_RosterMember(actor,view,allied))++n;
+    for(actor=0;actor<count;++actor)if(TagHud_RosterMember(actor,view,allied)){
+        const f32 y=400-(n-1-index++)*(compact?33:39);
+        const f32 scale=compact?.37f:.48f;
+        TagHud_NativeGauge(actor,x,y,scale,1,mirror);
+        TagHud_HealthDetail(actor,allied,x,y,scale,mirror);
+        TagHud_FusionRemaining(actor,mirror?x-83:x,y+26);
     }
 }
 static void TagHud_FloatingAllies(s32 pane,s32 cameraActor,s32 count){
@@ -325,6 +407,7 @@ static void TagHud_FloatingAllies(s32 pane,s32 cameraActor,s32 count){
     extern void Port_TagAllyHudFeed(s32,s32,s32,s32,s32);
     s32 teamActor=Port_TagOfflineMode()==2?cameraActor:TagBattle_ViewActor();
     s32 actor,shown=0;
+    if(!Port_Setting("hp_hud_allies",1))return;
     f32 placed[8],left=Ps_Left(),right=512-left;
     const f32 paneLeft=pane?256:left,paneRight=pane?right:256;
     for(actor=0;actor<count;++actor){
@@ -339,12 +422,19 @@ static void TagHud_FloatingAllies(s32 pane,s32 cameraActor,s32 count){
         Port_GsMarker(0x50000000u|((u32)actor<<24)|((u32)pane<<23)|
             ((u32)((point[0]-left)*4095/(512-2*left))<<11)|(u32)(point[1]*2047/448));
         TagHud_NativeGauge(actor,point[0]-28,point[1],.28f,1,0);
+        TagHud_HealthDetail(actor,1,point[0]-28,point[1],.28f,0);
+        TagHud_FusionRemaining(actor,point[0]-28,point[1]+16);
     }
 }
 static void TagHud_Radar(s32 view,s32 count,f32 right){
     extern s32 TagBattle_HudCamera(f32 *);
-    f32 own[4],p[4],basis[4],cx=right-39,cy=43,rad=29;
-    s32 i,k;
+    extern s32 Port_ModernHudActive(void);
+    const s32 modernEnemy=Port_ModernHudActive()&&Port_Setting("hp_hud_enemies",1);
+    f32 own[4],p[4],basis[4],cx=right-39,cy=modernEnemy?140:TagHud_NativeEnemy()?108:43,rad=29;
+    s32 i,k,guidePhase=0,guide=-1;
+#ifdef BT4_TAG_TEAM_EXPANDED
+    guide=TagFusion_RadarPartner(view,&guidePhase);
+#endif
     u32 grid=Ps_Rgba(109,205,122,0x28),rim=TagHud_Color(221,244,218);
     BtlCharApi_GetBasePos(BattleSide_GetObjId(view),own);
     if(!TagBattle_HudCamera(basis))return;
@@ -378,10 +468,43 @@ static void TagHud_Radar(s32 view,s32 count,f32 right){
         if(len>rad-3){dx*=(rad-3)/len;dy*=(rad-3)/len;}
         col=i==view?TagHud_Color(245,249,224):TagBattle_Allied(i,view)?TagHud_Color(69,211,246):TagHud_Color(249,104,78);
         if(i==marked)col=TagBattle_Allied(i,view)?TagHud_Color(170,244,255):TagHud_Color(255,223,80);
+        if(i==guide){
+            /* Two staggered gold pulses follow the existing projected marker,
+             * including its native edge clamp. Never move/reorder the marker. */
+            extern f32 sinf(f32),cosf(f32);
+            for(s32 wave=0;wave<2;++wave){
+                s32 step=(guidePhase+wave*15)%30;
+                f32 r=3.0f+step*.17f;
+                u32 glow=Ps_Rgba(255,218,75,124-step*3),ink=Ps_Rgba(7,17,24,95);
+                for(s32 seg=0;seg<24;++seg){
+                    f32 a=seg*6.2831853f/24,b=(seg+1)*6.2831853f/24;
+                    f32 x0=cx+(dx+cosf(a)*r)*PS_UNIT_X,y0=cy+dy+sinf(a)*r;
+                    f32 x1=cx+(dx+cosf(b)*r)*PS_UNIT_X,y1=cy+dy+sinf(b)*r;
+                    TagHud_Stroke(x0,y0,x1,y1,2.4f,ink);
+                    TagHud_Stroke(x0,y0,x1,y1,1.25f,glow);
+                }
+            }
+            if(guidePhase<15)col=TagHud_Color(255,236,115);
+        }
         TagHud_Arrow(cx+dx*PS_UNIT_X,cy+dy,0,-1,i==view?2.7f:2.1f,col);
     }
 }
+static void TagHud_NativeOpponent(s32 target,f32 x,f32 y,f32 scale){
+    if(target<0||BtlCharApi_GetHp(target)<=0)return;
+    extern void HudGauge_TagDraw(s32,f32,f32,f32,f32,s32,s32);
+    extern s32 Port_Setting(const char *,s32);
+    s32 mode=Port_Setting("enemy_health_display",Port_Setting("tag_enemy_health_displa",1));
+    char value[24];
+    HudGauge_TagDraw(target,Ps_X(x),Ps_Y(y),scale*(Ps_X(1)-Ps_X(0))*PS_UNIT_X,
+        scale*(Ps_Y(1)-Ps_Y(0)),0,1);
+    if(TagHud_FormatHealth(target,mode,value,sizeof(value))){
+        Ps_Align(2);TagHud_Label(x-72*scale,y+1,value,.42f,48,TagHud_Color(245,248,255));Ps_Align(0);
+    }
+    TagHud_FusionRemaining(target,x-122*scale,y+66*scale);
+}
 static void TagHud_DevLayout(s32 view,s32 target,s32 count,s32 split){
+    extern s32 Port_ModernHudActive(void);
+    const s32 nativeEnemy=TagHud_NativeEnemy()&&!Port_ModernHudActive();
     f32 left=Ps_Left(),right=512-left;
     if(split){
         extern const char *PortOnline_Text(const char *);
@@ -391,6 +514,12 @@ static void TagHud_DevLayout(s32 view,s32 target,s32 count,s32 split){
             HudPlaceDraw(HUD_PLACE_TAG_GAUGE_1+player, TagHud_NativeGauge(actor,player?512-left-8:edge+8,8,.60f,0,player!=0));
             if(BtlSeq_IsFighting())HudPlaceDraw(HUD_PLACE_TAG_ALLIES_1+player, TagHud_FloatingAllies(player,actor,count));
             if (!BtlSeq_IsFighting()) continue;
+            const f32 paneRight=player?right:256;
+            if(Port_Setting("hp_hud_enemies",1)&&Port_Setting("hp_hud_enemy_roster",0)&&!Port_ModernHudActive())
+                TagHud_HealthRoster(actor,count,paneRight-8,0,1,1);
+            if(nativeEnemy&&Port_Setting("hp_hud_enemies",1)){
+                TagHud_NativeOpponent(TagBattle_Target(actor),paneRight-8,51,.43f);
+            }
             if (TagBattle_SplitSpectating(player)) {
                 char label[100];
                 s32 progress, total, helpers;
@@ -424,19 +553,49 @@ static void TagHud_DevLayout(s32 view,s32 target,s32 count,s32 split){
         return;
     }
     HudPlaceDraw(HUD_PLACE_TAG_GAUGE_1, TagHud_NativeGauge(view,left+8,8,.86f,0,0));
-    HudPlaceDraw(HUD_PLACE_TAG_ALLIES_1, TagHud_NativeAllies(view,count,left,0));
+    if(TagBattle_Spectating()&&view!=TagBattle_LocalActor())
+        TagHud_FusionRemaining(view,left+52,50);
+    if(nativeEnemy&&target!=view&&Port_Setting("hp_hud_enemies",1)&&BtlSeq_IsFighting())
+        TagHud_NativeOpponent(target,right-8,8,.86f);
+    if(Port_Setting("hp_hud_allies",1))HudPlaceDraw(HUD_PLACE_TAG_ALLIES_1, TagHud_HealthRoster(view,count,left+8,1,0,0));
+    if(Port_Setting("hp_hud_enemies",1)&&Port_Setting("hp_hud_enemy_roster",0)&&!Port_ModernHudActive())
+        TagHud_HealthRoster(view,count,right-8,0,1,0);
     HudPlaceDraw(HUD_PLACE_TAG_RADAR, TagHud_Radar(view,count,right));
     if(gHud->flags&HUD_SHOW_TIMER){
         char time[16];s32 seconds=BtlSeq_GetTimeLeft();
         if(seconds<0)Ps_Copy(time,"\xE2\x88\x9E",sizeof(time));else snprintf(time,sizeof(time),"%d",seconds);
-        Ps_Align(2);HudPlaceDraw(HUD_PLACE_TAG_CLOCK, TagHud_Label(right-75,9,time,1.03f,55,TagHud_Color(217,244,255)));Ps_Align(0);
+        if(TagHud_NativeEnemy()){
+            Ps_Align(1);TagHud_Label(256,9,time,1.03f,55,TagHud_Color(217,244,255));
+        }else{
+            Ps_Align(2);TagHud_Label(right-75,9,time,1.03f,55,TagHud_Color(217,244,255));
+        }
+        Ps_Align(0);
     }
-    if(BtlSeq_IsFighting())HudPlaceDraw(HUD_PLACE_TAG_TARGET, TagHud_Target(view,target));
-    if(!TagBattle_Spectating() || TagFusion_Absent(TagBattle_LocalActor()))HudPlaceDraw(HUD_PLACE_TAG_ASSIST_1, TagHud_Assist(view,left+8,244));
+    if(BtlSeq_IsFighting()){HudPlaceDraw(HUD_PLACE_TAG_TARGET, TagHud_Target(view,target));}
+    if(TagFusion_Absent(TagBattle_LocalActor()))HudPlaceDraw(HUD_PLACE_TAG_ASSIST_1, TagHud_Assist(TagBattle_LocalActor(),left+8,244));
+    else if(!TagBattle_Spectating())HudPlaceDraw(HUD_PLACE_TAG_ASSIST_1, TagHud_Assist(view,left+8,244));
 }
 /* Project the cylinder from the fallen actor's world coordinates in the active
  * native camera. Its size follows the fighter, not the output resolution. */
+static void TagHud_Preparation39(s32 count){
+    extern f32 BtlCharApi_GetHeight(s32);
+    extern s32 TagBattle_HudProject(f32*,f32*),TagBattle_HudHead(s32,f32*);
+    for(s32 actor=0;actor<count;++actor){
+        s32 ticks,total,running;f32 p[4],screen[4],x,y;char text[16];
+        if(!TagFusion_Preparation(actor,&ticks,&total,&running))continue;
+        if(!TagBattle_HudHead(actor,p))continue;p[1]-=2;
+        if(!TagBattle_HudProject(p,screen))continue;
+        x=Ps_Left()+screen[0]*(512-2*Ps_Left())/512;y=screen[1]-7;
+        if(y<12||y>430||x<Ps_Left()+15||x>512-Ps_Left()-15)continue;
+        u32 color=running?TagHud_Color(255,215,90):TagHud_Color(150,160,170);
+        snprintf(text,sizeof(text),"%d",(ticks+29)/30);
+        Ps_Rect(x-13,y-3,x+13,y+14,Ps_Rgba(4,18,27,90),Ps_Rgba(4,18,27,90));
+        Ps_Align(1);TagHud_Label(x,y,text,.55f,24,color);Ps_Align(0);
+        TagHud_Fill(x-12,y+12,24,2,total>0?(f32)(total-ticks)/total:0,color);
+    }
+}
 static void TagHud_Revival(s32 view,s32 count){
+    TagHud_Preparation39(count);
     extern f32 Mathf_Sin(f32),Mathf_Cos(f32),BtlCharApi_GetHeight(s32);
     extern const char *PortOnline_Text(const char *);
     s32 actor,progress,total,helpers,k;
@@ -504,7 +663,18 @@ void TagBattle_DrawRoster(void){
     left=Ps_Left();
 #ifdef BT4_TAG_TEAM_EXPANDED
     TagHud_DevLayout(view,target,count,split);
+    if(split&&getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_SPLIT_HUD_CAPTURE")&&BtlSeq_IsFighting()){
+        static s32 frames;
+        if(++frames==30){
+            extern void Port_TagUiCapture(int);
+            Port_TagUiCapture(99);
+        }
+    }
     if(!split&&BtlSeq_IsFighting())HudPlaceDraw(HUD_PLACE_TAG_REVIVAL, TagHud_Revival(view,count));
+    if(BtlSeq_IsFighting()){
+        if(split){TagChoice_Draw35(0,left,256);TagChoice_Draw35(1,256,512-left);}
+        else TagChoice_Draw35(TagBattle_LocalActor(),left,512-left);
+    }
     return;
 #endif
     HudPlaceDraw(HUD_PLACE_TAG_GAUGE_1, TagHud_Card(view,left+10,12,split?"Player 1":TagBattle_Spectating()?"Spectating":"Fighter"));

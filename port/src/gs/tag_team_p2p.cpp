@@ -273,6 +273,10 @@ struct Session {
         }
         if(cmd==TTW_CHAT){if(Kernel_Seat(sender)<0)return;Packet chat=packet;Ttw_Write(chat.data()+12,sender);chat[175]=0;emit(chat);for(auto &p:peers)if(p.id&&p.admitted)send(p,chat,true);return;}
         memcpy(Kernel_Input(),packet.data(),512);int result=Kernel_Command(sender);
+        if(cmd==TTW_FUSION_ITEMS&&result==TT_OK){
+            for(auto &p:peers)if(p.id&&p.admitted)send(p,packet,true);
+            return;
+        }
         if(Kernel_Epoch()!=epoch)clearRound(Kernel_Epoch());
         if(Kernel_RoundEnded())clock=false;
         if(result==TT_OK&&cmd!=TTW_PING&&cmd!=TTW_HASH){notify();}
@@ -371,7 +375,7 @@ struct Session {
             }
             if(cmd==replayCommand&&e.reliable&&self==1&&packetEpoch==epoch){unsigned wanted=Ttw_Read(packet.data()+12),sent=0;for(auto &f:history)if(Ttw_Read(f.bytes.data()+12)>=wanted&&sent++<16)send(*p,f.bytes,true);return;}
             if(self==1){if(!p->admitted)return;if(cmd==TTW_INPUT||e.reliable)command(p->id,packet);return;}
-            if(cmd==TTW_OPTIONS_STATE&&e.reliable&&p->id==1){emit(packet,e.at);return;}
+            if((cmd==TTW_OPTIONS_STATE||cmd==TTW_FUSION_ITEMS)&&e.reliable&&p->id==1){emit(packet,e.at);return;}
             if(cmd==TTW_STATE&&e.reliable){TtRoom r;unsigned target;int result;char roomCode[7];if(!Ttw_Decode(packet.data(),&r,&target,&result,roomCode)||target!=self||r.host!=1)return;
                 if(epoch&&((int32_t)(r.epoch-epoch)<0))return;if(r.epoch!=epoch)clearRound(r.epoch);phase=r.phase;p->admitted=true;service.status=1;emit(packet,e.at);flushFrames();return;}
             if(cmd==TTW_FRAME&&packetEpoch==epoch){unsigned frame=Ttw_Read(packet.data()+12);if(frame<expected)return;if(frame-expected>=512){service.status=-1;return;}reordered.emplace(frame,Wire{packet,e.at});flushFrames();}

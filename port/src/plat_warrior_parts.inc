@@ -26,7 +26,7 @@
  * the GS blocks of the pictures, of the palettes), 0x40 per texture (packets' offsets in words, their sizes, the
  * blocks each takes, the block offsets, TEX0), then the packets. The pictures are uploaded at their block offset from
  * the fighter's area of 1920 blocks, the palettes in 256, the shading ramps (256-colour palettes read through a fixed
- * gradient, 4 blocks each) in 64 blocks; a batch's TEX0 holds its picture's block offset (bits 0..13) and palette's
+ * gradient, 4 blocks each) in 64 reserved blocks, plus unused space at the top of the palette area; a batch's TEX0 holds its picture's block offset (bits 0..13) and palette's
  * (37..50), and its ramp's block offset in the ramp TEX0's palette bits.
  */
 #include <math.h>
@@ -110,7 +110,9 @@ static int wp_layer_slot(int f) {
 #define WP_MAX_BATCHES 6000
 #define WP_TEX_ROOM 0x780  /* the fighter's picture blocks */
 #define WP_CLUT_ROOM 0x100 /* its palette blocks */
-#define WP_RAMP_ROOM 0x40  /* its shading ramps' blocks */
+#define WP_RAMP_NATIVE_ROOM 0x40
+#define WP_RAMP_ROOM 0x80
+#define WP_MAX_RAMPS (WP_RAMP_ROOM / 4)
 #define WP_NODES 162       /* the object's node table */
 #define WP_VIF_BATCH 0x6C058000u
 #define WP_PUFF 0.03f      /* how far a layer stands off what it lies on */
@@ -309,15 +311,22 @@ typedef struct WpPack {
     const uint8_t *file[WP_ORIGINS];
     const WpTex *ent[WP_ORIGINS];
     int count[WP_ORIGINS], texCount[WP_ORIGINS], rampCount[WP_ORIGINS];
-    WpKeep pic[WP_MAX_TEX], ramp[16];
+    WpKeep pic[WP_MAX_TEX], ramp[WP_MAX_RAMPS];
     int pics, ramps;
     uint32_t tbp, cbp, rampEnd;
     const char *why;
     /* the face texture stays where its fighter had it: the face's mouth and eye sets name its block offsets as they are
        (TEX0 0x140 for most), so anywhere else they draw whatever is there (a hand); the others are packed round it */
     int faceFrom;
+    int preserveBodyLayout;
     uint32_t faceTbp, faceCbp, faceT1, faceC1;
 } WpPack;
+
+static int wp_ramp_fits(const WpPack *k, const WpTex *ramp) {
+    uint32_t end = k->rampEnd + ramp->tbpStep;
+    return k->ramps < WP_MAX_RAMPS && end <= WP_RAMP_ROOM &&
+           k->cbp + end <= WP_CLUT_ROOM + WP_RAMP_NATIVE_ROOM;
+}
 
 /* The first origin with the same file (parts from one fighter share its textures). */
 static int wp_same(const WpPack *k, int a) {
@@ -388,6 +397,11 @@ static int wp_keep_pic(WpPack *k, int from, uint32_t tbp, uint32_t cbp) {
             }
             k->pic[k->pics].from = from;
             k->pic[k->pics].index = i;
+            if (k->preserveBodyLayout && from == WP_BODY) {
+                k->pic[k->pics].tbp = tbp;
+                k->pic[k->pics].cbp = cbp;
+                return k->pics++;
+            }
             if (isFace) { /* (where it was) */
                 k->pic[k->pics].tbp = k->faceTbp;
                 k->pic[k->pics].cbp = k->faceCbp;
@@ -403,7 +417,8 @@ static int wp_keep_pic(WpPack *k, int from, uint32_t tbp, uint32_t cbp) {
             k->pic[k->pics].cbp = k->cbp;
             k->tbp += e->tbpStep;
             k->cbp += e->cbpStep;
-            if (k->tbp > WP_TEX_ROOM || k->cbp > WP_CLUT_ROOM) {
+            if (k->tbp > WP_TEX_ROOM || k->cbp > WP_CLUT_ROOM ||
+                k->cbp + k->rampEnd > WP_CLUT_ROOM + WP_RAMP_NATIVE_ROOM) {
                 k->why = "The parts' textures do not fit in a fighter's texture memory: take parts from fewer fighters.";
                 return -1;
             }
@@ -439,7 +454,7 @@ static int wp_keep_ramp_tint(WpPack *k, int from, uint32_t tbp, uint32_t tint) {
                 return j;
             }
         }
-        if (k->ramps >= 16 || k->rampEnd + e->tbpStep > WP_RAMP_ROOM) {
+        if (!wp_ramp_fits(k, e)) {
             break; /* (no room: as it is) */
         }
         k->ramp[k->ramps].from = from;
@@ -749,7 +764,7 @@ static int wp_keep_ramp_gen(WpPack *k, int from, uint32_t tbp, int pic, uint32_t
         if (e->tbpOfs != tbp || e->pixSize < 0x60 + 1024) {
             continue;
         }
-        if (k->ramps >= 16 || k->rampEnd + e->tbpStep > WP_RAMP_ROOM) {
+        if (!wp_ramp_fits(k, e)) {
             break;
         }
         k->ramp[k->ramps].from = from;
@@ -829,8 +844,8 @@ static void wp_ramp_rgb(const WpPack *k, int from, uint32_t tbp, uint32_t *out) 
     }
 }
 
-/* Keeps origin `from`'s shading ramp at this block offset: the same ramp kept already if there is one (or, when 16
-   are, the nearest); its index in ramp[], -1 none. */
+/* Keeps a donor ramp, using the nearest existing ramp if the picture palette area is full. */
+static int wp_donorIsDoore[WP_ORIGINS];
 static int wp_rampShort; /* (ramps that found no room and borrowed another: Port_WarriorRampShort) */
 
 static int wp_keep_ramp(WpPack *k, int from, uint32_t tbp) {
@@ -870,16 +885,16 @@ static int wp_keep_ramp(WpPack *k, int from, uint32_t tbp) {
                     best = j;
                 }
             }
-            if (best >= 0 && (bestD == 0 || k->ramps >= 16 || k->rampEnd + e->tbpStep > WP_RAMP_ROOM)) {
+            if (best >= 0 && (bestD == 0 || !wp_ramp_fits(k, e))) {
                 wp_rampShort += bestD != 0;
                 return best;
             }
-            if ((k->ramps >= 16 || k->rampEnd + e->tbpStep > WP_RAMP_ROOM) && k->ramps > 0) {
+            if (!wp_ramp_fits(k, e) && k->ramps > 0) {
                 wp_rampShort++;
                 return 0; /* (no room left: a ramp there is, rather than no model) */
             }
-            if (k->ramps >= 16 || k->rampEnd + e->tbpStep > WP_RAMP_ROOM) {
-                k->why = "Too many shading ramps for one model (16 at most): take parts from fewer fighters.";
+            if (!wp_ramp_fits(k, e)) {
+                k->why = "The shading does not fit in this model's texture memory.";
                 return -1;
             }
             k->ramp[k->ramps].from = from;
@@ -890,6 +905,10 @@ static int wp_keep_ramp(WpPack *k, int from, uint32_t tbp) {
             return k->ramps++;
         }
     }
+    /* Doore references one ramp past the costume table. Keep the nearest
+       authored ramp when repacking the mixed character. */
+    if (wp_donorIsDoore[from] && tbp == 0x1c)
+        return wp_keep_ramp(k, from, 0x18);
     if (getenv("BT3_BACKGROUND_TEST") && getenv("BT4_RENDER_TEST")) {
         fprintf(stderr, "BT4 Z Warriors ramp: origin %d, reference %x, entries", from, tbp);
         for (i = k->texCount[from]; i < k->count[from]; i++)
@@ -2084,6 +2103,7 @@ static const uint8_t *wp_mouthIn[8];
 static uint32_t wp_mouthN[8];
 static int wp_mouthFrom = -1;
 static uint8_t *wp_mouthOut[8];
+static uint8_t wp_mouthDrop[8];
 static uint8_t wp_drop[WP_MAX_BATCHES];
 /* Each chain node of the last model wp_compose made (a strand of hair, a tail, a cape's link): the origin it came from
    and its id there (a donor's id taken by another gets a free one), -1 none. The chains' swing (model part 22, the
@@ -2362,6 +2382,17 @@ static int wp_compose(const uint8_t *bm, uint32_t bmn, const uint8_t *bt, uint32
         hairs[o2] = wp_hair_textures(mm, rec[o2], nrec[o2], hair[o2], 32);
         b.sameBody[o2] = o2 == WP_BODY || (mn == bmn && memcmp(mm, bm, mn) == 0);
         any |= o2 != WP_BODY;
+    }
+    /* A shading donor supplies ramps only. The body's existing pixel and palette
+       layout already accommodates every mesh in this case, including shared pages. */
+    k.preserveBodyLayout = mdl[WP_SHF] != NULL;
+    for (s = 0; s < WP_ORIGINS; ++s) {
+        if (s != WP_BODY && s != WP_SHF && mdl[s] != NULL)
+            k.preserveBodyLayout = 0;
+    }
+    if (k.preserveBodyLayout) {
+        k.tbp = wp_u32(bt + 8);
+        k.cbp = wp_u32(bt + 12);
     }
     wp_shf_scan(mdl[WP_SHF] != NULL && mdl[WP_SHF] != wp_empty ? mdl[WP_SHF] : NULL, rec[WP_SHF], nrec[WP_SHF], ent[WP_SHF], k.texCount[WP_SHF],
                 k.rampCount[WP_SHF], hair[WP_SHF], hairs[WP_SHF], dt[WP_SHF], dtn[WP_SHF]);
@@ -2656,13 +2687,15 @@ static int wp_compose(const uint8_t *bm, uint32_t bmn, const uint8_t *bt, uint32
 
         free(wp_mouthOut[q]);
         wp_mouthOut[q] = NULL;
+        wp_mouthDrop[q] = 0;
         if (wp_mouthIn[q] == NULL || wp_mouthN[q] < 0x40 || wp_mouthFrom < 0 || wp_mouthFrom >= WP_ORIGINS || (mm = malloc(wp_mouthN[q])) == NULL) {
             continue;
         }
         memcpy(mm, wp_mouthIn[q], wp_mouthN[q]);
         for (p = 0; p + 44 <= wp_mouthN[q]; p += 4) {
             uint64_t a, s2;
-            int pi, ri;
+            int pi, ri, entry;
+            uint32_t tbp, cbp;
 
             if (wp_u32(mm + p) != WP_VIF_BATCH) {
                 continue;
@@ -2672,18 +2705,28 @@ static int wp_compose(const uint8_t *bm, uint32_t bmn, const uint8_t *bt, uint32
             if (((a >> 20) & 63) != 20 && ((a >> 20) & 63) != 19) {
                 continue;
             }
-            pi = wp_keep_pic(&k, wp_mouthFrom, (uint32_t)(a & 0x3FFF), (uint32_t)((a >> 37) & 0x3FFF));
+            tbp = (uint32_t)(a & 0x3FFF);
+            cbp = (uint32_t)((a >> 37) & 0x3FFF);
+            for (entry = 0; entry < k.texCount[wp_mouthFrom]; entry++) {
+                if (ent[wp_mouthFrom][entry].tbpOfs == tbp && ent[wp_mouthFrom][entry].cbpOfs == cbp) break;
+            }
+            pi = entry < k.texCount[wp_mouthFrom] ? wp_keep_pic(&k, wp_mouthFrom, tbp, cbp) : -1;
             ri = pi < 0 ? -1 : wp_keep_ramp(&k, wp_mouthFrom, (uint32_t)((s2 >> 37) & 0x3FFF));
             if (pi < 0 || ri < 0) {
-                continue;
+                wp_mouthDrop[q] = 1;
+                break;
             }
             a = (a & ~(uint64_t)0x3FFF & ~((uint64_t)0x3FFF << 37)) | k.pic[pi].tbp | ((uint64_t)k.pic[pi].cbp << 37);
             s2 = (s2 & ~((uint64_t)0x3FFF << 37)) | ((uint64_t)k.ramp[ri].tbp << 37);
             memcpy(mm + p + 20, &a, 8);
             memcpy(mm + p + 36, &s2, 8);
         }
-        k.why = whyBefore; /* (a shape's picture not found: that shape left as it was, the warrior still made) */
-        wp_mouthOut[q] = mm;
+        k.why = whyBefore;
+        if (wp_mouthDrop[q]) {
+            free(mm);
+        } else {
+            wp_mouthOut[q] = mm;
+        }
     }
 
     /* write the model */
@@ -3330,6 +3373,7 @@ static int wp_compose(const uint8_t *bm, uint32_t bmn, const uint8_t *bt, uint32
     wp_put32(t + 4, 8);
     wp_put32(t + 8, k.tbp);
     wp_put32(t + 12, k.cbp);
+    wp_put32(t + 0x18, k.rampEnd);
     /* Generated mesh references and upload entries already share a zero base. */
     wp_put32(t + 0x1C, UINT32_C(0x5A575458));
     o = 0x20 + (uint32_t)nn * 0x40;

@@ -7,7 +7,7 @@
 #include "battle/tag_team_native.h"
 #include "battle/btl_seq.h"
 #ifdef PORT
-static int sDiosTubeHits, sDiosTubeCounters, sDiosTubeLongest;
+static int sRankedSkill[2][3];
 #endif
 #include "sys/common.h"
 #include "sys/file.h"
@@ -429,6 +429,10 @@ s32 BtlLoad_StepObject(BtlJob *job) {
         case BTL_JOB_KIND_OBJECT:
             gBtlLoadObj = BtlObj_Create(job->costume, BtlRes_GetSlot(gBtlLoadHandle), 1);
             BtlCtrl_AttachPartner(job->side, gBtlLoadHandle, gBtlLoadObj);
+#ifdef PORT
+            if (getenv("BT4_RENDER_TEST") && getenv("BT4_ZW_TECH_ACTOR_AUDIT"))
+                printf("bt4: technique object id=%d handle=%d\n", job->chara, gBtlLoadObj);
+#endif
             break;
         }
         Battle_GetWork()->flags &= ~BATTLE_FLAG_LOAD_OBJECT;
@@ -1864,7 +1868,7 @@ void BattleSetup_FinishEx(s32 wide) {
     memset(&gBattleReplay, 0, sizeof(BtlReplay));
     gBattleReplay.setup = *SETUP();
 #ifdef PORT
-    sDiosTubeHits = sDiosTubeCounters = sDiosTubeLongest = 0;
+    memset(sRankedSkill, 0, sizeof(sRankedSkill));
 #endif
 }
 
@@ -1890,20 +1894,28 @@ extern s32 Bt4_DiosTubeValidOutfit(s32 chara,s32 costume);
 
 extern int Port_RankedActive(void);
 
-void BattleReplay_RankedHit(int combo) {
-    if(!Port_RankedActive() || BtlSeq_GetState()!=3)return;
-    if(sDiosTubeHits<1000)++sDiosTubeHits;
-    if(combo>sDiosTubeLongest)sDiosTubeLongest=combo>100?100:combo;
+void BattleReplay_RankedHit(int side, int combo) {
+    if ((unsigned)side >= 2 || !Port_RankedActive() || BtlSeq_GetState() != 3) return;
+    int *stats = sRankedSkill[side];
+    if (stats[0] < 1000) ++stats[0];
+    if (combo > stats[2]) stats[2] = combo > 100 ? 100 : combo;
 }
 
-void BattleReplay_RankedCounter(void) {
-    if(Port_RankedActive() && BtlSeq_GetState()==3 && sDiosTubeCounters<128)++sDiosTubeCounters;
+void BattleReplay_RankedCounter(int side) {
+    if ((unsigned)side >= 2 || !Port_RankedActive() || BtlSeq_GetState() != 3) return;
+    if (sRankedSkill[side][1] < 128) ++sRankedSkill[side][1];
+}
+
+void BattleReplay_RankedSkill(int stats[2][3]) {
+    memcpy(stats, sRankedSkill, sizeof(sRankedSkill));
 }
 
 void BattleReplay_RankedStats(int stats[3]) {
-    stats[0]=sDiosTubeHits;
-    stats[1]=sDiosTubeCounters;
-    stats[2]=sDiosTubeLongest;
+    stats[0] = sRankedSkill[0][0] + sRankedSkill[1][0];
+    if (stats[0] > 1000) stats[0] = 1000;
+    stats[1] = sRankedSkill[0][1] + sRankedSkill[1][1];
+    if (stats[1] > 128) stats[1] = 128;
+    stats[2] = sRankedSkill[sRankedSkill[1][2] > sRankedSkill[0][2]][2];
 }
 
 #include "sys/rand.h"

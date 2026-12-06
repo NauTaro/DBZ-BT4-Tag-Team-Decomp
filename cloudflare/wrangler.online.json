@@ -1,7 +1,6 @@
 {
   "name": "bt4-online-v5",
   "vars": {
-    "OAUTH_PUBLIC_ORIGIN": "https://bt4-online-v5.mellamannau22.workers.dev",
     "KOFI_PROFILE_ORIGIN": "https://bt4-online-v5.mellamannau22.workers.dev"
   },
   "main": "online_worker.mjs",

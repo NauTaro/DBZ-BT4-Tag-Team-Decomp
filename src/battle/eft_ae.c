@@ -1403,6 +1403,15 @@ BtlTask *BtlTaskList_AddHead(BtlTaskList *list, BtlTaskCls *cls, void *arg) {
     return task;
 }
 
+#ifdef PORT
+s32 BtlTaskList_HasFree(const BtlTaskList *list,s32 count){
+    if(!list||count<=0)return 0;
+    const BtlTask *task=list->free;
+    while(task&&--count>0)task=task->nextFree;
+    return task!=NULL;
+}
+#endif
+
 /* Adds a task at the tail of a list (it is updated last). NULL when the list is full. */
 BtlTask *BtlTaskList_AddTail(BtlTaskList *list, BtlTaskCls *cls, void *arg) {
     BtlTask *task;

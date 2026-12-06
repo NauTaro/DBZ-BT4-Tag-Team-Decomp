@@ -9,10 +9,10 @@
 #define TT_TEAM_MAX 5
 #define TT_PAD_BYTES 18 /* 0..3 buttons, 4..5 stick, 6 target, 7 status, 8 sequence, 10 camera distance, 17 cooperative commands */
 #define TT_INPUT_HISTORY 512
-#define TT_PROTOCOL 0x54540009u
+#define TT_PROTOCOL 0x54546D20u /* Custom35: reject incompatible stock peers. */
 /* Versioned private-room rules, carried on the reliable room channel. */
 #define TT_OPTIONS_VERSION 1u
-#define TT_OPTION_SCALARS 13
+#define TT_OPTION_SCALARS 21
 #define TT_OPTION_COMBAT_VERSION 2u
 #define TT_OPTION_LEGACY_WORDS (TT_OPTION_SCALARS + TT_MAX_PLAYERS * 5)
 #define TT_OPTION_WORDS (TT_OPTION_LEGACY_WORDS + TT_MAX_PLAYERS)
@@ -21,14 +21,16 @@
 #define TT_COMBAT_DEFAULT (100u | (100u << 9))
 enum {TT_OPT_PRESETS,TT_OPT_BEANS,TT_OPT_JOINT,TT_OPT_FUSION,TT_OPT_FUSION_TIME,
       TT_OPT_REVIVE_1,TT_OPT_REVIVE_2,TT_OPT_REVIVE_TIME,TT_OPT_REVIVE_CHARGE,
-      TT_OPT_REVIVE_HP,TT_OPT_REVIVE_RADIUS,TT_OPT_REVIVE_CPU,TT_OPT_REVIVE_OPACITY};
+      TT_OPT_REVIVE_HP,TT_OPT_REVIVE_RADIUS,TT_OPT_REVIVE_CPU,TT_OPT_REVIVE_OPACITY,
+      TT_OPT_FUSION_CONTROL,TT_OPT_FUSION_SWAP,TT_OPT_FUSION_PREP,TT_OPT_FUSION_TEMP,TT_OPT_FUSION_PREP_ON,TT_OPT_FUSION_RADIUS,TT_OPT_POTARA_PREP,TT_OPT_FUSION_POTARA_SOURCE};
 typedef struct TtOptions {uint32_t version;int32_t value[TT_OPTION_WORDS];} TtOptions;
 #define TT_CPU_MEMBER 0x80000000u
 /* Zero preserves the legacy defaults. The low three bits encode referee + 1. */
 #define TT_RULE_REFEREE_MASK 7u
 #define TT_RULE_DESTROY_STAGE 8u
 #define TT_RULE_CPU_FORMS_DISABLED 16u
-#define TT_RULE_MASK 63u
+#define TT_RULE_MANUAL_FUSION_PARTNER 64u
+#define TT_RULE_MASK 127u
 enum { TT_CLOSED, TT_LOBBY, TT_SELECT, TT_LOADING, TT_ARMED, TT_FIGHT, TT_ABORTED };
 enum { TT_OK, TT_BAD_PHASE, TT_BAD_MEMBER, TT_FULL, TT_NOT_OWNER,
        TT_NOT_TURN, TT_BAD_CHOICE, TT_NOT_READY, TT_STALE, TT_MISMATCH, TT_DESYNC };
@@ -45,7 +47,7 @@ typedef struct TtRoom {
     uint32_t seed;
     uint32_t battle_rules, options_hash;
     TtOptions options;
-    uint64_t content, load_digest;
+    uint64_t content, load_digest, fusion_items_digest;
     TtPlayer players[TT_MAX_PLAYERS]; /* Team identity is explicit and independent of the seat. */
 } TtRoom;
 typedef struct TtInputFrame {
@@ -82,6 +84,7 @@ int Tt_BeginSelect(TtRoom *r, uint32_t sender, uint32_t epoch);
 int Tt_CancelSelect(TtRoom *r, uint32_t sender, uint32_t epoch);
 int Tt_Turn(const TtRoom *r, int team);
 int Tt_Choose(TtRoom *r, uint32_t sender, uint32_t epoch, int chara, int costume);
+int Tt_DraftTurn(const TtRoom *r,uint32_t *picker);
 int Tt_ChooseSeat(TtRoom *r, uint32_t sender, uint32_t epoch, int seat, int chara, int costume);
 int Tt_BeginLoad(TtRoom *r, uint32_t sender, uint32_t epoch, uint64_t digest);
 int Tt_Loaded(TtRoom *r, uint32_t sender, uint32_t epoch, uint64_t digest);

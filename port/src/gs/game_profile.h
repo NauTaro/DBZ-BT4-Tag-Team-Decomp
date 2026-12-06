@@ -5,6 +5,7 @@ extern "C" {
 #endif
 void Port_GameProfileInit(void);
 const char *Port_GameBasePath(void);
+const char *Port_GameSharedData(void);
 int Port_GameProfileEnglish(void);
 int Port_GameProfileAnimeMusicPath(int partition,int file,char *path,int size);
 int Port_GameProfileLanguage(void);

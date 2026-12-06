@@ -1,5 +1,6 @@
 extern int TagBattle_Active(void);
 #include "common.h"
+#include "battle/btl_native_lives.h"
 extern s32 Bt4_HasRecoveryVariant(void *chr);
 #include "battle/btl_act_f.h"
 #include "battle/bt4_balance.h"
@@ -418,6 +419,12 @@ void BtlSuper_Begin(BtlSuperChr *chr, s32 cls, s32 force) {
     chr->charge = 0.0f;
     chr->chargeFull = 0;
     BtlMember_GetActiveGauge(chr)->used[cls]++;
+#ifdef PORT
+    if (TagBattle_Active() && (BtlSuper_GetFlags(chr,cls) & 0x2000)) {
+        extern void BtlMember_CommitSelfDestruct(BtlSuperChr *);
+        BtlMember_CommitSelfDestruct(chr);
+    }
+#endif
     if (!BtlChar_TestFlag(chr, 0xF)) {
         BtlChar_SetHeldFlag(chr, 0xE);
     }
@@ -520,6 +527,9 @@ void BtlSuper_SetupRushDamage(BtlSuperChr *chr, s32 cls, s32 fromAnim) {
             chr->dmgFlags = 0x2000180;
             break;
         }
+#ifdef PORT
+        if (TagBattle_Active() && (BtlSuper_GetFlags(chr,cls) & 0x2000)) chr->dmgFlags |= BTL_DMG_KEEP_NATIVE_SCALE;
+#endif
         chr->dmgPerHit = BtlUtil_Min(chr->dmgPerHit, 15000);
         rem = chr->dmgPerHit % 10;
         if (rem) {
@@ -680,8 +690,10 @@ void BtlAct_SuperBeamHandler(BtlSuperChr *chr, s32 phase) {
             if (BtlAnim_IsNew(chr)) {
                 ChrCam_EndCut(chr);
                 if (flagsB & 0x2000) {
-                    BtlMember_Damage(chr, BtlMember_GetActiveGauge(chr)->health - 1, 0x5B);
-                    BtlMember_GetActiveGauge(chr)->fired[cls]++;
+                    if (!TagBattle_Active()) {
+                        BtlMember_Damage(chr, BtlMember_GetActiveGauge(chr)->health - 1, 0x5B);
+                        BtlMember_GetActiveGauge(chr)->fired[cls]++;
+                    }
                 }
                 if (chr->work[0] & 1) {
                     BtlChange_SetDone(chr->player);
@@ -1098,6 +1110,9 @@ void BtlAct_SuperChargeHandler(BtlSuperChr *chr, s32 phase) {
 #endif
     s32 *timer = &chr->work[2];
     s32 cls = BtlAct_GetCurrentClass(chr);
+    /* Kid Buu's slot-2 Kamehameha is interruptible while charging and firing. */
+    extern s32 BtlCharApi_GetChara(s32 objId),BattleSide_GetObjId(s32 side);
+    const s32 repel = cls != 2 || BtlCharApi_GetChara(BattleSide_GetObjId(chr->player)) != 117;
 
     if (phase == 0) {
         BtlAnim_Play(chr, SUPER_ANIM(cls, 0), 0.15f);
@@ -1122,7 +1137,7 @@ void BtlAct_SuperChargeHandler(BtlSuperChr *chr, s32 phase) {
             aim = 1;
             BtlAnim_AdvanceThen(chr, SUPER_ANIM(cls, 1), 0.0f, 0);
             BtlSuper_SetClass(chr, cls);
-            BtlChar_SetFlag(chr, 0x53);
+            if (repel) BtlChar_SetFlag(chr, 0x53);
             break;
         case 0x106:
         case 0x128:
@@ -1132,7 +1147,7 @@ void BtlAct_SuperChargeHandler(BtlSuperChr *chr, s32 phase) {
             BtlSuper_VibrateCharge(chr);
             aim = 1;
             BtlSuper_SetClass(chr, cls);
-            BtlChar_SetFlag(chr, 0x53);
+            if (repel) BtlChar_SetFlag(chr, 0x53);
 #ifdef BT4_TAG_TEAM_EXPANDED
             if (!(chr->work[0] & 1) || *releaseDelay < 0)
 #endif
@@ -1172,7 +1187,7 @@ void BtlAct_SuperChargeHandler(BtlSuperChr *chr, s32 phase) {
             BtlAnim_AdvanceThen(chr, SUPER_ANIM(cls, 3), 0.0f, 0);
             BtlSuper_ShakeOnEvent(chr, cls, 0);
             BtlSuper_Recoil(chr, cls, 0);
-            BtlChar_SetFlag(chr, 0x53);
+            if (repel) BtlChar_SetFlag(chr, 0x53);
             if (BtlAnim_GetFrame(chr) < BtlObjAnim_QueryEvent(obj, 0x400, 0, 0)) {
                 aim = 1;
             }
@@ -1255,8 +1270,16 @@ void BtlAct_SuperChargeHandler(BtlSuperChr *chr, s32 phase) {
 }
 
 /* Whether no further shot may be fired: 1 health left, or the technique's shot limit reached. */
+static s32 BtlSuper_HasRecoilHealth(BtlSuperChr *chr){
+#ifdef PORT
+    extern s32 BtlMember_CurrentNativeLife(BtlSuperChr *);
+    if (TagBattle_Active()) return BtlMember_CurrentNativeLife(chr) > 1;
+#endif
+    return BtlMember_GetActiveGauge(chr)->health != 1;
+}
+
 static inline s32 BtlSuper_IsLastShot(BtlSuperChr *chr, s32 cls, s32 *shots) {
-    if (BtlMember_GetActiveGauge(chr)->health == 1) {
+    if (!BtlSuper_HasRecoilHealth(chr)) {
         return 1;
     }
     if (*shots < BtlSuper_GetShots(chr, cls)) {
@@ -1351,7 +1374,15 @@ void BtlAct_SuperRepeatHandler(BtlSuperChr *chr, s32 phase) {
                 BtlSuper_RequestHitStop(chr, 1);
             }
             if (BtlAnim_IsNew(chr)) {
-                BtlMember_Damage(chr, BtlSuper_GetRecoilDamage(chr, cls), 0x42B);
+                s32 recoil=BtlSuper_GetRecoilDamage(chr,cls);
+#ifdef PORT
+                extern s32 BtlMember_CurrentNativeLife(BtlSuperChr *);
+                if (TagBattle_Active()) {
+                    const s32 available = BtlMember_CurrentNativeLife(chr) - 1;
+                    recoil = available > 0 ? BtlUtil_Min(recoil, available) : 0;
+                }
+#endif
+                if(recoil>0)BtlMember_Damage(chr,recoil,0x42B);
                 ++*shots;
                 *timer = 0;
                 ChrCam_EndCut(chr);
@@ -1416,7 +1447,7 @@ void BtlAct_SuperRepeatHandler(BtlSuperChr *chr, s32 phase) {
             ++*timer;
             if (*timer >= (s32)(BtlSuper_GetShotTime(chr, cls) * 30.0f) - 1) {
                 stop = 1;
-            } else if (BtlMember_GetActiveGauge(chr)->health == 1) {
+            } else if (!BtlSuper_HasRecoilHealth(chr)) {
                 stop = 1;
             } else if (*shots < BtlSuper_GetShots(chr, cls)) {
                 stop = 0;
@@ -1777,7 +1808,7 @@ extern void BtlChar_ResetUnk1310(ActGChr *chr);
 extern void BtlChange_RequestObject(s32 player, s32 id, s32 costume, s32 variant, s32 slot);
 extern void BtlPartner_LinkToOwner(ActGChr *chr);
 extern void BtlPartner_SetFlag80(ActGChr *chr, s32 on);
-extern void BtlPartner_PlayAnim(ActGChr *chr, s32 anim);
+extern void BtlPartner_PlayTechniqueAnim(ActGChr *chr, s32 anim, s32 move);
 extern s32 BtlPartner_StepAnim(ActGChr *chr);
 extern void BtlPartner_Release(ActGChr *chr);
 #define BtlMember_Damage ((void (*)(ActGChr *chr, s32 amount, s32 flags))BtlMember_Damage)
@@ -2301,7 +2332,7 @@ void BtlAct_SuperRushSequenceHandler(ActGChr *chr, s32 phase) {
                                 }
                             }
                         }
-                        BtlPartner_PlayAnim(chr, level - chr->thr.unk18 + 0x19D);
+                        BtlPartner_PlayTechniqueAnim(chr, level - chr->thr.unk18 + 0x19D, slot - 2);
                     }
                     BtlPartner_StepAnim(chr);
                 }
@@ -2433,8 +2464,10 @@ void BtlAct_SuperRushSequenceHandler(ActGChr *chr, s32 phase) {
         }
         chr->stepFrame[level] = BtlAnim_GetFrame(chr);
         if (chr->work[1] != 0 && (chr->work[0] & 1) && (BtlSuper_GetFlags(chr, slot) & 0x2000)) {
-            BtlMember_Damage(chr, BtlMember_GetActiveGauge(chr)->health - 1, 0x5B);
-            BtlMember_GetActiveGauge(chr)->unk4C[slot]++;
+            if (!TagBattle_Active()) {
+                BtlMember_Damage(chr, BtlMember_GetActiveGauge(chr)->health - 1, 0x5B);
+                BtlMember_GetActiveGauge(chr)->unk4C[slot]++;
+            }
         }
     }
     if (phase == 2) {

@@ -16,6 +16,85 @@ export function characterSelection(args){
 export function migrateCharacters(sql){
     if(![...sql.exec('PRAGMA table_info(ranked_matches)')].some(c=>c.name==='chars'))
         sql.exec('ALTER TABLE ranked_matches ADD COLUMN chars TEXT');
+    sql.exec(`CREATE TABLE IF NOT EXISTS ranked_character_votes(
+        match_id TEXT NOT NULL, user_id TEXT NOT NULL, selection TEXT NOT NULL,
+        PRIMARY KEY(match_id,user_id))`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS ranked_mastery(
+        season TEXT NOT NULL, user_id TEXT NOT NULL, fighter INTEGER NOT NULL,
+        rating INTEGER NOT NULL, wins INTEGER NOT NULL, losses INTEGER NOT NULL,
+        PRIMARY KEY(season,user_id,fighter))`);
+    sql.exec('CREATE INDEX IF NOT EXISTS ranked_mastery_top ON ranked_mastery(season,fighter,rating DESC)');
+    sql.exec('CREATE TABLE IF NOT EXISTS ranked_queue_picks(user_id TEXT PRIMARY KEY,fighter INTEGER NOT NULL)');
+    sql.exec('CREATE TABLE IF NOT EXISTS ranked_match_picks(match_id TEXT PRIMARY KEY,a INTEGER NOT NULL,b INTEGER NOT NULL)');
+}
+
+// Base IDs come from the BT4 character selector's linked-form groups.
+const forms = [
+    [0,221],[1,2],[3,4,5,6,59,122],[7,8,9,10],[14,15,16],[17,18,19,20,21,205],
+    [22,202],[23,203,204],[24,201],[29,30],[31,32,33,35,36,68,113],[34,99],
+    [38,217,218,219],[39,40],[41,42,43],[44,45],[46,47],[48,49,50],[51,52,158],
+    [53,85,139],[56,165],[57,134],[58,191],[64,220],[66,67],[70,91,92,93,94,95],
+    [72,149,225,226],[73,74,173],[75,172],[77,169],[80,170],[81,150],[82,83],
+    [98,110],[104,154],[105,106,224],[114,115,116],[118,119,135],[121,171],
+    [123,124],[126,127],[129,130],[131,132,133],[136,166],[137,138],[140,141,142,143],
+    [147,197],[152,153],[155,216],[159,160],[167,168],[182,183],[188,189,190],
+    [198,199,200],[210,211],[227,228]
+];
+const baseFighter = new Map(forms.flatMap(group => group.map(id => [id, group[0]])));
+const masteryFighter = id => Number.isInteger(id) && id >= 0 && id < 250 && (id < 161 || id > 164);
+
+export function queueRankedFighter(core,user,fighter){
+    if(fighter===undefined){core.run('DELETE FROM ranked_queue_picks WHERE user_id=?',user);return;}
+    if(!masteryFighter(fighter))throw new Error('BAD_CHARACTERS');
+    core.run('INSERT OR IGNORE INTO ranked_queue_picks VALUES(?,?)',user,fighter);
+    if(core.one('SELECT fighter FROM ranked_queue_picks WHERE user_id=?',user)?.fighter!==fighter)
+        throw new Error('ALREADY_QUEUED');
+}
+export function pairRankedFighters(core,match,a,b){
+    const picks=[a,b].map(user=>core.one('SELECT fighter FROM ranked_queue_picks WHERE user_id=?',user)?.fighter);
+    core.run('DELETE FROM ranked_queue_picks WHERE user_id IN (?,?)',a,b);
+    if(picks.every(masteryFighter))core.run('INSERT INTO ranked_match_picks VALUES(?,?,?)',match,...picks);
+}
+
+export function voteRankedFighters(core,m,user,selection){
+    if(!selection || !masteryFighter(selection.a[0]) || !masteryFighter(selection.b[0]))return;
+    core.run('INSERT OR IGNORE INTO ranked_character_votes VALUES(?,?,?)',m.id,user,JSON.stringify(selection));
+}
+
+export function settleRankedMastery(core,m,winner){
+    const votes=core.rows('SELECT selection FROM ranked_character_votes WHERE match_id=?',m.id);
+    core.run('DELETE FROM ranked_character_votes WHERE match_id=?',m.id);
+    if(!winner||votes.length!==2||votes[0].selection!==votes[1].selection)return;
+    const {a,b}=JSON.parse(votes[0].selection);
+    const fighters=[baseFighter.get(a[0])??a[0],baseFighter.get(b[0])??b[0]];
+    const users=[m.a,m.b];
+    const ratings=users.map((user,i)=>core.one('SELECT rating FROM ranked_mastery WHERE season=? AND user_id=? AND fighter=?',m.season,user,fighters[i])?.rating??1000);
+    for(let i=0;i<2;i++){
+        const won=winner===users[i],expected=1/(1+10**((ratings[1-i]-ratings[i])/400));
+        const rating=Math.max(0,Math.min(100000,ratings[i]+Math.round(32*((won?1:0)-expected))));
+        core.run(`INSERT INTO ranked_mastery VALUES(?,?,?,?,?,?) ON CONFLICT(season,user_id,fighter)
+            DO UPDATE SET rating=excluded.rating,wins=wins+excluded.wins,losses=losses+excluded.losses`,
+            m.season,users[i],fighters[i],rating,won?1:0,won?0:1);
+    }
+}
+
+export function rankedMasteryTop(core,season,fighter){
+    if(!masteryFighter(fighter))throw new Error('BAD_CHARACTERS');
+    const base=baseFighter.get(fighter)??fighter;
+    const entries=core.rows(`SELECT p.name,m.rating,m.wins,m.losses FROM ranked_mastery m
+        JOIN ranked_players p ON p.user_id=m.user_id AND p.ruleset='solo'
+        WHERE m.season=? AND m.fighter=? ORDER BY m.rating DESC,m.wins DESC,m.losses,m.user_id LIMIT 100`,season,base);
+    return {season,fighter,base,updated_at:new Date(core.now()).toISOString(),entries};
+}
+
+export function rankedOwnMastery(core,season,user){
+    const rows=core.rows(
+        'SELECT fighter,rating FROM ranked_mastery WHERE season=? AND user_id=? ORDER BY fighter',season,user);
+    const ratings=new Map(rows.map(row=>[row.fighter,row.rating]));
+    const result=Object.fromEntries(ratings);
+    for(const [fighter,base] of baseFighter)
+        if(ratings.has(base))result[fighter]=ratings.get(base);
+    return result;
 }
 
 export function mirrorRanked(core,m){

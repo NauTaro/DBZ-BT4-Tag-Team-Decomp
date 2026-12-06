@@ -46,9 +46,29 @@ static BattleSide sTagSides[8];
    sets come only from the authoritative draft, never another machine's saves. */
 static BattleItemSet sTagDraftItems[10];
 static s32 sTagDraftItemChara[10];
+static BattleItemSet sTagFusionCustom[512][3];
+void TagBattle_SetFusionCustom(s32 chara,const u16 sets[3][8]){
+    if(chara>=0&&chara<512)memcpy(sTagFusionCustom[chara],sets,sizeof(sTagFusionCustom[chara]));
+}
+const BattleItemSet *TagBattle_GetFusionCustom(s32 chara,s32 set){
+    return chara>=0&&chara<512&&set>=0&&set<3?&sTagFusionCustom[chara][set]:NULL;
+}
+s32 TagBattle_PublishFusionCustom(s32 source) {
+    if(source==0)return 1;
+    if(source<1||source>3)return 0;
+    extern int Port_TagPublishFusionItems(const u16 [512][8]);
+    static u16 items[512][8];
+    for(s32 chara=0;chara<512;++chara)
+        memcpy(items[chara],sTagFusionCustom[chara][source-1].id,sizeof(items[chara]));
+    if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_POTARA_FIXTURE")){
+        for(s32 chara=0;chara<512;++chara)items[chara][0]=source;
+    }
+    return Port_TagPublishFusionItems(items);
+}
 void TagBattle_ClearDraftItems(void) {
     s32 i;
     memset(sTagDraftItems, 0, sizeof(sTagDraftItems));
+    memset(sTagFusionCustom,0,sizeof(sTagFusionCustom));
     for (i = 0; i < 10; ++i) sTagDraftItemChara[i] = -1;
 }
 void TagBattle_SetDraftItems(s32 actor, s32 chara, const u16 *ids) {
@@ -126,7 +146,7 @@ extern int Port_TagOfflineMode(void),Port_TagOfflineBeans(void),Port_TagOfflineC
 #ifdef BT4_TAG_TEAM_EXPANDED
 s32 TagBattle_AllowsTransformation(s32 actor) {
     extern s32 TagFusion_Controller(s32 actor);
-    if (!sTagCpuFormsDisabled || actor < 0 || actor >= sTagActors ||
+    if (!TagBattle_Active() || !sTagCpuFormsDisabled || actor < 0 || actor >= sTagActors ||
         !(sTagCpuFormsDisabled & (1 << TagBattle_Team(actor)))) return 1;
     return BattleSide_GetControl(TagFusion_Controller(actor)) != BTL_CONTROL_CPU;
 }
@@ -205,6 +225,23 @@ const TagHealthRule *TagBattle_HealthRule(s32 actor) {
     const TagHealthRule *rule = &sTagHealthByActor[actor];
     return rule->multiplier > 1 || rule->maximum || rule->starting ||
            (rule->percent > 0 && rule->percent < 100) || rule->frozen ? rule : NULL;
+}
+void TagBattle_SwapBodyHealth(s32 a,s32 b) {
+    if(!TagBattle_Active()||a<0||b<0||a>=sTagActors||b>=sTagActors)return;
+    TagHealthRule *left=&sTagHealthByActor[a],*right=&sTagHealthByActor[b];
+    TagHealthRule saved=*left;
+    const s32 frozen=right->frozen;
+    *left=*right;*right=saved;
+    left->frozen=saved.frozen;
+    right->frozen=frozen;
+}
+u32 TagBattle_HealthRuleHash(u32 hash) {
+    for(s32 i=0;i<sTagActors;++i){
+        const TagHealthRule *rule=&sTagHealthByActor[i];
+        hash=(hash^(u32)rule->multiplier)*16777619u;
+        hash=(hash^(u32)rule->maximum)*16777619u;
+    }
+    return hash;
 }
 s32 TagBattle_Spectating(void){
     const s32 offline = Port_TagOfflineMode();
@@ -310,10 +347,11 @@ void TagBattle_ResetPairs(void){
 }
 s32 TagBattle_Pair(s32 a){return TagBattle_Active() && a>=0 && a<sTagActors?sTagPairs[a]:-1;}
 s32 TagBattle_CanInteract(s32 a,s32 b){
+    if(!TagBattle_Active())return 1;
 #ifdef BT4_TAG_TEAM_EXPANDED
     extern s32 TagFusion_Absent(s32);if(TagFusion_Absent(a)||TagFusion_Absent(b))return 0;
 #endif
-    return !TagBattle_Active() || ((TagBattle_Pair(a)<0 || TagBattle_Pair(a)==b) && (TagBattle_Pair(b)<0 || TagBattle_Pair(b)==a));
+    return (TagBattle_Pair(a)<0 || TagBattle_Pair(a)==b) && (TagBattle_Pair(b)<0 || TagBattle_Pair(b)==a);
 }
 s32 TagBattle_ReservePair(s32 a,s32 b){
     if(!TagBattle_Active())return 1;
@@ -506,7 +544,8 @@ s32 TagBattle_ConfigureLocal(void) {
     extern int Port_TagTeam(int seat),Port_TagTeamCount(int team);
     extern int Port_TagNetwork(void),Port_TagSeat(void),Port_TagStage(void),Port_TagBgm(void),Port_TagAttacks(void);
     s32 network=Port_TagNetwork(),offline=Port_TagOfflineMode(),time=Port_TagTime();
-    s32 timeLimit=offline?(time==4?0:time+1):time;
+    /* Room time is a menu choice for both local and network play. */
+    s32 timeLimit=(time>=0&&time<4)?time+1:0;
     if((!network&&Port_TagHumans()!=1) || count<2 || count>10 || !Port_TagTeamCount(0) || !Port_TagTeamCount(1))return 0;
     for(i=0;i<count;++i)if(!Port_TagConfirmed(i) || (!network && i!=Port_TagSeat() && !Port_TagCPU(i)))return 0;
     Battle_ClearWork();sTagActors=count;sTagLocal=1;sTagLocalActor=Port_TagSeat();
@@ -538,7 +577,8 @@ s32 TagBattle_ConfigureLocal(void) {
     sTagPresentation=1;
     /* The dedicated offline rules use the native Duel timer indices. */
     if(!offline){
-        if((getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_LONG_VIDEO"))||getenv("BT4_TAG_SPECTATOR_TEST"))timeLimit=0;
+        if(getenv("BT4_RENDER_TEST")&&getenv("BT4_SWAP43")){/* Keep the room clock for the network regression. */}
+        else if((getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_LONG_VIDEO"))||getenv("BT4_TAG_SPECTATOR_TEST"))timeLimit=0;
         else if(getenv("BT4_TAG_LOCAL_TEST"))timeLimit=5;
     }
     s32 referee = 4, destruction = 0;
@@ -617,7 +657,7 @@ void TagBattle_Prepare(void) {
 }
 void TagBattle_End(void) {
 #ifdef BT4_TAG_TEAM_EXPANDED
-    extern void TagFusion_End(void);TagFusion_End();
+    extern void TagFusion_End(void),TagChoice_HudReset(void);TagChoice_HudReset();TagFusion_End();
     sTagCpuFormsDisabled = 0;
 #endif
     extern void Port_ActorAdxStopAll(void);Port_ActorAdxStopAll();extern void TagClash_Reset(void);TagClash_Reset();sTagFreeForAll=0;sTagWinningActor=-1;sTagActors=2;sTagLocal=0;sTagTestView=-1;memset(sTagSides,0,sizeof(sTagSides)); }
@@ -639,6 +679,10 @@ void Battle_ClearWork(void) {
 void Battle_ResetWork(void) {
     BattleEvents *ev;
 
+#ifdef PORT
+    extern void BtlAiMgr_FinishAdaptive(s32 winner);
+    BtlAiMgr_FinishAdaptive(BattleResult_GetFlags());
+#endif
     Adx_StopAll();
     Battle_GetWork()->flags = 0;
     BtlLoad_Reload();
@@ -690,9 +734,14 @@ BattleMemberPool *Battle_GetWork5A8(void) {
 
 /* Freeze the rules at load time so dropping a connection cannot change a fighter mid-match. */
 static s32 sOnlineBalance;
+static s32 sWheeloThrowFix;
 
 s32 Bt4Balance_UsesOnlineRules(void) {
     return sOnlineBalance;
+}
+
+s32 Bt4Balance_UsesWheeloThrowFix(void) {
+    return sWheeloThrowFix;
 }
 
 /* Loads everything a battle needs (blocking, behind the loading screen) and creates the two sides' objects. */
@@ -703,6 +752,10 @@ s32 Battle_Load(void) {
     extern int Port_NetActive(void), Port_NetSpectating(void), Port_DiosViewerActive(void);
     sOnlineBalance = Battle_GetMode() == BTL_MODE_TRAINING || Port_NetActive() ||
                      Port_NetSpectating() || TagBattle_Network() || Port_DiosViewerActive();
+    {
+        extern int Port_NetWheeloThrowFix(void);
+        sWheeloThrowFix = Battle_GetMode() == BTL_MODE_TRAINING || Port_NetWheeloThrowFix();
+    }
     { extern void BattleReplay_DiosRandomAtLoad(void); BattleReplay_DiosRandomAtLoad(); }
 #endif
     BtlObj_Init(1);

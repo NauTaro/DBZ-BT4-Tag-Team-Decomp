@@ -1224,7 +1224,9 @@ s32 BtlSuper_GetBaseDamage(BtlTechBChr *chr, s32 slot, s32 total) {
         break;
     }
     {
-        const Bt4BalanceRule *rule = Bt4Balance_Rule(obj->chara);
+        extern s32 Bt4Volley_BalanceFighter(void *, s32, s32);
+        const Bt4BalanceRule *rule =
+            Bt4Balance_Rule(Bt4Volley_BalanceFighter(obj, slot, obj->chara));
         s32 idx = slot - 2;
         if (idx >= 0 && idx < 2 && rule->damage[idx]) {
             damage = rule->damage[idx] * (BtlStat_GetBlast2DamageScale(chr) / BtlStat_EvalCurve(0, 9));
@@ -1340,6 +1342,10 @@ f32 BtlSuper_GetRushSpeed(BtlTechBChr *chr, s32 slot) {
 s32 BtlSuper_GetThrowChara(BtlTechBChr *chr, s32 slot) {
     BtlSuperData *tbl = BtlChar_GetObj(chr)->super;
     s32 costume = BtlMember_GetActive(chr)->costume & 3;
+#ifdef PORT
+    extern int Port_ZwNormalizeCostume(int code);
+    costume = Port_ZwNormalizeCostume(BtlMember_GetActive(chr)->costume) & 3;
+#endif
     /* BT4 stores a row of three partner ids for each of four costumes. */
     return *(s16 *)((u8 *)tbl + 0x244 + costume * 6 + (slot - 2) * 2);
 }
@@ -1348,6 +1354,11 @@ s32 BtlSuper_GetThrowCostume(BtlTechBChr *chr, s32 slot) {
     BtlSuperData *tbl = BtlChar_GetObj(chr)->super;
     s32 costume = BtlMember_GetActive(chr)->costume;
     s32 i = slot - 2;
+#ifdef PORT
+    extern int Port_ZwIsCostume(int code), Port_ZwNormalizeCostume(int code);
+    if (Port_ZwIsCostume(costume) && BtlSuper_GetThrowChara(chr, slot) == BtlMember_GetActive(chr)->chara)
+        return Port_ZwNormalizeCostume(costume);
+#endif
     if (BtlSuper_GetThrowChara(chr, slot) >= 0x100) return 0;
     if (tbl->flags[i] & 0x40000000) return costume;
     return *((u8 *)tbl + 0x208 + i * 4 + (costume & 3));

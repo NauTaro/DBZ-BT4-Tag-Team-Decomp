@@ -487,8 +487,14 @@ static int stun_ask(int sock, const char *host, int port, char *out, size_t size
 static int lan_address(int localPort, char *out, size_t size) {
     struct sockaddr_in to, me;
     socklen_t len = sizeof(me);
-    int s = (int)socket(AF_INET, SOCK_DGRAM, 0), ok = 0;
+    int s, ok = 0;
     char text[32];
+
+    if (getenv("BT4_RENDER_TEST") && getenv("BT4_NET_TEST_LOOPBACK")) {
+        SDL_snprintf(out, size, "127.0.0.1:%d", localPort);
+        return 1;
+    }
+    s = (int)socket(AF_INET, SOCK_DGRAM, 0);
 
     if (s < 0) {
         return 0;

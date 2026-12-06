@@ -1,5 +1,5 @@
 #include "common.h"
-extern s32 TagBattle_IsActorLoading(s32 actor);
+extern s32 TagBattle_IsActorLoading(s32 actor),TagBattle_Active(void),TagBattle_Pair(s32 actor);
 #include "battle/btl_char_move.h"
 #include "battle/bt4_private_balance.h"
 
@@ -856,6 +856,81 @@ void BtlMove_WarpAheadOfOpponent(BtlMoveChr *chr, f32 lead) {
     }
 }
 
+#ifdef BT4_TAG_TEAM_EXPANDED
+/* Check the approach line and leave room for the fighter at its endpoint. */
+static s32 BtlMove_VanishLaneClear(Vec4 start, Vec4 end, f32 dx, f32 dz, f32 radius) {
+    BtlMoveSeg seg;
+    end.x += dx * radius;
+    end.z += dz * radius;
+    for (s32 side = -1; side <= 1; ++side) {
+        const f32 offset = side * radius;
+        Vec4 from = start;
+        Vec4 to = end;
+        from.x -= dz * offset;
+        from.z += dx * offset;
+        to.x -= dz * offset;
+        to.z += dx * offset;
+        ColSeg_Set(&seg, &from, &to);
+        if (StgCol_TraceSegment(&seg))
+            return 0;
+    }
+    return 1;
+}
+
+/* Follow the target up to the nearest obstruction, then find a clean contact
+ * position on the predicted side or around the target if that side is blocked. */
+s32 BtlMove_WarpAheadAfterSway(BtlMoveChr *chr, f32 lead) {
+    static const f32 offsets[] = {0.0f, 0.78539816f, -0.78539816f, 1.57079633f,
+                                  -1.57079633f, 2.35619449f, -2.35619449f, 3.14159265f};
+    Vec4 target;
+    Vec4 velocity;
+    Vec4 rotation;
+    BtlMoveSeg trajectory;
+    if (!BtlChar_TestFlag(chr, 5))
+        return 0;
+
+    BtlOpp_GetTargetPos(chr, &target);
+    BtlOpp_GetPoseVec30(chr, &velocity);
+    const f32 reach = BtlCharApi_GetRadius(chr->objId) + BtlOpp_GetRadius(chr);
+    const f32 clearance = BtlChar_GetObj(chr)->unkFA0->radius;
+    const f32 stageRadius = BtlStage_GetInnerRadius() - clearance;
+    const f32 speed = Vec3_Length(&velocity);
+    const f32 horizontal = BtlUtil_LengthXZ(&velocity);
+    target.y += BtlOpp_GetHalfHeightDiff(chr);
+    Vec4 predicted = target;
+    if (speed > 0.0001f) {
+        lead = BtlUtil_MinF(lead, reach / speed);
+        predicted.x += velocity.x * lead;
+        predicted.y += velocity.y * lead;
+        predicted.z += velocity.z * lead;
+        ColSeg_Set(&trajectory, &target, &predicted);
+        if (BtlUtil_LengthXZ(&predicted) > stageRadius || StgCol_TraceSegment(&trajectory))
+            predicted = target;
+    }
+
+    f32 yaw;
+    if (horizontal > 0.0001f) {
+        yaw = atan2f(velocity.x, velocity.z);
+    } else {
+        BtlOpp_GetTargetRot(chr, &rotation);
+        yaw = rotation.y + 3.14159265f;
+    }
+    for (s32 i = 0; i < (s32)(sizeof(offsets) / sizeof(offsets[0])); ++i) {
+        const f32 dx = Mathf_Sin(yaw + offsets[i]);
+        const f32 dz = Mathf_Cos(yaw + offsets[i]);
+        Vec4 candidate = i == 0 ? predicted : target;
+        candidate.x += dx * reach;
+        candidate.z += dz * reach;
+        if (BtlUtil_LengthXZ(&candidate) <= stageRadius &&
+            BtlMove_VanishLaneClear(target, candidate, dx, dz, clearance)) {
+            Vec4_Copy(&BtlChar_GetPos(chr)->pos, &candidate);
+            return 1;
+        }
+    }
+    return 0;
+}
+#endif
+
 /* Lock-on only: places the fighter behind the opponent (its next position, both radii plus gap away). */
 void BtlMove_WarpBehindOpponent(BtlMoveChr *chr, f32 gap) {
     Vec4 opp;
@@ -1207,13 +1282,31 @@ void BtlMove_ClampToStage(BtlMoveChr *chr) {
             BtlChar_ClearFlag(chr, 0x15);
         }
     }
-    if (!BtlChar_IsDead(chr)) {
+    /* In Tag Team, a downed ally must stay within the same lower flight
+     * boundary as the fighters that can reach them for revival. */
+    const s32 dead = BtlChar_IsDead(chr);
+    const s32 tagKo = dead && TagBattle_Active() && TagBattle_Pair(chr->side)<0;
+    if (!dead || tagKo) {
         f32 bottom = BtlStage_GetBottom();
 
         bottom += BtlCharApi_GetHeight(chr->objId) * 0.5f;
-        if (bottom < pose->pos.y) {
+        if (tagKo && BtlChar_IsStage4Or27() && bottom > -10.0f &&
+            !BtlChar_TestFlag(chr,0x2A) && !BtlChar_TestFlag(chr,7))
+            bottom = -10.0f;
+        if (bottom < pose->pos.y || (tagKo && bottom == pose->pos.y)) {
             pose->pos.y = bottom;
             BtlChar_SetHeldFlag(chr, 0x16);
+            if (tagKo) {
+                extern void BtlAct_Request(BtlMoveChr *,s32);
+                const s32 action=BtlAct_GetCurrent(chr);
+                pose->fallSpeed=0.f;
+                pose->speed=0.f;
+                pose->unk70.y=0.f;
+                BtlChar_SetHeldFlag(chr,0xF);
+                if(action==0xCE||action==0xD2||(action>=0xD5&&action<=0xD7)||
+                    (action>=0xD9&&action<=0xDC)||action==0xDF)
+                    BtlAct_Request(chr,0xD8);
+            }
         } else {
             BtlChar_ClearFlag(chr, 0x16);
         }

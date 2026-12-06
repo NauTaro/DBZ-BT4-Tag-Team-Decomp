@@ -133,7 +133,7 @@ local function number(hud, v, t, x, y, size)
 end
 
 -- ------------------------------------------------------------------------------------------------- animation
-local anim = { {}, {} }
+local anim, enemyAnim = { {}, {} }, { {}, {} }
 local enterAt, leaveAt, wasOn, last = 0, -10, false, nil
 local lastTime
 
@@ -340,8 +340,16 @@ local function draw_movable(hud, group, side, draw, ...)
     if hud.place then hud.place() end
 end
 
-local function draw_side(hud, side, right, f, an, now)
-    if hud.place then hud.place(f.actor and "tag_gauges" or "gauges", side) end
+local function health_detail(f, mode, hp, maximum)
+    if mode == 1 then return tostring(ceil(hp / 10000)) end
+    if mode == 2 and maximum > 0 then return string.format("%d%%", hp*100//maximum) end
+    if mode == 3 and f.lives and f.lives >= 0 then
+        return f.lives > 0 and ("x" .. f.lives) or "KO"
+    end
+end
+
+local function draw_side(hud, side, right, f, an, now, enemyMode, ownMode)
+    if not enemyMode and hud.place then hud.place(f.actor and "tag_gauges" or "gauges", side) end
     local v = view(right)
     local hpMax = (f.hp_max or 0) > 0 and f.hp_max or 10000
     local hp = min(max(f.hp or 0, 0), hpMax)
@@ -350,7 +358,7 @@ local function draw_side(hud, side, right, f, an, now)
     local function hpcol(n) return kBar[min(max(n,1),#kBar)] end
     local dt = an.frameAt and (now - an.frameAt) or 0
     an.frameAt = now
-    local key = (f.active << 16) | ((f.chara or 0) + 1)
+    local key = ((f.actor or 0) << 24) | (f.active << 16) | ((f.chara or 0) + 1)
     if key ~= an.key then
         an.key, an.trail, an.lastHp, an.ki, an.blast = key, hp, hp, f.ki, f.blast
         an.kiTrail, an.lastKi = f.ki, f.ki
@@ -482,17 +490,27 @@ local function draw_side(hud, side, right, f, an, now)
     end
 
     draw_stats(hud, v, f, an, dt)
-    if hud.place then hud.place("combo", side) end
-    draw_combo(hud, f.actor and view(right,0,150*U) or v, f, an, now)
-    if hud.place then hud.place() end
-    if hpMax > 70000 then
-        hud.text(v.X(210),v.Y(104),tostring(hp).." / "..tostring(hpMax),rgba(225,245,255,1),20*U,"left")
+    if f.actor or hpMax > 70000 then
+        local label = string.format("%d / %d",hp,hpMax)
+        if enemyMode then
+            local detail = health_detail(f, enemyMode, hp, hpMax)
+            if detail then label = label .. "   " .. detail end
+        elseif f.actor then
+            local detail=health_detail(f,ownMode or 2,hp,hpMax)
+            if detail then label=label .. "   " .. detail end
+        end
+        hud.text(v.X(210),v.Y(113),label,rgba(225,245,255,1),18*U,right and "right" or "left")
+    end
+    if not enemyMode then
+        if hud.place then hud.place("combo", side) end
+        draw_combo(hud, f.actor and view(right,0,150*U) or v, f, an, now)
+        if hud.place then hud.place() end
     end
 end
 
 -- Tenkaichi Tag Team distribution, with this mod's own portraits and curves.
 -- An ally is a compact gauge, not a second full dashboard or team card.
-local function draw_tag_ally(hud,f,y,base,right,floating)
+local function draw_tag_ally(hud,f,y,base,right,floating,mode)
     local oldU=U
     U=base*.58
     local v=view(right,0,y)
@@ -513,9 +531,28 @@ local function draw_tag_ally(hud,f,y,base,right,floating)
     local ki=hp>0 and clamp01((f.ki or 0)/max(f.ki_max or 100000,1)) or 0
     strip(hud,v,101,397,49,7,7,3,3,rgba(8,17,32,.95),rgba(8,17,32,.95))
     if ki>0 then strip(hud,v,101,101+296*ki,49,7,7,3,3,rgba(255,215,64,1),rgba(237,148,27,1)) end
-    hud.text(v.X(102),v.Y(91),hp<=0 and "KO" or tostring(tier),rgba(231,245,255,1),24*U,right and "right" or "left")
-    if not floating and (f.hp_max or 0)>70000 then hud.text(v.X(143),v.Y(91),tostring(hp).." / "..tostring(f.hp_max),rgba(211,232,245,1),21*U,right and "right" or "left") end
+    local detail = health_detail(f,mode,hp,f.hp_max or 0)
+    if detail or hp <= 0 then
+        hud.text(v.X(102),v.Y(91),hp<=0 and "KO" or detail,rgba(231,245,255,1),24*U,right and "right" or "left")
+    end
     U=oldU
+end
+
+local function draw_enemies(hud, tag, own, targetId, pane, right, now)
+    if not tag.show_enemy_hp then return end
+    local target = targetId and tag.actors[targetId]
+    local mode = tag.enemy_health_display or 0
+    if target and target.found and not target.absorbed and own.team ~= target.team then
+        draw_side(hud, pane, right, target, enemyAnim[pane], now, mode)
+    end
+    if not tag.show_enemy_roster then return end
+    local row = 0
+    for _, enemy in ipairs(tag.actors) do
+        if enemy.actor ~= targetId and enemy.found and not enemy.absorbed and enemy.team ~= own.team then
+            draw_tag_ally(hud,enemy,hud.h-(row+1)*104*U,U,right,false,mode)
+            row = row + 1
+        end
+    end
 end
 
 return {
@@ -537,7 +574,7 @@ return {
         local on = game.battle and game.hud_shown
         if on and not wasOn then
             enterAt = now
-            anim = { {}, {} }
+            anim, enemyAnim = { {}, {} }, { {}, {} }
         end
         if not on and wasOn then leaveAt = now end
         wasOn = on
@@ -565,22 +602,23 @@ return {
                 local actor = tag.views and tag.views[pane] or pane
                 local own = tag.actors[actor]
                 if own and own.found then
-                    U, W, viewportX = base * .65, hud.w * .5, (pane - 1) * hud.w * .5
+                    U, W, viewportX = min(base * .65, hud.w / 2600), hud.w * .5, (pane - 1) * hud.w * .5
                     local f = setmetatable(own, { __index = game.fighters[pane] })
                     if not drawCombo then f.hud_hits, f.hud_damage = 0, -1 end
-                    draw_side(hud, pane, pane == 2, f, anim[pane], now)
+                    draw_side(hud, pane, pane == 2, f, anim[pane], now,nil,tag.own_health_display)
+                    draw_enemies(hud, tag, own, tag.targets and tag.targets[pane], pane, pane ~= 2, now)
                     -- Ally widgets follow the native per-viewport world anchors.
                 end
             end
             U, W, viewportX = base, hud.w, 0
             local scale=(hud.h/448)*.16/.58
-            for paneIndex,pane in ipairs(tag.floating_allies or {}) do
+            for paneIndex,pane in ipairs(tag.show_allied_hp and tag.floating_allies or {}) do
                 for _,anchor in ipairs(pane) do
                     local ally=tag.actors[anchor.actor]
                     if ally and ally.found and not ally.absorbed and (ally.hp or 0)>0 then
                         viewportX=anchor.x*hud.w-407*.16*(hud.h/448)*.5
                         hud.actor_anchor(paneIndex,anchor.actor,anchor.x*hud.w,anchor.y*hud.h)
-                        draw_movable(hud,"tag_allies",paneIndex,draw_tag_ally,ally,anchor.y*hud.h,scale,false,true)
+                        draw_movable(hud,"tag_allies",paneIndex,draw_tag_ally,ally,anchor.y*hud.h,scale,false,true,tag.allied_health_display)
                         hud.unanchor()
                     end
                 end
@@ -597,11 +635,19 @@ return {
                 -- Retain native hit/status notifications for the viewed fighter.
                 local f=setmetatable(own,{__index=game.fighters[1]})
                 if not drawCombo then f.hud_hits,f.hud_damage=0,-1 end
-                draw_side(hud,1,false,f,anim[1],now)
+                U = min(U, W/1300)
+                draw_side(hud,1,false,f,anim[1],now,nil,tag.own_health_display)
+                draw_enemies(hud,tag,own,tag.target,1,true,now)
                 local allies={}
-                for _,a in ipairs(tag.actors) do if a.actor~=tag.view and a.team==0 and a.found and not a.absorbed then allies[#allies+1]=a end end
+                if tag.show_allied_hp then
+                    for _,a in ipairs(tag.actors) do
+                        if a.actor~=tag.view and a.team==own.team and a.found and not a.absorbed then
+                            allies[#allies+1]=a
+                        end
+                    end
+                end
                 for i,a in ipairs(allies) do
-                    draw_movable(hud,"tag_allies",1,draw_tag_ally,a,hud.h-(#allies-i+1)*104*U,U)
+                    draw_movable(hud,"tag_allies",1,draw_tag_ally,a,hud.h-(#allies-i+1)*104*U,U,false,false,tag.allied_health_display)
                 end
             end
             -- The shared native Tag layer owns its radar, target and corner timer.

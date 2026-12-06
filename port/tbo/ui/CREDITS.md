@@ -1,5 +1,9 @@
 # Tenkaichi Budokai Online interface credits
 
+The Ranked card artwork was supplied by the project maintainer. The in-game
+atlas preserves the animation frames of the supplied Gold, Diamond and
+Kacchin Steel cards.
+
 These assets are stored here in the source tree and in `tbo/ui/` in release
 packages.
 
@@ -25,3 +29,5 @@ python3 port/tools/tbo_sizes.py
 
 The tool updates `include/menu/tbo_sizes.h`, which the screens use to lay out
 the artwork.
+
+- **Country flags** (`profile_flags.png`): public domain images from [Flagpedia.net](https://flagpedia.net/download/icons), bundled as one texture.

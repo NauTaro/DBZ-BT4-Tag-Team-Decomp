@@ -582,22 +582,32 @@ char *Mx_Tail(char *s, f32 cap, f32 width) {
  * 10 L2 R2, 11 ENTER, 12 ESC, 13 SELECT, 14 L1 R1, 15 the D-pad, 16 the right stick, 17 R3. */
 static char *sMxKey[] = {"R2", "L2", "START", "R1", "L1", "L2 R2", "ENTER", "ESC", "SELECT", "L1 R1", "", "R STICK", "R3", "L3"};
 
-static s32 Mx_ButtonPic(s32 kind) {
-    switch (kind) {
-    case 1:
-        return TBO_BTN_SQUARE;
-    case 2:
-        return TBO_BTN_TRIANGLE;
-    case 3:
-        return TBO_BTN_LEFTRIGHT;
-    case 4:
-        return TBO_BTN_CIRCLE;
+static char *Mx_KeyLabel(s32 kind) {
+#ifdef PORT
+    extern s32 PortInput_XboxGlyphs(s32 player);
+    if (PortInput_XboxGlyphs(0)) {
+        switch (kind) {
+        case 5: return "RT";
+        case 6: return "LT";
+        case 7: return "MENU";
+        case 8: return "RB";
+        case 9: return "LB";
+        case 13: return "VIEW";
+        case 17: return "RS";
+        case 18: return "LS";
+        }
     }
-    return TBO_BTN_CROSS;
+#endif
+    return sMxKey[kind - 5];
+}
+
+static s32 Mx_ButtonPic(s32 kind) {
+    extern s32 Ps_ButtonPic(s32 kind);
+    return Ps_ButtonPic(kind);
 }
 
 static f32 Mx_KeyW(s32 kind, f32 h) {
-    char *s = sMxKey[kind - 5];
+    char *s = Mx_KeyLabel(kind);
     f32 w = Mx_TextW(s, h * 0.42f) + Mx_LenX(h * 0.5f);
 
     return w < Mx_LenX(h * 1.2f) ? Mx_LenX(h * 1.2f) : w;
@@ -649,10 +659,10 @@ void Mx_Button(s32 kind, f32 x0, f32 cy, f32 h) {
     } else if (kind == 10 || kind == 14) {
         f32 w0 = Mx_KeyW(kind == 10 ? 6 : 9, h);
 
-        Mx_KeyCap(sMxKey[(kind == 10 ? 6 : 9) - 5], x0, cy, w0, h);
-        Mx_KeyCap(sMxKey[(kind == 10 ? 5 : 8) - 5], x0 + w0 + Mx_LenX(h * 0.15f), cy, Mx_KeyW(kind == 10 ? 5 : 8, h), h);
+        Mx_KeyCap(Mx_KeyLabel(kind == 10 ? 6 : 9), x0, cy, w0, h);
+        Mx_KeyCap(Mx_KeyLabel(kind == 10 ? 5 : 8), x0 + w0 + Mx_LenX(h * 0.15f), cy, Mx_KeyW(kind == 10 ? 5 : 8, h), h);
     } else if ((kind >= 5 && kind <= 13) || kind == 16 || kind == 17 || kind == 18) {
-        Mx_KeyCap(sMxKey[kind - 5], x0, cy, Mx_KeyW(kind, h), h);
+        Mx_KeyCap(Mx_KeyLabel(kind), x0, cy, Mx_KeyW(kind, h), h);
     } else {
         Mx_Fit(Mx_ButtonPic(kind), x0 + Mx_LenX(h * 0.5f), cy, h, 0x80);
     }
@@ -964,8 +974,8 @@ void Mx_Pips(f32 x0, f32 cy, s32 n, s32 max, f32 size) {
 /* ---------------------------------------------------------------------------------------------- faces
  * The face of any fighter for the lists: the picture the battle gauge shows (file 8 + character * 2), read the first
  * time it is asked for and kept until the manager closes (Mx_FreeFaces). Mods: their chip when they have one. */
-static MmRes *sMxFace[MM_CHARA_COUNT];
-static u8 sMxFaceTried[MM_CHARA_COUNT];
+static MmRes *sMxFace[MM_CHARA_LIMIT];
+static u8 sMxFaceTried[MM_CHARA_LIMIT];
 
 /* The character select's own faces (the miniatures of its grids): the chip pack of its screen (the menu archive,
    file 0x1C1, section 2; in it section 45, a picture per character id + 1), copied out once when the manager
@@ -1050,7 +1060,7 @@ static MmTex *Mx_ChipTex(s32 chara) {
 void Mx_FreeFaces(void) {
     s32 i;
 
-    for (i = 0; i < MM_CHARA_COUNT; i++) {
+    for (i = 0; i < MM_CHARA_LIMIT; i++) {
         if (sMxFace[i] != NULL) {
             Heap_Free(sMxFace[i]);
             sMxFace[i] = NULL;
@@ -1059,15 +1069,43 @@ void Mx_FreeFaces(void) {
     }
 }
 
+/* Validate on-disk word offsets before relocating the texture table. */
+static int Mx_PortraitValid(const void *data, u32 size) {
+    const u32 *header = data;
+    u32 table, i;
+    if (size < sizeof(MmRes) || header[0] == 0 ||
+        header[1] < (sizeof(MmRes) + 3) / 4 || header[1] > size / 4)
+        return 0;
+    table = header[1] * 4;
+    if (header[0] > (size - table) / sizeof(MmTex)) return 0;
+    for (i = 0; i < header[0]; ++i) {
+        const u32 *entry = (const u32 *)((const u8 *)data + table + i * sizeof(MmTex));
+        u32 j;
+        for (j = 0; j < 2; ++j) {
+            if (entry[j] && (entry[j] > size / 4 || entry[j + 2] > size - entry[j] * 4))
+                return 0;
+        }
+    }
+    return 1;
+}
+
 static MmTex *Mx_FaceTex(s32 chara) {
-    if (chara < 0 || chara >= MM_CHARA_COUNT) {
+    if (chara < 0 || chara >= MM_CHARA_LIMIT) {
         return NULL;
     }
     if (!sMxFaceTried[chara]) {
         MmRes *res;
 
         sMxFaceTried[chara] = 1;
-        res = File_LoadSync(8 + chara * 2, NULL, 0);
+        extern s32 File_GetSize(s32 id);
+        extern s32 Port_SkinFile(s32 chara, s32 code, s32 kind, s32 variant);
+        s32 id = Port_SkinFile(chara, 0, 11, 0);
+        s32 size = id >= 0 ? File_GetSize(id) : 0;
+        res = size > 0 ? File_LoadSync(id, NULL, 0) : NULL;
+        if (res != NULL && !Mx_PortraitValid(res, (u32)size)) {
+            Heap_Free(res);
+            res = NULL;
+        }
         if (res != NULL) {
             Res_RelocateOffsets((void *)&res, (u8 *)res, (void *)res);
             sMxFace[chara] = res;

@@ -628,7 +628,10 @@ void EftShotTechMgr_Init(EftKTask *task, EftKSrc *src) {
         extern void *Bt4Balance_TechCamera(s32 chara, s32 slot);
         extern s32 BtlCharApi_GetChara(s32 objId);
         s32 *pack = BtlScene_GetCharPackEntry(src->chr, 8);
-        mgr->packs[i] = Bt4Balance_TechCamera(BtlCharApi_GetChara(src->objId), i);
+        extern void *Bt4Volley_TechCamera(s32, s32);
+        mgr->packs[i] = Bt4Volley_TechCamera(src->chr, i);
+        if (mgr->packs[i] == NULL)
+            mgr->packs[i] = Bt4Balance_TechCamera(BtlCharApi_GetChara(src->objId), i);
         if (mgr->packs[i] == NULL && pack != NULL && pack[i + 2] != pack[i + 1]) {
             mgr->packs[i] = BtlScene_GetPackEntry(pack, i + 1);
         }
@@ -2024,7 +2027,7 @@ extern void EftTechEvt_RequestStop(s32 objId);
 #define EftRushShot_AddHitRecord ((void (*)(EftTask *task))EftRushShot_AddHitRecord)
 #define EftRushShot_CreateModels ((void (*)(EftTask *task))EftRushShot_CreateModels)
 #define EftRushShot_UpdateModels ((void (*)(EftTask *task))EftRushShot_UpdateModels)
-extern void EftFlash_Start(EftFlashArg *arg);
+extern void EftFlash_StartOwned(EftFlashArg *arg);
 extern void *EftStreak_Start(s32 objId, s32 kind, s32 arg2, f32 angle);
 extern void EftDelaySe_Start(s32 objId, EftSparkTbl *tbl, s32 count);
 extern void EftObj_Destroy(s32 handle);
@@ -2152,7 +2155,7 @@ void EftRushShot_UpdateFlash(EftTask *task) {
 
     if (!(arg->def->flags & 0x400000) && EftShot_TestBits(opp, 0x40)) {
         flash = (EftFlashArg){ { 255.0f, 255.0f, 255.0f, 255.0f }, 0.5f, 0, 1.0f, arg->objId, 0 };
-        EftFlash_Start(&flash);
+        EftFlash_StartOwned(&flash);
     }
 }
 

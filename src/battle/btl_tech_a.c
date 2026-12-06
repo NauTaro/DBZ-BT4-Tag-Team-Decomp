@@ -705,6 +705,19 @@ static inline BtlTechAtkAction *BtlAtk_GetActionRow(s32 n) {
     }                       \
     return c
 
+s32 BtlAtk_GetSmashLevel(BtlTechChr *chr) {
+    const s32 action = BtlAct_GetCurrent(chr);
+    if (action < 0x47 || action > 0x52)
+        return 0;
+    if (action >= 0x4D || chr->charge >= BTL_ATK_CHARGE_FULL)
+        return 3;
+    return chr->charge >= BTL_ATK_CHARGE_MID ? 2 : 1;
+}
+
+s32 BtlAtk_IsFollowupSmash(BtlTechChr *chr) {
+    return BtlAtk_GetSmashLevel(chr) >= 2;
+}
+
 /* The id of the attack record the fighter's current action / animation uses, -1 when it is not attacking. */
 s32 BtlAtk_GetId(BtlTechChr *chr) {
     BtlTechObj *obj = BtlChar_GetObj(chr);
@@ -929,7 +942,7 @@ BtlAtkRecord *BtlAtk_GetRecord(BtlTechChr *chr, s32 *id) {
     if (id != NULL) {
         *id = n;
     }
-    return &BtlChar_GetObj(chr)->atk[n];
+    return BtlAtk_GetRecordOf(chr, n);
 }
 
 /* Record `id` of the fighter's character. */
@@ -937,7 +950,15 @@ BtlAtkRecord *BtlAtk_GetRecordOf(BtlTechChr *chr, u32 id) {
     if (id >= BTL_ATK_COUNT) {
         id = 0;
     }
-    return &BtlChar_GetObj(chr)->atk[id];
+    BtlTechObj *obj = BtlChar_GetObj(chr);
+#ifdef PORT
+    if (id == 0x55 || id == 0x56) {
+        extern void *PortWarrior_GrabRecord(void *obj, u32 id);
+        BtlAtkRecord *grab = PortWarrior_GrabRecord(obj, id);
+        if (grab != NULL) return grab;
+    }
+#endif
+    return &obj->atk[id];
 }
 
 /* Damage changes by ability: ids 0..9 +10% (4) / -10% (5); ids 0x13..0x21 +10% (6) / -10% (7); ids 0x55, 0x56
@@ -990,7 +1011,11 @@ s32 BtlAtk_GetDamage(BtlTechChr *chr) {
     val = val * BtlStat_GetMeleeDamageScale(chr);
     const Bt4BalanceRule *balance = Bt4Balance_Rule(BtlChar_GetObj(chr)->chara);
     s32 melee = balance->melee;
-    if ((balance->classFlags & BT4_BALANCE_GIANT) && (id == 0x55 || id == 0x56)) melee = 100;
+    if (id == 0x55 || id == 0x56) {
+        /* A dedicated throw modifier is applied in BtlAct_Throw. */
+        if (balance->throwPercent && Bt4Balance_UsesWheeloThrowFix()) melee = 0;
+        else if (balance->classFlags & BT4_BALANCE_GIANT) melee = 100;
+    }
     val = val * (100 + melee) / 100;
     val = BtlAtk_ApplyAbilities(chr, val, id);
     switch (BtlAct_GetCurrent(chr)) {

@@ -15,6 +15,9 @@ static u8 sTagOnlinePads[10][18];
 static Pad sTagCommandPads[10];
 static u32 sTagCommandHeld[10];
 static u32 sTagConsumed[10];
+static s32 TagOnline_InputActor(s32 actor);
+static u8 sTagWheelTargetConsumed[10];
+void TagBattle_ConsumeWheelTarget(s32 actor){if(actor>=0&&actor<10)sTagWheelTargetConsumed[TagOnline_InputActor(actor)]=1;}
 static u32 sTagSourceHeld[10],sTagSourcePressed[10];
 u32 TagBattle_SourcePressed(s32 actor){return actor>=0&&actor<10?sTagSourcePressed[actor]:0;}
 static s32 TagOnline_InputActor(s32 actor){
@@ -37,17 +40,26 @@ void TagBattle_ConsumeCommand(s32 actor,u32 rawMask){
     if(rawMask&PAD_R3)mask|=BTLB_R3|BTLB_L3R3;
     if(rawMask&PAD_SELECT)mask|=BTLB_SELECT;
     if(rawMask&PAD_CROSS)mask|=BTLB_DASH|BTLB_CROSS;
+    if(rawMask&PAD_CIRCLE)mask|=BTLB_CIRCLE|BTLB_GUARD;
+    if(rawMask&PAD_UP)mask|=BTLB_UP;if(rawMask&PAD_DOWN)mask|=BTLB_DOWN;
+    if(rawMask&PAD_LEFT)mask|=BTLB_LEFT;if(rawMask&PAD_RIGHT)mask|=BTLB_RIGHT;
     sTagConsumed[TagOnline_InputActor(actor)]|=mask;
 }
 static void TagOnline_CommandPads(void){
     for(s32 i=0;i<10;++i){
         const u8 v=sTagOnlinePads[i][17];Pad *p=&sTagCommandPads[i];
         u32 buttons;memcpy(&buttons,sTagOnlinePads[i],4);sTagSourcePressed[i]=buttons&~sTagSourceHeld[i];sTagSourceHeld[i]=buttons;
-        u32 held=(v&1?PAD_R3:0)|(v&2?PAD_L2:0)|(v&4?PAD_SELECT:0)|(v&8?PAD_CROSS:0)|(v&16?PAD_L3:0);
+        u32 raw;memcpy(&raw,sTagOnlinePads[i]+11,4);
+        u32 held=(raw&(PAD_UP|PAD_DOWN|PAD_LEFT|PAD_RIGHT|PAD_CIRCLE))|(v&1?PAD_R3:0)|(v&2?PAD_L2:0)|(v&4?PAD_SELECT:0)|(v&8?PAD_CROSS:0)|(v&16?PAD_L3:0);
         memset(p,0,sizeof(*p));p->held=held;p->pressed=held&~sTagCommandHeld[i];p->repeat=p->pressed;
         p->gameHeld=(v&1?PADG_R3:0)|(v&2?PADG_L2:0)|(v&4?PADG_SELECT:0)|(v&8?PADG_CROSS:0)|(v&16?PADG_L3:0);
         p->gamePressed=(p->pressed&PAD_R3?PADG_R3:0)|(p->pressed&PAD_L2?PADG_L2:0)|(p->pressed&PAD_SELECT?PADG_SELECT:0)|(p->pressed&PAD_CROSS?PADG_CROSS:0)|(p->pressed&PAD_L3?PADG_L3:0);
-        p->gameRepeat=p->gamePressed;sTagCommandHeld[i]=held;sTagConsumed[i]=0;
+        p->gameHeld|=(held&PAD_UP?PADG_UP:0)|(held&PAD_DOWN?PADG_DOWN:0)|(held&PAD_LEFT?PADG_LEFT:0)|(held&PAD_RIGHT?PADG_RIGHT:0)|(held&PAD_CIRCLE?PADG_CIRCLE:0);
+        p->gamePressed|=(p->pressed&PAD_UP?PADG_UP:0)|(p->pressed&PAD_DOWN?PADG_DOWN:0)|(p->pressed&PAD_LEFT?PADG_LEFT:0)|(p->pressed&PAD_RIGHT?PADG_RIGHT:0)|(p->pressed&PAD_CIRCLE?PADG_CIRCLE:0);
+        p->data[17]=sTagOnlinePads[i][6]&0x40;
+        p->gameRepeat=p->gamePressed;sTagCommandHeld[i]=held;sTagConsumed[i]=0;sTagWheelTargetConsumed[i]=0;
+        {extern f32 BtlInput_ByteToStick(u8);p->left[0]=BtlInput_ByteToStick(sTagOnlinePads[i][4]);p->left[1]=BtlInput_ByteToStick(sTagOnlinePads[i][5]);
+         p->right[0]=BtlInput_ByteToStick(sTagOnlinePads[i][15]^127);p->right[1]=BtlInput_ByteToStick(sTagOnlinePads[i][16]^127);}
     }
 }
 static u32 sTagOnlineFrame;
@@ -73,7 +85,12 @@ s32 TagBattle_Network(void){return TagBattle_Active()&&Port_TagNetwork();}
 u8 *TagBattle_NetPad(s32 actor){
     static u8 sampled[10][18];s32 source=TagOnline_InputActor(actor);if(actor<0||actor>=10)actor=0;
     memcpy(sampled[actor],sTagOnlinePads[source],18);u32 buttons;memcpy(&buttons,sampled[actor],4);
-    buttons&=~sTagConsumed[source];memcpy(sampled[actor],&buttons,4);return sampled[actor];
+    buttons&=~sTagConsumed[source];
+    if(sTagWheelTargetConsumed[source]){
+        sampled[actor][6]&=~1;
+        if(((sampled[actor][6]>>4)&3)==1)sampled[actor][6]&=~14;
+    }
+    memcpy(sampled[actor],&buttons,4);return sampled[actor];
 }
 s32 TagBattle_NetCameraDistance(s32 actor){
     if(actor<0||actor>=10)return 0;
@@ -207,13 +224,19 @@ static s32 TagOnline_Tick(void){
         /* Input is mapped on its owner's machine; another player's key config
          * cannot reinterpret it. Commands/double taps use shared fighter state. */
         memcpy(packet,&buttons,4);packet[4]=BtlInput_StickToByte(pad->left[0]);packet[5]=BtlInput_StickToByte(pad->left[1]);
-        packet[6]=(sTagOnlinePressed&PAD_L3)!=0;
+        /* Zero-filled synthetic frames encode a centered right stick. */
+        {extern void BtlModern45_Right(const Pad *,f32 *,f32 *);f32 x,y;
+         BtlModern45_Right(pad,&x,&y);
+         packet[15]=BtlInput_StickToByte(x)^127;packet[16]=BtlInput_StickToByte(y)^127;}
+        packet[6]=(((pad->pressed|sTagOnlinePressed)&PAD_L3)&&((pad->data[17]>>4)&3)==2)?1:0; /* Owner opt-in; contextual wheel/chord gating remains in shared simulation. */
         if(pad->data[17]&0x80)packet[6]|=(pad->data[17]&7)<<1;
         packet[6]|=pad->data[17]&0x30;
+        if(Port_Setting("tag_classic_forms",0))packet[6]|=0x40;
         packet[7]=pad->status==0||pad->status==1?pad->status:2;
         packet[8]=sequence!=3 && (sTagOnlinePressed&PAD_START)?1:0;
         packet[BTL_EMOTE_PAD_BYTE]=pad->data[BTL_EMOTE_PAD_BYTE];
         {u32 raw=pad->held|sTagOnlinePressed;
+            memcpy(packet+11,&raw,4);
             packet[17]=(raw&PAD_R3?1:0)|(raw&PAD_L2?2:0)|(raw&PAD_SELECT?4:0)|(raw&PAD_CROSS?8:0)|(raw&PAD_L3?16:0);}
         if (pad->data[BTL_EMOTE_PAD_FLAGS] & BTL_EMOTE_PAD_VARIANT)
             packet[BTL_EMOTE_PAD_FLAGS] |= BTL_EMOTE_TAG_VARIANT;
@@ -227,12 +250,58 @@ static s32 TagOnline_Tick(void){
             memcpy(packet,&held,4);packet[6]=n%150==0;packet[7]=0;
         }
         if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_COOP_TEST")){
-            s32 mode=atoi(getenv("BT4_TAG_COOP_TEST"));if(mode==4)mode=2;u32 n=sTagOnlineFrame,held=0;packet[4]=packet[5]=127;packet[6]=packet[8]=packet[17]=0;
+            s32 mode=atoi(getenv("BT4_TAG_COOP_TEST"));if(mode==4)mode=2;u32 n=sTagOnlineFrame,held=0;packet[4]=packet[5]=127;packet[6]=packet[8]=packet[15]=packet[16]=packet[17]=0;
             if(mode==1){if(actor==0&&n>=600&&n<604){packet[17]=3;held=BTLB_CHARGE|BTLB_R3;}
                 if(actor==2&&n>=610&&n<614){packet[17]=1;held=BTLB_R3;}}
-            if(mode==2){if(actor==2&&n>=610&&n<614){packet[17]=1;held=BTLB_R3;}
+            if(mode==8&&actor==0&&((n>=520&&n<1450)||(n>=1512&&n<1558))&&n%8<2)
+                held=BTLB_BLAST|BTLB_BLAST2|BTLB_TRIANGLE;
+            if(mode==2){
+                /* Custom36: raw physical D-pad response travels the shared stream. */
+                if(getenv("BT4_RADIAL36_NET")&&actor==0){
+                    u32 open=getenv("BT4_RADIAL36_SLOW")?550:585;
+                    u32 select=getenv("BT4_RADIAL36_SLOW")?575:601;
+                    if(n>=open&&n<open+12){packet[17]=1;held=BTLB_R3;}
+                    if((n==605||n==607)&&getenv("BT4_DUP42")){u32 raw=PAD_UP;memcpy(packet+11,&raw,4);}
+                    if(n==select||n==603){
+                        extern s32 BtlParam_GetUnkBA(void*,s32,s32),BtlParam_GetUnkB1(void*,s32);
+                        s32 dir=-1;for(s32 d=0;d<3;d++)for(s32 j=0;j<4;j++)
+                            if(BtlParam_GetUnkB1(BtlChar_Get(0),d)==1&&BtlParam_GetUnkBA(BtlChar_Get(0),d,j)==Port_TagPlayerChara(2))dir=d;
+                        if(dir>=0){u32 raw=dir==0?PAD_LEFT:dir==1?PAD_UP:PAD_RIGHT;memcpy(packet+11,&raw,4);}
+                    }
+                }
+                if(getenv("BT4_CUSTOM35_COOP")&&actor==2&&n==610){
+                    const char*which=getenv("BT4_RADIAL36_NET");
+                    u32 raw=which&&which[0]=='d'?PAD_DOWN:which&&which[0]=='l'?PAD_LEFT:which&&which[0]=='r'?PAD_RIGHT:PAD_UP;
+                    if(which&&(which[0]=='d'||which[0]=='l')){raw=PAD_RIGHT;memcpy(packet+11,&raw,4);}
+                    else if(!which||which[0]!='t'){packet[17]=1;held=BTLB_R3;}
+                }
+                if(getenv("BT4_RADIAL36_NET")&&getenv("BT4_RADIAL36_NET")[0]=='c'&&actor==2&&n>=630&&n<665){packet[17]=1;held=BTLB_R3;}
+                if(!getenv("BT4_CUSTOM35_COOP")&&actor==2&&n>=610&&n<614){packet[17]=1;held=BTLB_R3;}
+                if(getenv("BT4_SWAP43")){
+                    if(actor==2&&n==609){u32 right=PAD_RIGHT;memcpy(packet+11,&right,4);}
+                    if(actor==2&&n==610){u32 left=PAD_LEFT;memcpy(packet+11,&left,4);packet[17]=0;held=0;}
+                    if(actor==2&&n==611){packet[17]=1;held=BTLB_R3;}
+                    if(actor==2&&n>=730&&n<930)packet[4]=225;
+                }else{
+                    const char *answer=getenv("BT4_RADIAL36_NET");
+                    if(actor==2&&n==611&&answer&&(answer[0]=='d'||answer[0]=='l')){packet[17]=1;held=BTLB_R3;}
+                }
+                if(getenv("BT4_MANUAL_HANDOFF_TEST")&&actor==0){
+                    if(n==1058||(n>=1080&&n<1102)){packet[17]=1;held=BTLB_R3;}
+                    if(n==1068){u32 raw=PAD_CIRCLE;memcpy(packet+11,&raw,4);}
+                }
+                if(getenv("BT4_MANUAL_HANDOFF_TEST")&&actor==2&&n>=1135&&n<1157){packet[17]=1;held=BTLB_R3;}
+                if(getenv("BT4_HANDOFF56")){
+                    if(actor==2&&((n>=1025&&n<1049)||(n>=1058&&n<1082))){packet[17]=1;held=BTLB_R3;}
+                    if(actor==0&&n==1051){u32 raw=PAD_RIGHT;memcpy(packet+11,&raw,4);}
+                    if(actor==0&&n==1054){packet[17]=1;held=BTLB_R3;}
+                }
+                if(getenv("BT4_SPLIT47")){
+                    if(actor==0&&(n>=1130&&n<1149)){packet[17]=17;held=BTLB_R3|BTLB_L3R3;}
+                    if(actor==2&&n==1153){packet[17]=1;held=BTLB_R3;}
+                }
                 if(n>=1000&&n<1004)held=BTLB_RUSH|BTLB_BLAST|BTLB_CIRCLE;
-                if(n>=1050&&n<1054){packet[17]=17;held=BTLB_R3|BTLB_L3R3;}}
+                if(!getenv("BT4_HANDOFF56")&&n>=1050&&n<1054){packet[17]=17;held=BTLB_R3|BTLB_L3R3;}}
             if(mode==5&&actor==0){
                 if(n==600){packet[17]=4;held=BTLB_SELECT;}
                 if(n==620){packet[6]=1;packet[17]=16;}
@@ -243,6 +312,19 @@ static s32 TagOnline_Tick(void){
                 if(n==705){packet[6]=1;packet[17]=17;held=BTLB_R3|BTLB_L3R3;}
             }
             memcpy(packet,&held,4);
+        }
+        if (getenv("BT4_RENDER_TEST") && getenv("BT4_ASSAULT_ONLINE_TEST")) {
+            memset(packet,0,sizeof(packet));
+            packet[4]=packet[5]=127;
+            const s32 volley = getenv("BT4_VOLLEY_ONLINE_TEST") != NULL;
+            const s32 inputAt = volley ? 650 : 550;
+            if ((actor==0 && sTagOnlineFrame==inputAt)||(actor==1 && sTagOnlineFrame==inputAt+200)) {
+                const u32 held=BTLB_RUSH|BTLB_ANY_FACE|BTLB_SQUARE|(volley?BTLB_CHARGE:BTLB_DASH);
+                const u32 raw=PAD_SQUARE|(volley?PAD_L2:PAD_CROSS);
+                memcpy(packet,&held,4);
+                memcpy(packet+11,&raw,4);
+                packet[17]=8;
+            }
         }
         /* Transport adds the owner's camera distance in byte 10. Other
          * reserved bytes stay zero; Dev and Test use the same online rules. */
@@ -373,6 +455,11 @@ static void TagOnline_Trace(void){
             words[7]=TagBattle_Team(i);words[8]=BtlCharApi_GetChara(i);words[9]=BtlCharApi_GetCostume(i);
             Port_TagHashActor(i,words[0],words[1],words[2],words[3],words[4],words[5],words[6],words[7],words[8],words[9]);
             for(k=0;k<10;++k){hash^=words[k];hash*=16777619u;}}
+        {extern u32 TagFusion_StateHash(u32);hash=TagFusion_StateHash(hash);}
+        {extern u32 BtlMember_SelfDestructHash(u32);hash=BtlMember_SelfDestructHash(hash);}
+        {extern u32 TagBattle_HealthRuleHash(u32);hash=TagBattle_HealthRuleHash(hash);}
+        {extern u32 TagAirCombo_Hash(u32),BtlAssault_Hash(u32);hash=BtlAssault_Hash(TagAirCombo_Hash(hash));}
+        {extern u32 BtlAct_DirectedVanishLaunchHash(u32);hash=BtlAct_DirectedVanishLaunchHash(hash);}
         Port_TagHash(sTagOnlineFrame,hash);
         if(!getenv("BT4_RENDER_TEST")||!getenv("BT4_TAG_ONLINE_TEST"))return;
         fprintf(stderr,"tag online frame=%u hash=%08X actors=%d seat=%d hp0=%d hp1=%d char0=%d char1=%d\n",sTagOnlineFrame,hash,count,Port_TagSeat(),BtlCharApi_GetHp(0),BtlCharApi_GetHp(1),BtlCharApi_GetChara(0),BtlCharApi_GetChara(1));fflush(stderr);

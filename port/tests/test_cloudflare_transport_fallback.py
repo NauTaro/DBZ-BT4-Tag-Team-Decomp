@@ -29,7 +29,7 @@ class TransportFallbackTests(unittest.TestCase):
 using Sj=nlohmann::json;using Uint64=uint64_t;
 #define BT4_CANONICAL_VERSION "0.1.39.6-R1.5"
 struct Job{int consumer=4;unsigned serial=1;std::string op="nickname_get";Sj args=Sj::object();unsigned session=0;Uint64 notBefore=0,expires=0;};
-struct State{std::mutex lock;bool quit=false;unsigned realtime=0,consumers=1u<<4;std::deque<Job> jobs;std::array<unsigned,6> sessions={};std::array<std::deque<std::string>,6> events;std::string roomGeneration,banReason;bool banned=false;int oauthStatus=0;std::deque<std::string> releasedGenerations;int status=0;void *wake=nullptr;}state;
+struct State{std::mutex lock;bool quit=false;unsigned realtime=0,consumers=1u<<4;std::deque<Job> jobs;std::array<unsigned,6> sessions={};std::array<std::deque<std::string>,6> events;std::string roomGeneration,banReason;bool banned=false;int accountStatus=0;unsigned accountGeneration=0;std::deque<std::string> releasedGenerations;int status=0;void *wake=nullptr;}state;
 struct Identity{std::string access="cached";Uint64 renewAt=840000;};static std::array<Identity,3> identities;
 static Uint64 clockNow=0,rateUntil=0;static int sockets=0,authCalls=0,replies=0,mode=0;static bool forced=false;
 static const char *cloudUrl="https://fixture.invalid",*cloudHost="fixture.invalid";
@@ -54,7 +54,7 @@ static void SDL_WaitSemaphoreTimeout(void*,int){
 }
 static void wake(void*){}
 struct OnlineBrowserLogin {};
-static int cloudOAuthTick(OnlineBrowserLogin &, Uint64){return 0;}
+static int cloudAccountTick(){return 0;}
 static void cloudRecordBan(const Sj &){}
 constexpr int BT4_ONLINE_LOGIN_DONE=1;
 static std::string str(const Sj &j,const char *k){auto i=j.find(k);return i!=j.end()&&i->is_string()?i->get<std::string>():std::string();}

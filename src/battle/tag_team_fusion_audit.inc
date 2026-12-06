@@ -3,7 +3,7 @@ static s32 sFusionTestTick,sFusionTestFailed,sFusionTestStarted,sFusionTestPlaya
 static s32 sFusionTestCase,sFusionTestAt,sFusionTestSaved,sFusionTestInjected,sFusionTestClash,sFusionTestPeer=-1;
 static s32 sFusionTestPad,sFusionTestPeerPad,sFusionTestChara,sFusionTestPeerChara;
 static s32 sCpuTestActor=-1,sCpuTestAlly=-1,sCpuTestInvites,sCpuTestPausing,sCpuTestCaptured;
-static s32 fusion_test_on(void){return getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_FUSION_TEST")&&BtlSeq_IsFighting();}
+static s32 fusion_test_on(void){return !getenv("BT4_CUSTOM35_ENGINE")&&getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_FUSION_TEST")&&BtlSeq_IsFighting();}
 static s32 fusion_test_allows_cpu(void){
     if(!getenv("BT4_RENDER_TEST"))return 1;
     if(getenv("BT4_TAG_FUSION_TEST"))return sFusionTestCase>=30;
@@ -54,9 +54,15 @@ static void fusion_test_cpu_pads(void){
         extern u32 BtlInput_GetKeyMask(BtlMgrChr *,s32);
         gPad[0].held=BtlInput_GetKeyMask(BtlChar_Get(sCpuTestActor),0);
     }
-    if(!sCpuTestCaptured && sCpuTestActor>=0 && sFusionTestTick==sFusionTestAt+7 && sFusionTestCase==31){
+    if(!sCpuTestCaptured && sCpuTestActor>=0 && sFusionTestTick==sFusionTestAt+7 && (sFusionTestCase==31||sFusionTestCase==33)){
         extern void Port_TagUiCapture(s32);
         Port_TagUiCapture(171);sCpuTestCaptured=1;
+    }
+    if(sFusionTestCase==33&&sCpuTestCaptured&&sFusionTestTick==sFusionTestAt+25){
+        s32 from,result,ticks;
+        fusion_check("cpu_invite_still_visible_to_human",BtlModern36_Request(0,&from,&result,&ticks)&&from==sCpuTestActor);
+        fprintf(stderr,"tag fusion result: %s\n",sFusionTestFailed?"FAIL":"PASS");
+        exit(sFusionTestFailed?2:0);
     }
     if(sFusionTestTick==1100){
         if(sFusionTestCase==31){
@@ -156,8 +162,13 @@ static void fusion_test_pads(void){
     }
 }
 void TagFusion_TestInput(void){
-    s32 i;if(!fusion_test_on())return;
+    s32 i;
     extern void BtlCharApi_SetInjectedInput(s32,u32,f32,f32);
+    if(getenv("BT4_RENDER_TEST")&&getenv("BT4_CUSTOM35_ENGINE")){
+        for(i=0;i<TagBattle_Count();++i)if(BattleSide_GetControl(i)!=0)BtlCharApi_SetInjectedInput(BattleSide_GetObjId(i),0,0,0);
+        return; /* Explicit assisted quiet-arena mechanics test, never autonomous CPU proof. */
+    }
+    if(!fusion_test_on())return;
     for(i=0;i<TagBattle_Count();++i)if(BattleSide_GetControl(i)!=0)BtlCharApi_SetInjectedInput(BattleSide_GetObjId(i),0,0,0);
     if(atoi(getenv("BT4_TAG_FUSION_TEST"))==28&&sFusionTestTick==50){
         /* Exercise the other genuine random branch with a known native RNG
@@ -169,6 +180,7 @@ static void fusion_test_cpu_after(void){
     for(s32 actor=0;actor<TagBattle_Count();++actor){
         TagFusionSlot *s=&sFusion[actor];
         if(s->state!=F_INVITE || s->index<0 || s->ticks!=F_INVITE_TICKS)continue;
+        if(sFusionTestCase==33&&sCpuTestActor>=0)continue;
         if(sFusionTestCase==32 ? TagBattle_Team(actor)!=0 : s->peer!=0)continue;
         const s32 previous=sCpuTestInvites?sFusionTestAt:0;
         sCpuTestActor=actor;
@@ -217,7 +229,12 @@ static void fusion_test_after(void){
     if(!sFusionTestPlayable&&sFusion[0].state==F_FUSED){
         BtlMgrChr *c=BtlChar_Get(0);BtlMgrGauge *g=&BtlMember_GetActive(c)->gauge;
         s32 scale=sFusionTestCase==10?100:1;
-        sFusionTestPlayable=1;sFusionTestAt=sFusionTestTick;fusion_check("no_free_heal",g->health==60000*scale&&g->healthMax==100000*scale);
+        sFusionTestPlayable=1;sFusionTestAt=sFusionTestTick;if(getenv("BT4_CUSTOM35_TEST")){
+            s32 expected=F32_AssignedMaximum(BtlMember_NativeMaximum(c,c->curMember),(double)sFusion[0].multiplierBase/sFusion[0].multiplierNative,sFusion[0].maxPreset);
+            fusion_check("custom35_native_fused_maximum",g->healthMax==expected);
+            fusion_check("custom35_dynamic_initial_health",g->health==sFusion[0].hp.initial);
+            fusion_check("custom35_requester_controls",sFusion[0].controller==0&&c->pad==0);
+        }else fusion_check("no_free_heal",g->health==60000*scale&&g->healthMax==100000*scale);
         fprintf(stderr,"tag fusion gauges: blast=%d expected_after_cost=%d ki=%d at_fusion=%d\n",g->blast,sFusion[0].blast,g->ki,sFusion[0].ki);
         fusion_check("native_fusion_cost_paid_once",g->blast>=sFusion[0].blast&&g->blast<=sFusion[0].blast+3000);
         fusion_check("no_ki_refill",g->ki<g->kiMax&&g->ki>=sFusion[0].ki&&g->ki<=sFusion[0].ki+10000);

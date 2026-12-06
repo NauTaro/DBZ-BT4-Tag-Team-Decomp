@@ -7,10 +7,11 @@
 #include "menu/port_screen.h"
 #include "menu/tbo_art.h"
 extern void TagBattle_ClearDraftItems(void),TagBattle_SetDraftItems(s32,s32,const u16 *);
+extern void TagBattle_SetFusionCustom(s32,const u16 [3][8]);
 extern void Port_TagPoll(void), Port_TagClose(void), Port_TagCommand(int command, int a, int b);
 extern int Port_TagPhase(void), Port_TagSeat(void), Port_TagTurn(void), Port_TagCapacity(void);
 extern int Port_TagDraftSeat(void), Port_TagCPU(int seat);
-extern int Port_TagDraftPending(void);
+extern int Port_TagDraftPending(void), Port_TagLocalWarrior(int chara, int costume);
 extern int Port_TagHumans(void), TagBattle_ConfigureLocal(void),Port_TagNetwork(void),Port_TagHost(void);
 extern void Port_TagArena(int,int,int);
 extern int Port_TagStage(void),Port_TagBgm(void);
@@ -63,7 +64,11 @@ static void TeamSel_TagSetRoster(void){
             for(cell=0;cell<gTeamSel->masterCount[team];++cell){TsCell *entry=&gTeamSel->cells[team][cell];
                 if(entry->id==chara&&chara!=TS_RANDOM&&chara!=TS_LOCKED&&chara!=TS_CUSTOM&&chara!=TS_EMPTY)valid=1;
                 for(form=0;form<entry->formCount&&form<7;++form)if(entry->form[form]==chara)valid=1;}
-            if(!valid||ChrTbl_WrapCostume(chara,&checked)<=0||checked!=costume){Port_TagClose();return;}
+            if (!Port_TagLocalWarrior(chara, costume) &&
+                (!valid || ChrTbl_WrapCostume(chara, &checked) <= 0 || checked != costume)) {
+                Port_TagClose();
+                return;
+            }
             side->member[n].chara=chara;side->member[n].color=costume;memset(&side->member[n].items,0,sizeof(TsItemSet));if(count<n+1)count=n+1;
         }
         if(side->memberCount!=count||changed){
@@ -229,15 +234,40 @@ static void TeamSel_TagCaption(s32 seat,s32 pending){
     extern int Port_MenusWide(void);
     f32 left;
     if(gTeamSel->flags&TEAMSEL_STAGE)return; /* native map/music UI owns this page */
+    extern int Port_TagShownDraftSeat(void),Port_TagDraftPicker(void);
+    s32 active=Port_TagShownDraftSeat(),picker=Port_TagDraftPicker();
+    if(active>=0)seat=active;
     Ps_PageSet();left=Port_MenusWide()?Ps_Left():0;
     Ps_Align(0);Ps_Panel(TBO_KIT_WINDOW,10+left,1,502-left,29,0x78);
-    Ps_Text(24+left,7,sTagTransition?"TAG TEAM | PREPARING STAGE SELECT":"TAG TEAM | CHARACTER SELECT",.56f,365-2*left,3);
+    {extern s32 Port_TagOfflineMode(void);s32 offline=Port_TagOfflineMode(),player=-1;
+     s32 cpu=offline==3||(Port_TagCPU(seat)&&!(offline==2&&seat==1));
+     if(!cpu){player=0;if(offline==2&&seat==1)player=1;
+       if(!offline){for(s32 j=0;j<seat;j++)if(!Port_TagCPU(j))++player;}}
+     Ps_SelectionOwner36(Port_TagTeam(seat),Port_TagTeamIndex(seat),player,
+       Port_TagNetwork()&&!cpu?Port_TagPlayerName(seat):"",left,512-left);
+    }
+    if(picker>=0&&Port_TagPlayerName(picker)[0]){
+        snprintf(line,sizeof(line),"Picking: %s",Port_TagPlayerName(picker));Ps_Align(2);
+        Ps_Text(491-left,6,line,.65f,145,0);Ps_Align(0);
+    }
     if(sTagTurnSeconds>0){
         sprintf(line,"%02d",sTagTurnSeconds);Ps_Align(2);
         Ps_Text(486-left,3,line,.95f,65,sTagTurnSeconds<=10?1:0);
         Ps_Rect(411-left,25,487-left,26,Ps_Rgba(23,50,60,0x80),Ps_Rgba(23,50,60,0x80));
         Ps_Rect(411-left,25,411-left+76.0f*sTagTurnSeconds/60,26,Ps_Rgba(255,213,91,0x80),Ps_Rgba(255,213,91,0x80));
         Ps_Align(0);
+    }
+    if(getenv("BT4_RENDER_TEST")&&getenv("BT4_RADIAL36_TEST")){
+        static s32 captured;if(++captured==45){extern void Port_TagUiCapture(s32);Port_TagUiCapture(38);}
+    }
+    if(getenv("BT4_RENDER_TEST")&&getenv("BT4_HEADER36_ALL")){
+        static s32 last=-1,frames;static u32 captured;
+        if(last!=seat){last=seat;frames=0;}
+        if(++frames==12&&seat>=0&&seat<10&&!(captured&(1u<<seat))){
+            extern void Port_TagUiCapture(s32);captured|=1u<<seat;Port_TagUiCapture(42+seat);
+            fprintf(stderr,"heading36 actual_selection team=%d slot=%d seat=%d cpu=%d name=%s\n",
+                Port_TagTeam(seat)+1,Port_TagTeamIndex(seat)+1,seat,Port_TagCPU(seat),Port_TagPlayerName(seat));
+        }
     }
     for(team=0;team<2;++team){
         turn=-1;for(n=0;n<Port_TagCapacity();++n)if(Port_TagTeam(n)==team&&!Port_TagConfirmed(n)){turn=n;break;}
@@ -267,10 +297,31 @@ s32 TeamSel_TagRun(s32 section){
     if(seat<0 || seat>=10 || Port_TagPhase()!=2)return 0;
     saved[0]=gTsProgress->team[0];saved[1]=gTsProgress->team[1];
     TagBattle_ClearDraftItems();
-    savedSave=Heap_Alloc(SAVE_SIZE,0x20,0,2);memcpy(savedSave,gSaveData,SAVE_SIZE);Save_UnlockAll(gSaveData);
+    savedSave=Heap_Alloc(SAVE_SIZE,0x20,0,2);
+    if (savedSave == NULL) { Port_TagClose(); return 0; }
+    memcpy(savedSave,gSaveData,SAVE_SIZE);Save_UnlockAll(gSaveData);
     memset(gTsProgress->team,0,sizeof(gTsProgress->team));
     for(i=0;i<5;++i){gTsProgress->team[0].member[i].chara=-1;gTsProgress->team[1].member[i].chara=-1;}
-    gTsProgress->players=TEAMSEL_PLAYERS_TWO;gTsProgress->battleType=1;TeamSel_Init(section);
+    gTsProgress->players=TEAMSEL_PLAYERS_TWO;gTsProgress->battleType=1;
+    TeamSel_InitRoster(section, Port_TagNetwork() || !Port_TagOfflineMode());
+    if (gTeamSel == NULL) {
+        gTsProgress->team[0]=saved[0];gTsProgress->team[1]=saved[1];
+        gTsProgress->players=oldPlayers;gTsProgress->battleType=oldType;
+        memcpy(gSaveData,savedSave,SAVE_SIZE);Heap_Free(savedSave);
+        Port_TagClose();
+        return 0;
+    }
+    if(!Port_TagNetwork()||Port_TagHost()){
+        s32 cell,form,limit=gTeamSel->masterCount[0];
+        if(limit>SAVE_CUSTOM_COUNT)limit=SAVE_CUSTOM_COUNT;
+        for(cell=0;cell<limit;++cell){
+            TsCell *entry=&gTeamSel->cells[0][cell];
+            for(form=0;form<entry->formCount&&form<7;++form)
+                TagBattle_SetFusionCustom(entry->form[form],savedSave->custom[cell].item);
+        }
+        for(cell=0;cell<limit;++cell)
+            TagBattle_SetFusionCustom(gTeamSel->cells[0][cell].id,savedSave->custom[cell].item);
+    }
     sTagDraftSeat=-1;sTagChoiceHistoryCount=0;
     sTagPage[0]=sTagPage[1]=-1;sTagSelectActive=1;sTagFacesHidden=sTagTransition=sTagTurnSeconds=0;TagSelectTest_Reset();
     sTagPublishedStage=sTagPublishedBgm=sTagAppliedStage=sTagAppliedBgm=-1;
@@ -330,8 +381,8 @@ s32 TeamSel_TagRun(s32 section){
             }
         }
         localTurn=ownTurn;canInput=ColorFade_IsInDone() && (gTeamSel->flash[0].flags&MFLASH_PAD);
-        if(ownTurn && canInput && lastSeat!=seat){lastSeat=seat;sTagTurnStarted=Port_TagMenuMillis();sTagTurnSeconds=(Port_TagOfflineMode()||simultaneous)?0:60;
-            if(getenv("BT4_RENDER_TEST"))fprintf(stderr,"tag select: turn seat=%d timeout=60000ms\n",seat);
+        if(ownTurn && canInput && lastSeat!=seat){lastSeat=seat;sTagTurnStarted=Port_TagMenuMillis();sTagTurnSeconds=0;
+            if(getenv("BT4_RENDER_TEST"))fprintf(stderr,"tag select: turn seat=%d manual confirmation; no selection timeout\n",seat);
         }
         if(!exit && canInput)TagSelectTest_Input(seat,ownTurn);
         if(!exit&&canInput&&undoPending>=0&&Port_TagConfirmed(undoPending)){
@@ -390,13 +441,6 @@ s32 TeamSel_TagRun(s32 section){
             Port_TagChoiceItems(m->chara,m->color,m->items.id);pending=1;
             TeamSel_TagRememberChoice(seat);
             if(getenv("BT4_RENDER_TEST"))fprintf(stderr,"tag draft: native confirmation seat=%d chara=%d costume=%d\n",seat,m->chara,m->color);
-        }else if(!exit && ownTurn && canInput && lastSeat==seat && !Port_TagOfflineMode()&&!simultaneous){
-            unsigned elapsed=Port_TagMenuMillis()-sTagTurnStarted;
-            sTagTurnSeconds=elapsed>=60000?0:(60000-elapsed+999)/1000;
-            if(elapsed>=60000){
-                if(TeamSel_TagAutoConfirm(seat))pending=1;
-                else{keepRoom=Port_TagCancelSelect();exit=1;ColorFade_StartOut(0,0,0,0x14);}
-            }
         }
         if(!exit && sTagTransition && --sTagTransition==0){TeamSel_TagOpenMap();stageFrames=0;}
         if(!exit && (gTeamSel->flags&TEAMSEL_STAGE)){
@@ -410,10 +454,19 @@ s32 TeamSel_TagRun(s32 section){
                 if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_TEST_STAGE"))chosenStage=atoi(getenv("BT4_TAG_TEST_STAGE"));
                 if(chosenStage==TS_STAGE_RANDOM){do{chosenStage=gTeamSel->stageIds[Rand_Range(gTeamSel->stageCount)];}while(chosenStage==TS_STAGE_RANDOM||chosenStage<0||chosenStage>=0x63);}
                 chosenBgm=gTeamSel->bgmIds[gTeamSel->stage->bgm];if(chosenBgm==TS_BGM_RANDOM)chosenBgm=TS_RANDOM_BGM();
-                if(Port_TagNetwork()){Port_TagArena(chosenStage,chosenBgm,1);Port_TagCommand(5,0,0);mapPending=1;}
+                if(Port_TagNetwork()){Port_TagArena(chosenStage,chosenBgm,1);mapPending=1;}
                 else{startLocal=1;exit=1;ColorFade_StartOut(0,0,0,0x14);}
                 fprintf(stderr,"tag stage: chosen=%d bgm=%d native-preview=1\n",chosenStage,chosenBgm);
             }
+        }
+        /* ARENA is asynchronous. LOAD must hash the acknowledged final map,
+         * not the client's previous preview state. Keep network timeouts. */
+        if(mapPending==1&&Port_TagHost()&&Port_TagPhase()==2&&Port_TagStage()==chosenStage&&Port_TagBgm()==chosenBgm){
+            extern int Port_TagOption(const char *,int);
+            extern int TagBattle_PublishFusionCustom(s32);
+            if(TagBattle_PublishFusionCustom(Port_TagOption("tag_fusion_potara",0))){
+                Port_TagCommand(5,0,0);mapPending=2;
+            }else{exit=1;}
         }
         gPad[0]=savedPads[0];gPad[1]=savedPads[1];
         TeamSel_Draw();Font_FlushAll();TeamSel_TagCaption(seat,pending);
@@ -424,7 +477,7 @@ s32 TeamSel_TagRun(s32 section){
         }
         ColorFade_Draw();Gfx_EndFrame(1);Dma_Flush();File_Stub264D90();
     }
-    while(gTeamSel->faceState!=TEAMSEL_LOAD_IDLE || gTeamSel->stageState!=TEAMSEL_LOAD_IDLE){TeamSel_UpdateFaceLoad();TeamSel_UpdateStageLoad();}
+    File_CancelRequests();
     TeamSel_Term();Dma_ResetBuffers();sTagSelectActive=sTagFacesHidden=0;
     if(startLocal){extern void TagBattle_SetArena(s32,s32);TagBattle_SetArena(chosenStage,chosenBgm);startLocal=TagBattle_ConfigureLocal();}
     if(!startLocal && !keepRoom)Port_TagClose();

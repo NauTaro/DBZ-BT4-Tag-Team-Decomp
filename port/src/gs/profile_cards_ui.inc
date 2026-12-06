@@ -3,6 +3,62 @@ static const char *profile_label(const char *en, const char *es, const char *pt)
     return language == 0 ? es : language == 2 ? pt : en;
 }
 
+struct ProfileCountry { const char *code, *en, *es, *pt; };
+static const ProfileCountry profileCountries[] = {
+#include "profile_countries.inc"
+};
+
+static int profile_country_index(const char *code) {
+    if (!*code) return -1;
+    for (int i=0;i<IM_ARRAYSIZE(profileCountries);++i)
+        if (!strcmp(profileCountries[i].code,code)) return i;
+    return -1;
+}
+
+static const char *profile_country_name(int index) {
+    if (index<0) return profile_label("No flag","Sin bandera","Sem bandeira");
+    const auto &country=profileCountries[index];
+    return profile_label(country.en,country.es,country.pt);
+}
+
+static bool profile_country_flag(ImDrawList *dl,int index,ImVec2 p,float width) {
+    if (index<0 || index>=IM_ARRAYSIZE(profileCountries)) return false;
+    static SDL_GPUTexture *texture=nullptr;
+    static bool triedLoad=false;
+    constexpr int columns=16, rows=(IM_ARRAYSIZE(profileCountries)+columns-1)/columns;
+    if (!triedLoad) {
+        triedLoad=true;
+        SDL_Surface *source=SDL_LoadPNG("tbo/ui/profile_flags.png");
+        if (source) {
+            SDL_Surface *rgba=SDL_ConvertSurface(source,SDL_PIXELFORMAT_RGBA32);
+            if (rgba && rgba->w==columns*80 && rgba->h==rows*60) {
+                const size_t rowBytes=size_t(rgba->w)*4;
+                auto *pixels=static_cast<uint8_t *>(malloc(rowBytes*rgba->h));
+                if (pixels) {
+                    for (int y=0;y<rgba->h;++y)
+                        memcpy(pixels+y*rowBytes,static_cast<const uint8_t *>(rgba->pixels)+y*rgba->pitch,rowBytes);
+                    // Ui_Texture owns the buffer, independently of the SDL surface.
+                    texture=Ui_Texture(pixels,rgba->w,rgba->h);
+                }
+            }
+            if (rgba) SDL_DestroySurface(rgba);
+            SDL_DestroySurface(source);
+        }
+    }
+    const ImVec2 end(p.x+width,p.y+width*0.75f);
+    if (texture) {
+        const int x=index%columns,y=index/columns;
+        dl->AddImage(ImTextureRef((ImTextureID)(intptr_t)texture),p,end,
+            ImVec2((x+0.5f/80)/columns,(y+0.5f/60)/rows),
+            ImVec2((x+1-0.5f/80)/columns,(y+1-0.5f/60)/rows));
+    } else {
+        dl->AddRectFilled(p,end,IM_COL32(19,42,58,255),2);
+        dl->AddText(ImGui::GetFont(),width*0.48f,ImVec2(p.x+width*0.15f,p.y+width*0.12f),
+                    IM_COL32_WHITE,profileCountries[index].code);
+    }
+    return texture!=nullptr;
+}
+
 static void profile_frame(ImDrawList *dl,ImVec2 p,ImVec2 q,float cut,ImU32 fill,ImU32 rim,float stroke=1.0f) {
     const ImVec2 edges[]={
         {p.x+cut,p.y},{q.x-cut,p.y},{q.x,p.y+cut},{q.x,q.y-cut},
@@ -160,8 +216,12 @@ static void profile_header_card(ImDrawList *dl,ImVec2 p,float w,float h,const ch
     const ImVec2 textStart(bannerStart.x+h*0.12f,bannerStart.y),textEnd(bannerEnd.x-h*0.1f,bannerEnd.y);
     const float size=h*0.34f, y=(textStart.y+textEnd.y-size)*0.5f;
     const char *endName=nullptr;
+    const int country=profile_country_index(card.country);
+    const float countryWidth=h*0.34f;
     const float reserved=(card.decoration?h*0.20f:0)+(dragonBall?h*0.37f:0);
-    font->CalcTextSizeA(size,fmaxf(0,textEnd.x-textStart.x-reserved),0,name,nullptr,&endName);
+    if (country>=0) profile_country_flag(dl,country,
+        ImVec2(textEnd.x-reserved-countryWidth,(bannerStart.y+bannerEnd.y-countryWidth*0.75f)*0.5f),countryWidth);
+    font->CalcTextSizeA(size,fmaxf(0,textEnd.x-textStart.x-reserved-(country>=0?countryWidth+h*0.09f:0)),0,name,nullptr,&endName);
     if(endName&&endName>name){
         dl->AddText(font,size,ImVec2(textStart.x,y+1),IM_COL32(0,0,0,220),name,endName);
         dl->AddText(font,size,ImVec2(textStart.x,y),profile_name_ink(card),name,endName);
@@ -253,6 +313,37 @@ static void profile_card_player(ImDrawList *dl, ImVec2 p, float w, float h, cons
     Bt4ProfileCard card={};
     Port_ProfileCardForPlayer(name, &card);
     profile_card_draw(dl, p, w, h, name, card);
+}
+
+#include "bt4_rank_art.h"
+
+static void profile_rank_badge(ImDrawList *dl, ImVec2 pos, float width, float height, int tier) {
+    static SDL_GPUTexture *texture=nullptr;
+    static bool attempted=false;
+    if (!attempted) {
+        attempted=true;
+        SDL_Surface *source=SDL_LoadPNG("tbo/ui/ranked_cards.png");
+        if (source) {
+            SDL_Surface *surface=SDL_ConvertSurface(source,SDL_PIXELFORMAT_RGBA32);
+            SDL_DestroySurface(source);
+            constexpr int w=BT4_RANK_ART_COLUMNS*BT4_RANK_ART_WIDTH;
+            constexpr int h=BT4_RANK_ART_ROWS*BT4_RANK_ART_HEIGHT;
+            if (surface && surface->w==w && surface->h==h) {
+                auto *pixels=static_cast<uint8_t *>(malloc(w*h*4));
+                if (pixels) {
+                    for (int y=0;y<h;++y)
+                        memcpy(pixels+y*w*4,static_cast<const uint8_t *>(surface->pixels)+y*surface->pitch,w*4);
+                    texture=Ui_Texture(pixels,w,h);
+                }
+            }
+            if (surface) SDL_DestroySurface(surface);
+        }
+    }
+    if (!texture) return;
+    const float frame=(float)Bt4RankArt_Frame(tier,(unsigned)SDL_GetTicks());
+    dl->AddImage(ImTextureRef((ImTextureID)(intptr_t)texture),pos,ImVec2(pos.x+width,pos.y+height),
+                 ImVec2(frame/BT4_RANK_ART_COLUMNS,(float)tier/BT4_RANK_ART_ROWS),
+                 ImVec2((frame+1)/BT4_RANK_ART_COLUMNS,(float)(tier+1)/BT4_RANK_ART_ROWS));
 }
 
 static void profile_combat_card(ImDrawList *dl, float anchor, float y, float width, float h,
@@ -352,15 +443,24 @@ static void profile_duel_cards_draw(float x,float y,float w,float h,float narrow
     const float sx=w/512.0f,sy=h/448.0f;
     const float in=centered?256.0f+(106.0f-256.0f)*narrow:106.0f*narrow;
     const float width=fminf(111.0f*sx,fmaxf(0.0f,(249.0f-in)*sx));
-    const float row=team?(modernHud?88.0f:70.0f):(modernHud?53.0f:49.0f);
+    const float row=team?(modernHud?94.0f:76.0f):(modernHud?60.0f:57.0f);
     const float cardY=y+row*sy;
     ImDrawList *dl=ImGui::GetBackgroundDrawList();
+    const bool ranked=!preview && Port_RankedActive();
+    Bt4RankedView view={};
+    if (ranked) Port_RankedView(&view);
     if (*left) {
         Bt4ProfileCard card={};
         if(preview)SDL_strlcpy(card.avatar,"preview-local",sizeof(card.avatar));
         else Port_ProfileCardForPlayer(left,&card);
         const ImVec2 p=hud_placement_position(HUD_PLACE_ONLINE_1,ImVec2(x+in*sx,cardY),sx,sy);
         profile_combat_card(dl,p.x,p.y,width,23.0f*sy,left,card,false,leftPing,latency);
+        profile_country_flag(dl,profile_country_index(card.country),ImVec2(p.x+2*sx,p.y+23*sy),14*sx);
+        if (ranked) {
+            const int rating=Port_ProfileRankedRating(left);
+            if (rating>=0) profile_rank_badge(dl,ImVec2(p.x+width,p.y+2*sy),27*sx,18*sy,
+                                              Bt4RankArt_Tier(rating,view.streakScoring));
+        }
     }
     if (*right) {
         Bt4ProfileCard card={};
@@ -368,6 +468,12 @@ static void profile_duel_cards_draw(float x,float y,float w,float h,float narrow
         else Port_ProfileCardForPlayer(right,&card);
         const ImVec2 p=hud_placement_position(HUD_PLACE_ONLINE_2,ImVec2(x+(512.0f-in)*sx,cardY),sx,sy);
         profile_combat_card(dl,p.x,p.y,width,23.0f*sy,right,card,true,rightPing,latency);
+        profile_country_flag(dl,profile_country_index(card.country),ImVec2(p.x-16*sx,p.y+23*sy),14*sx);
+        if (ranked) {
+            const int rating=Port_ProfileRankedRating(right);
+            if (rating>=0) profile_rank_badge(dl,ImVec2(p.x-width-27*sx,p.y+2*sy),27*sx,18*sy,
+                                              Bt4RankArt_Tier(rating,view.streakScoring));
+        }
     }
 }
 
@@ -389,6 +495,12 @@ static void profile_ranked_encounter(ImDrawList *dl, ImVec2 p, float u, const ch
     dl->PushClipRect(ImVec2(p.x+8*u,p.y+121*u),ImVec2(p.x+146*u,p.y+149*u),true);
     dl->AddText(font,size,ImVec2(p.x+fmaxf(8*u,77*u-textWidth/2),p.y+128*u),profile_name_ink(card),name);
     dl->PopClipRect();
+    if (rating>=0) {
+        Bt4RankedView view={};
+        Port_RankedView(&view);
+        profile_rank_badge(dl,ImVec2(p.x+211*u,p.y+9*u),63*u,42*u,
+                           Bt4RankArt_Tier(rating,view.streakScoring));
+    }
     const char *labels[]={
         profile_label("Ranked points","Puntos Ranked","Pontos ranqueados"),
         profile_label("Wins","Victorias","Vitórias"),
@@ -631,6 +743,38 @@ static void profile_card_editor(const char *name,float u,bool &open) {
             ImGui::SetNextItemWidth(-1);
             ImGui::Combo(id,value,items,count);
         };
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(profile_label("Country flag","Bandera","Bandeira"));
+        ImGui::SameLine(172*u);
+        ImGui::SetNextItemWidth(-1);
+        const int country=profile_country_index(draft.country);
+        if (ImGui::BeginCombo("##profile-country",profile_country_name(country))) {
+            static ImGuiTextFilter filter;
+            if (ImGui::IsWindowAppearing()) filter.Clear();
+            filter.Draw(profile_label("Search country","Buscar","Buscar"),160*u);
+            if (ImGui::Selectable(profile_country_name(-1),country<0)) {
+                draft.country[0]=0;
+                draft.countryChanged=1;
+            }
+            if (ImGui::BeginChild("##profile-country-list",ImVec2(0,175*u))) {
+                for (int i=0;i<IM_ARRAYSIZE(profileCountries);++i) {
+                    const char *label=profile_country_name(i),*code=profileCountries[i].code;
+                    if (!filter.PassFilter(label) && !filter.PassFilter(code)) continue;
+                    ImGui::PushID(code);
+                    const ImVec2 start=ImGui::GetCursorScreenPos();
+                    profile_country_flag(ImGui::GetWindowDrawList(),i,ImVec2(start.x,start.y+2*u),22*u);
+                    ImGui::SetCursorPosX(ImGui::GetCursorPosX()+29*u);
+                    if (ImGui::Selectable(label,i==country)) {
+                        SDL_strlcpy(draft.country,code,sizeof(draft.country));
+                        draft.countryChanged=1;
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::PopID();
+                }
+            }
+            ImGui::EndChild();
+            ImGui::EndCombo();
+        }
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(profile_label("Name color","Color del nombre","Cor do nome"));
         ImGui::SameLine(172*u);

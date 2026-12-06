@@ -71,7 +71,7 @@ static void compact_install(const std::string &root) {
                     sha256_file(downloaded[i]) == part.sha256;
                 if (!cached) {
                     say("@activity download");
-                    download_public_asset(root, "v1.6", part.name, downloaded[i], part.bytes, i * 25, 25);
+                    download_public_asset(root, "v" BT4_CANONICAL_VERSION, part.name, downloaded[i], part.bytes, i * 25, 25);
                     if (sha256_file(downloaded[i]) != part.sha256) {
                         SDL_RemovePath(downloaded[i].c_str());
                         throw Stop{"LANGUAGE_VERIFY_FAILED"};

@@ -313,3 +313,58 @@ test('the release reset archives points and retries without resetting the new se
     assert.equal((await (await call('test-admin')).json()).state, 'already_applied');
     assert.equal(f.command(player,'ranked_status').rating, 15);
 });
+
+test('ranked selects the closer record among eligible players with the same rating', () => {
+    const f = fixture(false);
+    f.now(LAUNCH);
+    f.launch();
+    f.c.run("INSERT INTO online_meta VALUES('ranked_v2','1') ON CONFLICT(key) DO UPDATE SET value='1'");
+    const older = f.user('Older', 1100);
+    const similar = f.user('Similar', 1100);
+    const entrant = f.user('Entrant', 1100);
+    for (const [user, wins, losses] of [[older, 90, 10], [similar, 45, 55], [entrant, 44, 56]]) {
+        f.c.run("UPDATE ranked_players SET wins=?,losses=? WHERE user_id=?", wins, losses, user);
+    }
+    const prefs = {mode:'duel', wire:'bt4-duel-1:result2:noring1', content:'abcd', rules:'S', ruleset:'solo',
+                   ranked_version:2, abandonment_version:2, points_filter:'higher'};
+    assert.equal(f.command(older, 'ranked_queue', prefs).state, 'waiting');
+    assert.equal(f.command(similar, 'ranked_queue', prefs).state, 'waiting');
+    f.c.run("UPDATE ranked_queue_preferences SET points='similar'");
+    const result = f.command(entrant, 'ranked_queue', {...prefs, points_filter:'similar'});
+    assert.ok(result.generation);
+    assert.equal(f.c.member(similar).generation, result.generation);
+    assert.equal(f.c.member(older), undefined);
+});
+
+test('ranked accepts private combat stats only when both fighters report the same values', () => {
+    const f = fixture(false);
+    f.now(LAUNCH);
+    f.launch();
+    const alice = f.user('Alexa');
+    const bob = f.user('Boris');
+    const carol = f.user('Caroline');
+    const args = {mode:'duel', wire:'test', content:'abcd', rules:'S', ruleset:'solo'};
+    const stats = [[60, 6, 11], [24, 1, 8]];
+    f.command(alice, 'ranked_queue', args);
+    const match = f.command(bob, 'ranked_queue', args).generation;
+    const report = {match, outcome:0, digest:'a'.repeat(64), skill:stats};
+    assert.equal(f.command(alice, 'ranked_report', report).state, 'waiting');
+    assert.equal(f.c.one('SELECT COUNT(*) n FROM ranked_skill').n, 0);
+    assert.equal(f.command(bob, 'ranked_report', report).state, 'applied');
+    const a = f.c.one('SELECT samples,counter_rate,combo_avg FROM ranked_skill WHERE user_id=?', alice);
+    assert.equal(a.samples, 1);
+    const exposed = f.command(alice, 'ranked_status');
+    assert.ok(!('counter_rate' in exposed) && !('combo_avg' in exposed));
+    assert.equal(f.command(bob, 'ranked_report', report).state, 'already_applied');
+    assert.equal(f.c.one('SELECT samples FROM ranked_skill WHERE user_id=?', alice).samples, 1);
+    f.command(alice, 'leave');
+    f.command(bob, 'leave');
+    f.command(alice, 'ranked_queue', args);
+    const next = f.command(carol, 'ranked_queue', args).generation;
+    const second = {...report, match:next};
+    assert.ok(next);
+    f.command(alice, 'ranked_report', second);
+    assert.equal(f.command(carol, 'ranked_report', {...second, skill:[[59, 6, 11], stats[1]]}).state, 'applied');
+    assert.equal(f.c.one('SELECT samples FROM ranked_skill WHERE user_id=?', alice).samples, 1);
+    assert.equal(f.c.one('SELECT COUNT(*) n FROM ranked_skill_reports').n, 0);
+});

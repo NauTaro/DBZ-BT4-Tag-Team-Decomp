@@ -27,7 +27,6 @@ jobs:
     outputs:
       title: ${{ steps.version.outputs.title }}
       canonical: ${{ steps.version.outputs.canonical }}
-      artifact-run: ${{ steps.previous.outputs.run }}
     steps:
       - uses: actions/checkout@v4
 
@@ -41,7 +40,7 @@ jobs:
           python3 - <<'PY'
           import os, pathlib, re
           assert os.environ['WINDOWS_SIGNING_MODE'] in ('', 'signpath'), 'Unsupported Windows signing configuration'
-          source = pathlib.Path('port/include/bt4_version.h').read_text()
+          source = pathlib.Path('port/include/bt4_version.h').read_text(encoding='utf-8')
           def value(name):
               return re.search(r'^#define ' + name + r' "([^"]+)"$', source, re.M)[1]
           canonical = value('BT4_CANONICAL_VERSION')
@@ -59,48 +58,31 @@ jobs:
               expected = project + ('-R' + suffix if revision else '')
               assert canonical == expected, 'BT4 project release identity is inconsistent'
               if revision == 0:
-                  assert revision_patch == 0 and release_title == project, 'Invalid base project release'
+                  assert revision_patch == 0, 'Invalid base project release'
           else:
               assert canonical == upstream + '-R' + suffix, 'Canonical revision is inconsistent'
           assert value('BT4_DISPLAY_VERSION') == release_title, 'Display version and release title disagree'
           tag = os.environ['RELEASE_TAG'].removeprefix('v')
           assert tag == canonical or (revision == 2 and revision_patch == 0 and tag == bridge), 'Tag and BT4 revision disagree'
           title = release_title
-          marker = pathlib.Path('port/release/BT4_VERSION.txt').read_text().splitlines()[0]
+          marker = pathlib.Path('port/release/BT4_VERSION.txt').read_text(encoding='utf-8').splitlines()[0]
           assert marker.endswith(title), 'Package marker and BT4 version disagree'
           series = re.search(r'^#define BT4_RELEASE_SERIES "([^"]+)"$', source, re.M)
           if series:
               assert re.fullmatch(r'\d+(?:\.\d+)+ R\d+', series[1]), 'Invalid release title series'
               title = series[1] + ' ' + release_title
-          notes = pathlib.Path('CHANGELOG.md').read_text().split('\n# ', 1)[0]
-          for locale in (('en',) if canonical == '1.6' else ('en', 'es', 'pt')):
+          elif project_match:
+              title = project_match[1] + ' ' + release_title
+          notes = pathlib.Path('CHANGELOG.md').read_text(encoding='utf-8').split('\n# ', 1)[0]
+          for locale in (('en',) if canonical == '0.1.40.0' else ('en', 'es', 'pt')):
               assert '<!-- bt4-update:' + locale + '\n' in notes, 'Missing localized updater notes: ' + locale
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write('title=BT4decomp ' + title + '\n')
               output.write('canonical=' + canonical + '\n')
           PY
 
-      - name: Verify the completed 1.6 platform builds
-        if: github.ref_name == 'v1.6' && vars.BT4_WINDOWS_SIGNING != 'signpath'
-        id: previous
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          base=fc000925f87fdebe40a9c2f1d8fbc24f3553764d
-          run=46703696954
-          git fetch --no-tags --depth=1 origin "$base"
-          git diff --exit-code "$base" HEAD -- . ':!.github/workflows/release.yml' ':!port/tools/bundle_bt3_bank.py'
-          api="repos/$GITHUB_REPOSITORY/actions/runs/$run"
-          test "$(gh api "$api" --jq .head_sha)" = "$base"
-          gh api "$api/jobs?filter=latest" \
-            --jq '[.jobs[] | select(.name == "build" or .name == "native / linux" or .name == "native / macos") | .conclusion] == ["success","success","success"]' \
-            | grep -qx true
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-
       - uses: docker/setup-buildx-action@v3
-        if: steps.previous.outputs.run == ''
       - uses: docker/build-push-action@v6
-        if: steps.previous.outputs.run == ''
         with:
           context: port/release
           tags: bt4-port-release:jammy
@@ -109,7 +91,6 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Build the Windows package
-        if: steps.previous.outputs.run == ''
         env:
           BT3_BUILD_KEY: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.BT3_BUILD_KEY || '' }}
           BT3_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
@@ -119,14 +100,13 @@ jobs:
             bt4-port-release:jammy sh port/release/inside.sh
 
       - uses: actions/upload-artifact@v4
-        if: steps.previous.outputs.run == ''
         with:
           name: DBZ-BT4-Tag-Team-Decomp-windows-x64
           path: port/build/BT4decomp-windows-x64.zip
           if-no-files-found: error
 
   native:
-    if: startsWith(github.ref, 'refs/tags/v') && (github.ref_name != 'v1.6' || vars.BT4_WINDOWS_SIGNING == 'signpath')
+    if: startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/native-platforms.yml
     with:
       version: ${{ github.ref_name }}
@@ -301,7 +281,7 @@ jobs:
   prepare-release:
     if: >-
       ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
-      needs.build.result == 'success' && (needs.native.result == 'success' || needs.build.outputs.artifact-run != '') &&
+      needs.build.result == 'success' && needs.native.result == 'success' &&
       (vars.BT4_WINDOWS_SIGNING != 'signpath' || needs.windows-authenticode.result == 'success') }}
     needs: [build, native, windows-authenticode]
     runs-on: ubuntu-22.04
@@ -315,30 +295,32 @@ jobs:
         with:
           name: ${{ vars.BT4_WINDOWS_SIGNING == 'signpath' && 'BT4decomp-windows-x64-authenticode' || 'DBZ-BT4-Tag-Team-Decomp-windows-x64' }}
           github-token: ${{ github.token }}
-          run-id: ${{ needs.build.outputs.artifact-run || github.run_id }}
           path: release-assets
       - uses: actions/download-artifact@v4
         with:
           name: BT4decomp-linux-x64
           github-token: ${{ github.token }}
-          run-id: ${{ needs.build.outputs.artifact-run || github.run_id }}
           path: release-assets
       - uses: actions/download-artifact@v4
         with:
           name: BT4decomp-macos-arm64
           github-token: ${{ github.token }}
-          run-id: ${{ needs.build.outputs.artifact-run || github.run_id }}
           path: release-assets
       - name: Bundle the verified BT3 appearances for automatic installation
-        if: github.ref_name == 'v1.6'
+        if: github.ref_name == 'v0.1.40.0'
         env:
           GH_TOKEN: ${{ github.token }}
+          STAGING_ID: ${{ vars.BT4_RELEASE_STAGING_ID }}
         run: |
+          [[ "$STAGING_ID" =~ ^[0-9]+$ ]]
+          export STAGING_JSON="$RUNNER_TEMP/staging.json"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$STAGING_ID" > "$STAGING_JSON"
+          bank_asset=$(python3 port/tools/verify_staged_release.py "$STAGING_JSON")
           curl --fail --silent --show-error --location \
             --header "Authorization: Bearer $GH_TOKEN" \
             --header 'Accept: application/octet-stream' \
             --output "$RUNNER_TEMP/bt3-bank.b4p" \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/818350962"
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$bank_asset"
           python3 port/tools/bundle_bt3_bank.py release-assets "$RUNNER_TEMP/bt3-bank.b4p"
       - name: Sign and verify every automatic update package
         env:
@@ -358,10 +340,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TITLE: ${{ needs.build.outputs.title }}
+          STAGING_ID: ${{ vars.BT4_RELEASE_STAGING_ID }}
         run: |
           python3 - <<'PY'
           import os, pathlib
-          section = pathlib.Path('CHANGELOG.md').read_text().split('\n# ', 1)[0]
+          section = pathlib.Path('CHANGELOG.md').read_text(encoding='utf-8').split('\n# ', 1)[0]
           heading, body = section.split('\n', 1)
           changelog_title = heading.removeprefix('# ')
           if not changelog_title.startswith('BT4decomp '):
@@ -370,7 +353,7 @@ jobs:
           pathlib.Path('release-assets/notes.md').write_text(body.strip() + '\n')
           PY
           draft=()
-          if [ "$GITHUB_REF_NAME" = v1.6 ]; then draft=(--draft-id 465084435); fi
+          if [ "$GITHUB_REF_NAME" = v0.1.40.0 ]; then draft=(--draft-id "$STAGING_ID"); fi
           python3 port/tools/release_draft.py --assets release-assets --notes release-assets/notes.md \
             --title "$RELEASE_TITLE" --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" "${draft[@]}"
           echo "Signed packages are ready in a draft. Publish explicitly after gameplay validation." >> "$GITHUB_STEP_SUMMARY"

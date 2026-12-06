@@ -244,6 +244,12 @@ s32 BtlAct_CanTransform(BtlActJChr *chr, u32 index, s32 needBlast, s32 needAllow
  * left / up / right / down) = index 0..3. A character with a single transformation always uses its default.
  */
 s32 BtlAct_CheckTransformInput(BtlActJChr *chr) {
+#ifdef BT4_TAG_TEAM_EXPANDED
+    {extern s32 TagFusion_ReservesCpuForm(s32);
+     if(TagBattle_Active() && TagFusion_ReservesCpuForm(chr->player))return 0;}
+    {extern s32 BtlModern60_UsesWheel(s32);
+     if(TagBattle_Active() && BtlModern60_UsesWheel(chr->player))return 0;}
+#endif
     s32 index = -1;
     s32 def = BtlParam_GetUnkAC(chr);
 
@@ -474,6 +480,10 @@ s32 BtlAct_CanFuse(BtlActJChr *chr, s32 index, s32 needBlast, s32 needAllowed, s
 
 /* Fusion inputs: 104..106 (R3 held 12 frames with left / up / right) = fusion index 0..2. */
 s32 BtlAct_CheckFusionInput(BtlActJChr *chr) {
+#ifdef BT4_TAG_TEAM_EXPANDED
+    {extern s32 BtlModern60_UsesWheel(s32);
+     if(TagBattle_Active() && BtlModern60_UsesWheel(chr->player))return 0;}
+#endif
     s32 partner;
     s32 index = -1;
 
@@ -659,6 +669,10 @@ s32 BtlAct_CanUseTechnique(BtlActJChr *chr, s32 slot) {
         return 0;
     }
     if (BtlSuper_GetFlags(chr, slot) & 0x2000) {
+#ifdef PORT
+        extern s32 BtlMember_CanSelfDestruct(BtlActJChr *);
+        if (TagBattle_Active()) return BtlMember_CanSelfDestruct(chr);
+#endif
         if (Battle_GetMode() == 5) {
             return 1;
         }
@@ -723,7 +737,26 @@ s32 BtlAct_CheckTechniqueInput(BtlActJChr *chr) {
     if(BtlInput_TestAction(chr,0x6C,1))slot=2;
     if(BtlInput_TestAction(chr,0x6D,1))slot=3;
     if(BtlInput_TestAction(chr,0x6E,1))slot=4;
-    return slot>=0?BtlAct_QueueTechnique(chr,slot):0;
+    if (slot >= 0)
+        return BtlAct_QueueTechnique(chr, slot);
+    if (BtlInput_IsHeld(chr, 0x200) && BtlInput_IsPressed(chr, 0x8)) {
+        extern void *BtlChar_GetObj(BtlActJChr *);
+        extern s32 Bt4Volley_Bind(void *, s32);
+        extern void Bt4Volley_UpdateBinding(void *, s32, s32);
+        void *obj = BtlChar_GetObj(chr);
+        if (Bt4Volley_Bind(obj, chr->player)) {
+            extern s32 Bt4Volley_BindEffect(s32);
+            const s32 queued = BtlAct_QueueTechnique(chr, 3);
+            if (queued && Bt4Volley_BindEffect(chr->player))
+                return queued;
+            if (queued) {
+                extern void BtlAct_ClearQueue(BtlActJChr *);
+                BtlAct_ClearQueue(chr);
+            }
+            Bt4Volley_UpdateBinding(obj, chr->player, -1);
+        }
+    }
+    return 0;
 }
 
 /* Action id of skill slot 0..1 from the skill's sequence: 0xFD.., 0xFF.. or 0x101... */
@@ -760,7 +793,12 @@ s32 BtlAct_CanUseSkill(BtlActJChr *chr, u32 slot) {
     if (!BtlChar_TestFlag(chr, 5) && (flags & 1)) {
         return 0;
     }
-    if (!BtlMember_HasBlast(chr, BtlSkill_GetBlastCost(chr, slot))) {
+    const s32 cost = BtlSkill_GetBlastCost(chr, slot);
+#ifdef BT4_TAG_TEAM_EXPANDED
+    extern s32 TagFusion_CpuReservingSplitStocks(s32);
+    if (cost > 0 && TagFusion_CpuReservingSplitStocks(chr->player)) return 0;
+#endif
+    if (!BtlMember_HasBlast(chr, cost)) {
         return 0;
     }
     if ((flags & 0x10) && BtlMember_GetActiveGauge(chr)->skillLock[slot] > 0) {

@@ -611,6 +611,14 @@ void BtlInput_Sample(BtlInputChr *chr) {
     u32 targetPressed=TagBattle_Network()?((TagBattle_NetPad(chr->player)[6]&1)?PAD_L3:0):pad->pressed;
     s32 targetDirection=TagBattle_Network()?((TagBattle_NetPad(chr->player)[6]>>1)&7):
         (pad->data[17]&0x80)?pad->data[17]&7:0;
+    const u32 targetMethod=TagBattle_Network()?(TagBattle_NetPad(chr->player)[6]>>4)&3:(pad->data[17]>>4)&3;
+    {extern s32 BtlModern36_Wheel(s32,s32*);s32 armed;
+     u32 commandHeld=pad->held;
+     if(TagBattle_Network()){const Pad *command=TagBattle_CommandPad(chr->player);commandHeld=command->held;}
+     /* Opt-in L3 alone cycles the existing real lock-on. The wheel/tab and
+      * native L3+R3 member-switch chord always take precedence. */
+     if(targetMethod!=2||BtlModern36_Wheel(chr->player,&armed)||(commandHeld&PAD_R3))targetPressed&=~PAD_L3;
+    }
     if(TagBattle_Active() && !chr->injectOn){
         extern s32 TagBattle_TargetDirection(s32 actor,s32 direction),TagBattle_Target(s32 actor);
         extern s32 TagBattle_LocalActor(void);
@@ -992,6 +1000,16 @@ void BtlInput_ClearFrameBits(BtlInputChr *chr) {
  */
 
 /* Marks action input `id` as queried this frame, then tests it; returns the test when want != 0, its negation otherwise. */
+#ifdef PORT
+s32 BtlInput_IsPlainBlastTap(BtlInputChr *chr) {
+    return BtlInput_IsReleased(chr, BTLB_BLAST) &&
+        BtlInput_GetFramesSincePress(chr, 2) < 7 &&
+        !BtlInput_IsHeld(chr, BTLB_CHARGE | BTLB_RUSH | BTLB_DASH | BTLB_GUARD |
+                         BTLB_ASCEND | BTLB_DESCEND | BTLB_LOCKON | BTLB_R3 |
+                         BTLB_DIR_MASK);
+}
+#endif
+
 s32 BtlInput_TestAction(BtlInputChr *chr, s32 id, s32 want) {
     s32 invert = want == 0;
     s32 result;

@@ -169,6 +169,8 @@ s32 Bt4_RunRulesRegression(void) {
 s32 Bt4_RunBalanceAudit(void) {
     extern s32 Bt4Balance_UsesOnlineRules(void), Battle_GetMode(void);
     extern s32 BtlParam_GetKiRegenRate(void *), BtlParam_GetKiRegenLimit(void *);
+    extern f32 BtlMoveParam_GetSpeed(void *, s32);
+    extern s32 BtlSkill_GetFrames(void *, s32);
     extern s32 BtlParam_GetBlastGainRate(void *), BtlParam_GetRateA(void *);
     extern s32 BtlParam_GetCount80(void *), BtlParam_GetUnk82(void *);
     extern s32 BtlParam_GetUnk8A(void *, u32), BtlSuper_GetKiCost(void *, s32);
@@ -192,15 +194,16 @@ s32 Bt4_RunBalanceAudit(void) {
            BtlKiBlast_ScaleDamageByAbility(chr, 1000, 3));
     printf(" ascending=%d limit=%d", BtlKiBlast_ScaleDamageByAbility(chr, 1000, 8),
            Bt4Balance_Rule(fighter)->risingShotLimit);
+    printf(" move=%.2f skillFrames=%d", BtlMoveParam_GetSpeed(chr, 0), BtlSkill_GetFrames(chr, 0));
     if(fighter==120){
         extern s32 BtlAct_Throw(void *,s32);
         *(s32 *)((u8 *)chr+0x948)=0xB7;
         BtlAct_Throw(chr,0);
         printf(" throw=%d",((ActGChr *)chr)->queue.total);
     }
-    if(fighter==35||fighter==69||fighter==142||fighter==203){
-        const s32 first=(fighter==35||fighter==142)?0x37:0x90;
-        const s32 count=first==0x37?10:3;
+    if(fighter==35||fighter==44||fighter==69||fighter==142||fighter==184||fighter==203){
+        const s32 first=(fighter==35||fighter==142)?0x37:(fighter==44||fighter==184)?0x71:0x90;
+        const s32 count=first==0x37?10:first==0x71?6:3;
         u8 **motions=(u8 **)(BtlChar_GetObj(chr)+0xC0);
         printf(" motion=");
         for(s32 i=first;i<first+count;++i){

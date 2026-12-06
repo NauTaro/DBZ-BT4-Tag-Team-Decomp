@@ -24,15 +24,15 @@ static bool cloudStoreSession(const Sj &reply,Identity &i=identities[2]){
     if(u==reply.end()||!u->is_object()||str(*u,"id").size()!=36||access.empty()||access.size()>8192||refresh.empty()||refresh.size()>1024)return false;
     i.access=std::move(access);i.refresh=std::move(refresh);i.user=str(*u,"id");i.renewAt=SDL_GetTicks()+840000;saveIdentityFor(i);return true;
 }
-static bool cloudAuthenticate(long *status=nullptr){
+static bool cloudAuthenticate(long *status=nullptr,bool allowNew=true){
     long httpStatus=0;
     long *requestStatus=status?status:&httpStatus;
     *requestStatus=0;
     auto &i=identities[2];if(!i.access.empty()&&SDL_GetTicks()<i.renewAt)return true;
     if(!identitySlotFor(i,cloudPreview()?"cloudflare-v5-diostube-preview":"cloudflare-v5"))return false;
     Sj answer;
-    const bool recovering=!i.refresh.empty();
-    if(recovering){
+    const bool recovering=!i.user.empty()||!i.refresh.empty();
+    if(!i.refresh.empty()){
         if(http("/v5/auth/refresh",{{"refresh_token",i.refresh}},false,answer,false,cloudHost,nullptr,false,requestStatus))return cloudStoreSession(answer);
         // A rejected local token must not permanently block every menu. Recover
         // using an existing, authenticated legacy identity, never a nickname or
@@ -40,7 +40,7 @@ static bool cloudAuthenticate(long *status=nullptr){
         if(*requestStatus!=401||!answer.is_object()||str(answer,"error")!="AUTH_REQUIRED")return false;
         i.access.clear();i.renewAt=0;
     }
-    if(cloudPreview())return http("/v5/auth/start",Sj::object(),false,answer,false,cloudHost,nullptr,false,requestStatus)&&cloudStoreSession(answer);
+    if(cloudPreview())return allowNew&&http("/v5/auth/start",Sj::object(),false,answer,false,cloudHost,nullptr,false,requestStatus)&&cloudStoreSession(answer);
     const int previous=activeProject;
     bool found=false,success=false;
     for(int project:{1,0}){
@@ -56,12 +56,13 @@ static bool cloudAuthenticate(long *status=nullptr){
             break;
         }
         if(str(old,"access_token").empty()||str(old,"refresh_token").empty())break;
-        currentIdentity().access=str(old,"access_token");currentIdentity().refresh=str(old,"refresh_token");saveIdentity();
+        currentIdentity().access=str(old,"access_token");currentIdentity().refresh=str(old,"refresh_token");
         auto user=old.find("user");
         const auto subject=user!=old.end()&&user->is_object()?str(*user,"id"):std::string();
+        saveIdentity();
         // New caches record the established account ID. Recovery is forbidden
         // from replacing it with another account held by this installation.
-        if(recovering&&!i.user.empty()&&subject!=i.user)continue;
+        if(!i.user.empty()&&subject!=i.user)continue;
         if(http("/v5/auth/exchange",{{"source",project==1?"secondary":"primary"},{"access_token",currentIdentity().access}},false,answer,false,cloudHost,nullptr,false,requestStatus)){
             auto account=answer.find("user");
             if(account!=answer.end()&&account->is_object()&&
@@ -70,10 +71,11 @@ static bool cloudAuthenticate(long *status=nullptr){
         break;
     }
     activeProject=previous;
-    if(found||recovering)return success;
+    if(found||recovering||!allowNew)return success;
     return http("/v5/auth/start",Sj::object(),false,answer,false,cloudHost,nullptr,false,requestStatus)&&cloudStoreSession(answer);
 }
-#include "online_oauth_client.inc"
+static void cloudRecordBan(const Sj &body);
+#include "online_password_client.inc"
 static void cloudRecordBan(const Sj &body){
     const auto error=str(body,"error");
     const auto flag=body.find("banned");
@@ -130,10 +132,9 @@ static int cloudEntry(void*){
             std::lock_guard<std::mutex> guard(state.lock);if(state.jobs.size()<64)state.jobs.push_front(std::move(j));}
         pending.clear();retry=SDL_GetTicks()+std::min(10000u,500u<<std::min(4u,failures++));
     };
-    OnlineBrowserLogin oauth;
     while(!state.quit){
         auto now=SDL_GetTicks();bool wanted;
-        const int login = cloudOAuthTick(oauth, now);
+        const int login = cloudAccountTick();
         if (login == 2) {
             pending.clear();
             disconnect();
@@ -147,8 +148,10 @@ static int cloudEntry(void*){
             state.roomGeneration.clear();
             state.banned = false;
             state.banReason.clear();
+            ++state.accountGeneration;
         }
-        if (login) state.oauthStatus = BT4_ONLINE_LOGIN_DONE;
+
+        if (login) state.accountStatus = BT4_ONLINE_LOGIN_DONE;
         {std::lock_guard<std::mutex> guard(state.lock);
             wanted=onlineMenu||state.realtime||!state.jobs.empty()||!pending.empty();
             for(const auto &g:state.releasedGenerations)if(g==state.roomGeneration)state.roomGeneration.clear();state.releasedGenerations.clear();}

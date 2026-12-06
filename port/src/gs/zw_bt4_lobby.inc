@@ -101,6 +101,12 @@ static void zw_tick(void) {
     if (state < 0) {
         note_set(Zws_Error(sZwLobby));
         zw_sync_drop(1);
+        if (sL.on == 1) {
+            sL.matchStockFallback = 1;
+            sZwRelease = 1;
+            if (match_begin()) note_set("Starting with the original roster.");
+            sZwRelease = 0;
+        }
     } else if (state == 1) {
         if (!sZwPrepared && getenv("BT4_RENDER_TEST")) fprintf(stderr,"BT4 Z Warriors: shared roster ready\n");
         sZwPrepared = 1;

@@ -1,3 +1,5 @@
+import {onlineCountries} from './online_countries.mjs';
+
 export const profilePassPrice = 300;
 export const officialDonorLifetime = Number.MAX_SAFE_INTEGER;
 const formats = {avatar:[2048,1],motion:[2048,6],banner:[8192,1],banner_motion:[2048,6]};
@@ -25,22 +27,27 @@ export function profileCard(row, now) {
         background: background < 8 ? background : 0,
         ...(background >= 0x1000000 ? {banner_rgb:background - 0x1000000} : {}),
         decoration: premium ? (row?.decoration ?? 0) : 0,
+        ...(row?.country ? {country:row.country} : {}),
         premium
     };
 }
 
 export function ownProfileCard(core, user, changes) {
-    const row = core.one('SELECT * FROM online_profile_cards WHERE user_id=?', user);
+    const row = core.one(`SELECT c.*, f.country FROM online_users u
+        LEFT JOIN online_profile_cards c ON c.user_id=u.id
+        LEFT JOIN online_profile_countries f ON f.user_id=u.id WHERE u.id=?`, user);
     const premium = (row?.premium_until ?? 0) > core.now();
     if (changes !== undefined) {
         if (!changes || typeof changes !== 'object' || Array.isArray(changes) ||
-            Object.keys(changes).some(key => !['name_color','name_rgb','background','banner_rgb','decoration'].includes(key)))
+            Object.keys(changes).some(key => !['name_color','name_rgb','background','banner_rgb','decoration','country'].includes(key)))
             throw new Error('BAD_PROFILE_CARD');
         for (const [key, limit] of [['name_color', 7], ['name_rgb', 0xffffff], ['background', 7], ['banner_rgb', 0xffffff], ['decoration', 6]]) {
             if (Object.hasOwn(changes, key) &&
                 (!Number.isInteger(changes[key]) || changes[key] < 0 || changes[key] > limit))
                 throw new Error('BAD_PROFILE_CARD');
         }
+        if (Object.hasOwn(changes,'country') && changes.country !== '' && !onlineCountries.has(changes.country))
+            throw new Error('BAD_PROFILE_CARD');
         if (changes.decoration > 0 && !premium) throw new Error('PROFILE_PASS_REQUIRED');
         core.run(`INSERT INTO online_profile_cards(user_id,name_color,background,decoration) VALUES(?,?,?,?)
             ON CONFLICT(user_id) DO UPDATE SET name_color=excluded.name_color,
@@ -48,6 +55,9 @@ export function ownProfileCard(core, user, changes) {
             changes.name_rgb===undefined ? (changes.name_color ?? row?.name_color ?? 0) : 0x1000000+changes.name_rgb,
             changes.banner_rgb===undefined ? (changes.background ?? row?.background ?? 0) : 0x1000000+changes.banner_rgb,
             changes.decoration ?? row?.decoration ?? 0);
+        if (changes.country === '') core.run('DELETE FROM online_profile_countries WHERE user_id=?', user);
+        else if (changes.country) core.run(`INSERT INTO online_profile_countries VALUES(?,?)
+            ON CONFLICT(user_id) DO UPDATE SET country=excluded.country`, user, changes.country);
         return ownProfileCard(core, user);
     }
     return {...profileCard(row, core.now()), media:profileMedia(core,user,premium),premium_until: row?.premium_until ?? 0};

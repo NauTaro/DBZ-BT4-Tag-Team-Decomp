@@ -1,6 +1,8 @@
 /* Native local Dev integration fixtures. Private pad playback, no OS input. */
 static s32 sReviveTestTick,sReviveTestCase,sReviveTestFailed,sReviveSaved,sReviveKi,sReviveObserved;
 static s32 sReviveFullKiProgress;
+static s32 sReviveFusionCommit,sReviveFusionReady,sReviveFusionCpu;
+static s32 TagRevive_FusionCase(void){return sReviveTestCase>=15&&sReviveTestCase<=18;}
 static f32 sReviveThreatPosition[4],sReviveThreatRotation[4];
 static s32 TagRevive_TestOn(void){return getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_REVIVE_TEST")&&BtlSeq_IsFighting();}
 static void TagRevive_Check(const char *name,s32 pass){
@@ -11,6 +13,53 @@ static void TagRevive_TestPads(void){
     if(!TagRevive_TestOn())return;
     sReviveTestCase=atoi(getenv("BT4_TAG_REVIVE_TEST"));++sReviveTestTick;
     for(actor=0;actor<PAD_COUNT;++actor){gPad[actor].held=gPad[actor].pressed=0;gPad[actor].gameHeld=gPad[actor].gamePressed=gPad[actor].gameRepeat=0;}
+    if(TagRevive_FusionCase()){
+        extern s32 TagFusion_IsFusedBody(s32),TagFusion_Request(s32,s32);
+        extern s32 BtlParam_GetUnkB1(void*,s32),BtlParam_GetUnkBA(void*,s32,s32),BtlCharApi_GetChara(s32);
+        const s32 leaderActor=sReviveTestCase==18?2:0;
+        const s32 partnerActor=sReviveTestCase==18?3:2;
+        const s32 corpseActor=sReviveTestCase==18?0:3;
+        if(sReviveTestTick==10){
+            for(actor=0;actor<TagBattle_Count();++actor){
+                s32 *g=BtlMember_GetActiveGauge(BtlChar_Get(actor));
+                g[0]=g[1]=40000;g[5]=g[6]=500000;
+                BtlAct_Request(BtlChar_Get(actor),0xB);
+                TagJoint_Place(actor,TagBattle_Allied(0,actor)?actor*6.f:300.f,0);
+            }
+        }
+        if(sReviveTestTick>=20&&!sReviveFusionCommit){
+            void *leader=BtlChar_Get(leaderActor);
+            const s32 partner=BtlCharApi_GetChara(BattleSide_GetObjId(partnerActor));
+            for(s32 recipe=0;recipe<3&&!sReviveFusionCommit;++recipe){
+                if(BtlParam_GetUnkB1(leader,recipe)!=1)continue;
+                for(s32 j=0;j<4;++j)if(BtlParam_GetUnkBA(leader,recipe,j)==partner){
+                    TagFusion_Request(leaderActor,recipe);
+                    sReviveFusionCommit=TagFusion_Busy(leaderActor)&&TagFusion_Busy(partnerActor);
+                    break;
+                }
+            }
+        }
+        if(sReviveTestCase==17){
+            if(sReviveFusionCommit&&!sReviveFusionReady){
+                s32 partner,ticks,total;
+                TagFusion_Hud(0,&partner,&ticks,&total);
+                TagRevive_Check("closest_duplicate_reserved_first",partner==2&&!TagFusion_Busy(3));
+                sReviveFusionReady=sReviveTestTick;
+                BtlMember_GetActiveGauge(BtlChar_Get(2))[0]=0;
+                BtlAct_Request(BtlChar_Get(2),0xD8);
+            }
+            return;
+        }
+        if(TagFusion_IsFusedBody(leaderActor)&&!sReviveFusionReady){
+            sReviveFusionReady=sReviveTestTick;
+            s32 *g=BtlMember_GetActiveGauge(BtlChar_Get(corpseActor));
+            g[0]=0;BtlAct_Request(BtlChar_Get(corpseActor),0xD8);TagJoint_Place(corpseActor,18.f,0);
+        }
+        if(sReviveTestCase!=18&&sReviveFusionReady&&sReviveTestTick-sReviveFusionReady<38)gPad[0].held=PAD_R3;
+        if(sReviveFusionReady&&TagFusion_IsFusedBody(leaderActor)&&
+           TagFusion_Controller(leaderActor)==2&&BattleSide_GetControl(2)==BTL_CONTROL_CPU)sReviveFusionCpu=1;
+        return;
+    }
     if(sReviveTestTick==10){
         for(actor=0;actor<TagBattle_Count();++actor){
             s32 *g=BtlMember_GetActiveGauge(BtlChar_Get(actor));g[0]=g[1]=40000;g[3]=12345;
@@ -129,6 +178,35 @@ static void TagRevive_TestInput(void){
 static void TagRevive_TestAfter(void){
     s32 corpse=sReviveTestCase==7||sReviveTestCase==9||sReviveTestCase==10||sReviveTestCase==14?0:2;
     if(!TagRevive_TestOn())return;
+    if(TagRevive_FusionCase()){
+        if(sReviveTestCase==17){
+            if((sReviveFusionReady&&sReviveTestTick-sReviveFusionReady>=3)||sReviveTestTick==180){
+                s32 partner=-1,ticks,total;
+                TagFusion_Hud(0,&partner,&ticks,&total);
+                TagRevive_Check("lost_automatic_partner_replaced_by_surviving_duplicate",
+                    sReviveFusionReady&&partner==3&&!TagFusion_Busy(2)&&TagFusion_Busy(3));
+                fprintf(stderr,"tag fusion retarget result: %s\n",sReviveTestFailed?"FAIL":"PASS");
+                fflush(NULL);exit(sReviveTestFailed);
+            }
+            return;
+        }
+        if(getenv("BT4_FUSED_HUD_CAPTURE")&&sReviveFusionReady&&
+           sReviveTestTick-sReviveFusionReady==45){
+            extern void Port_TagUiCapture(s32);Port_TagUiCapture(115);
+        }
+        if(sReviveTestTick==760){
+            TagRevive_Check("native_fusion_has_cpu_control",sReviveFusionCpu);
+            const s32 partner=sReviveTestCase==18?3:2;
+            const s32 fallen=sReviveTestCase==18?0:3;
+            TagRevive_Check("fusion_partner_never_revived_while_absent",sTagRevive[partner].completed==0);
+            TagRevive_Check("fused_cpu_obeys_recovery_option",sReviveTestCase!=16?
+                sTagRevive[fallen].completed==1&&BtlCharApi_GetHp(fallen)==10000:
+                sTagRevive[fallen].completed==0&&BtlCharApi_GetHp(fallen)==0);
+            fprintf(stderr,"tag revive result: case=%d %s\n",sReviveTestCase,sReviveTestFailed?"FAIL":"PASS");
+            fflush(NULL);exit(sReviveTestFailed);
+        }
+        return;
+    }
     if(sReviveTestTick==90||sReviveTestTick==280){extern void Port_TagUiCapture(s32);Port_TagUiCapture(sReviveTestTick==90?110:111);}
     if(sTagRevive[corpse].completed&&!sReviveObserved){
         s32 ki=BtlMember_GetActiveGauge(BtlChar_Get(corpse))[3];sReviveObserved=1;

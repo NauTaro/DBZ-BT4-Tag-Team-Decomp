@@ -839,7 +839,7 @@ void Hud_Draw(void) {
         HudPlaceDraw(HUD_PLACE_SPARRING, PortTbo_SparSign());
     }
 #endif
-    {
+    if (TagBattle_Active()) {
         extern void TagBattle_DrawRoster(void);
         TagBattle_DrawRoster();
     }

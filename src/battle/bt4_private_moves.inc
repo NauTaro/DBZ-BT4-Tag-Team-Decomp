@@ -74,6 +74,111 @@ static Bt4BalanceMoveEdits Bt4Balance_MoveEdits(s32 fighter) {
 static void *sBalanceText[250];
 static void *sBalanceTables[250];
 static void *sBalanceGoldenBeam;
+static u8 *Bt4Balance_Parameters(s32 chara);
+static void Bt4Balance_Super(u8 *dst, s32 slot, const u8 *src);
+
+enum { BT4_VOLLEY_DONOR = 13, BT4_VOLLEY_FIGHTER = 16, BT4_VOLLEY_SLOT = 1,
+       BT4_VOLLEY_MOTION = 0x105 + 0x22 * BT4_VOLLEY_SLOT };
+typedef struct Bt4VolleyBinding {
+    BObj *obj;
+    void *super;
+    void *effect;
+    void *camera;
+    void *motion[0x22];
+    s32 effectBound;
+    u32 data[0x244 / 4];
+} Bt4VolleyBinding;
+static Bt4VolleyBinding sVolleyBindings[10];
+
+static void Bt4Volley_ForgetObject(BObj *obj) {
+    for (s32 i = 0; i < 10; ++i)
+        if (sVolleyBindings[i].obj == obj)
+            sVolleyBindings[i].obj = NULL;
+}
+
+s32 Bt4Volley_Bind(BObj *obj, s32 actor) {
+    if (actor < 0 || actor >= 10 || obj == NULL || obj->slot == NULL ||
+        obj->slot->file[1].id - 0x141E != BT4_VOLLEY_FIGHTER || obj->mdl.unk914 == NULL)
+        return 0;
+    Bt4VolleyBinding *binding = &sVolleyBindings[actor];
+    if (binding->obj != NULL)
+        return 0;
+    u8 *source = Bt4Balance_Parameters(BT4_VOLLEY_DONOR);
+    if (source == NULL)
+        return 0;
+    void *effect = Bt4_PackEntry(Bt4_CharaPackById(BT4_VOLLEY_DONOR, 4), BT4_VOLLEY_SLOT + 3);
+    void *camera = Bt4_PackEntry(Bt4_PackEntry(Bt4_CharaPackById(BT4_VOLLEY_DONOR, 0), 3),
+                                BT4_VOLLEY_SLOT + 1);
+    void *motion = Bt4_CharaPackById(BT4_VOLLEY_DONOR, 3);
+    if (effect == NULL || motion == NULL ||
+        Bt4_PackEntry(motion, BT4_VOLLEY_MOTION + 1) == NULL)
+        return 0;
+
+    BObjMdl *mdl = &obj->mdl;
+    binding->obj = obj;
+    binding->effectBound = 0;
+    binding->super = mdl->unk914;
+    binding->effect = mdl->unk84[BT4_VOLLEY_SLOT + 2];
+    binding->camera = ((void **)mdl->unk98)[BT4_VOLLEY_SLOT];
+    memcpy(binding->motion, mdl->anims + BT4_VOLLEY_MOTION, sizeof(binding->motion));
+    memcpy(binding->data, mdl->unk914, sizeof(binding->data));
+    Bt4Balance_Super((void *)binding->data, BT4_VOLLEY_SLOT, source + 0x29D0);
+    mdl->unk914 = binding->data;
+    mdl->unk84[BT4_VOLLEY_SLOT + 2] = effect;
+    ((void **)mdl->unk98)[BT4_VOLLEY_SLOT] = camera;
+    for (s32 i = 0; i < 0x22; ++i)
+        mdl->anims[BT4_VOLLEY_MOTION + i] = Bt4_PackEntry(motion, BT4_VOLLEY_MOTION + i + 1);
+    return 1;
+}
+
+s32 Bt4Volley_BindEffect(s32 actor) {
+    if (actor < 0 || actor >= 10 || sVolleyBindings[actor].obj == NULL)
+        return 0;
+    extern s32 EftShot_RebindSlot(s32, s32);
+    sVolleyBindings[actor].effectBound = 1;
+    return EftShot_RebindSlot(actor, BT4_VOLLEY_SLOT + 2);
+}
+
+s32 Bt4Volley_BalanceFighter(BObj *obj, s32 slot, s32 fighter) {
+    if (slot == BT4_VOLLEY_SLOT + 2 && fighter == BT4_VOLLEY_FIGHTER) {
+        for (s32 actor = 0; actor < 10; ++actor)
+            if (sVolleyBindings[actor].obj == obj)
+                return BT4_VOLLEY_DONOR;
+    }
+    return fighter;
+}
+
+void *Bt4Volley_TechCamera(s32 actor, s32 slot) {
+    if (actor < 0 || actor >= 10 || slot != BT4_VOLLEY_SLOT ||
+        sVolleyBindings[actor].obj == NULL)
+        return NULL;
+    void *pack = Bt4_PackEntry(Bt4_CharaPackById(BT4_VOLLEY_DONOR, 4), 6);
+    return Bt4_PackEntry(Bt4_PackEntry(pack, 8), slot + 1);
+}
+
+void Bt4Volley_UpdateBinding(BObj *obj, s32 actor, s32 next) {
+    if (actor < 0 || actor >= 10)
+        return;
+    Bt4VolleyBinding *binding = &sVolleyBindings[actor];
+    if (binding->obj == NULL)
+        return;
+    if (binding->obj != obj) {
+        binding->obj = NULL;
+        return;
+    }
+    if (next == 0x107 || next == 0x1B)
+        return;
+    BObjMdl *mdl = &obj->mdl;
+    mdl->unk914 = binding->super;
+    mdl->unk84[BT4_VOLLEY_SLOT + 2] = binding->effect;
+    ((void **)mdl->unk98)[BT4_VOLLEY_SLOT] = binding->camera;
+    memcpy(mdl->anims + BT4_VOLLEY_MOTION, binding->motion, sizeof(binding->motion));
+    binding->obj = NULL;
+    if (binding->effectBound) {
+        extern s32 EftShot_RebindSlot(s32, s32);
+        EftShot_RebindSlot(actor, BT4_VOLLEY_SLOT + 2);
+    }
+}
 static void Bt4Balance_FreeMoves(void);
 
 static u8 *Bt4Balance_Parameters(s32 chara) {
@@ -164,6 +269,7 @@ static void Bt4Balance_Movement(f32 *dst, s32 points) {
 }
 
 static void Bt4Balance_FreeMoves(void) {
+    memset(sVolleyBindings, 0, sizeof(sVolleyBindings));
     s32 i;
     if (sBalanceGoldenBeam != NULL) {
         Heap_Free(sBalanceGoldenBeam);
@@ -259,7 +365,7 @@ static u16 *Bt4Balance_ListText(s32 chara, u16 *text) {
     u16 *data, *out;
     s32 row = -1, chars = 0, held, title, override;
     if (text == NULL || text[0] != 0xFEFF) return text;
-    if (!edit->skillDonor && !edit->superDonor && !edit->combo[0] && !edit->combo[1] &&
+    if (chara != BT4_VOLLEY_FIGHTER && !edit->skillDonor && !edit->superDonor && !edit->combo[0] && !edit->combo[1] &&
         !edit->combo[2] && !edit->combo[3] && !rule->blast[0] && !rule->blast[1] &&
         !rule->ki[0] && !rule->ki[1] && !groundThrow && !expulsion &&
         (online || (!rule->damage[0] && !rule->damage[1]))) return text;
@@ -273,6 +379,21 @@ static u16 *Bt4Balance_ListText(s32 chara, u16 *text) {
     held = 0;
     for (line = text + 1; *line; line = Bt4Balance_NextLine(line)) {
         end = Bt4Balance_LineEnd(line);
+        if (chara == BT4_VOLLEY_FIGHTER && row == 4 && end - line >= 3 &&
+            line[0] == '!' && line[2] == '$') {
+            const u16 *volley = Bt4Balance_ListRow(BT4_VOLLEY_DONOR, 3);
+            if (volley != NULL) {
+                const u16 *stop = Bt4Balance_LineEnd(volley);
+                while (volley < stop) *out++ = *volley++;
+                *out++ = '\n';
+                static const u16 controls[] = {
+                    '!','1','#','<','P','A','D','=',0xFF2C,0xFF12,0xFF0B,0x25A1,'>','\n',
+                    '!','8','#','<','P','A','D','=',0xFF32,0xFF11,0xFF0B,0x25A1,'>','\n',
+                    '!','4','#','<','P','A','D','=',0xFF2C,0xFF11,0xFF0B,0x25A1,'>','\n',0
+                };
+                for (const u16 *control = controls; *control; ++control) *out++ = *control;
+            }
+        }
         title = end - line >= 6 && line[0] == '!' && line[2] == '*';
         if (title) {
             row++;

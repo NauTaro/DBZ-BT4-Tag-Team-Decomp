@@ -143,7 +143,7 @@ static uint64_t read64(const unsigned char*p){return Ttw_Read(p)|(uint64_t)Ttw_R
 
 typedef struct {TtChannel io;uint32_t id,ack;int room;time_t heard;} Peer;
 
-typedef struct {TtRoom state;char code[7];TtInputs inputs;} Room;
+typedef struct {TtRoom state;char code[7];TtInputs inputs;TtFusionItems fusion_items;unsigned fusion_parts;} Room;
 
 static Peer peers[TT_CONNECTIONS];static Room rooms[TT_ROOMS];static uint32_t serial=100;
 
@@ -262,6 +262,16 @@ static void command(int i){
         rc=Tt_ChooseItems(r,p->id,epoch,seat,(int)Ttw_Read(b+12),(int)Ttw_Read(b+16),items);break;}
     case TTW_OPTIONS:{TtOptions options;rc=Ttw_GetOptions(b+24,&options)?Tt_SetOptions(r,p->id,epoch,&options):TT_BAD_CHOICE;break;}
 
+    case TTW_FUSION_ITEMS:{
+        Room *room=&rooms[p->room];
+        rc=Ttw_AcceptFusionItems(r,room->fusion_items,&room->fusion_parts,p->id,b);
+        if(rc)break;
+        for(int peer=0;peer<TT_CONNECTIONS;++peer){
+            if(peer!=i&&peers[peer].room==p->room&&peers[peer].io.sock!=TT_INVALID)
+                if(!channel_queue(&peers[peer].io,b))peers[peer].io.failed=1;
+        }
+        return;
+    }
     case TTW_LOAD:
 
         rc=Tt_BeginLoad(r,p->id,epoch,read64(b+24));
@@ -276,11 +286,24 @@ static void command(int i){
 
     case TTW_ACK:rc=Tt_ArmAck(r,p->id,epoch);break;
 
-    case TTW_START:rc=Tt_Start(r,p->id,epoch);break;
+    case TTW_START:
+        rc = Tt_Start(r, p->id, epoch);
+        if (rc == TT_OK) {
+            const unsigned char neutral[TT_PAD_BYTES] = {0,0,0,0,127,127};
+            TtInputs *inputs = &rooms[p->room].inputs;
+            int frame, seat;
+            /* Clients submit frame + delay. Seed the same delay frames as
+               the hosted room kernel so playback can start at frame zero. */
+            for (frame = 0; frame < r->delay; ++frame)
+                for (seat = 0; seat < Tt_Count(r); ++seat)
+                    Tt_InputPut(inputs, epoch, seat, frame, neutral);
+        }
+        break;
     case TTW_BATTLE_RULES:rc=Tt_SetBattleRules(r,p->id,epoch,Ttw_Read(b+12));break;
     case TTW_TEAMS:rc=Tt_SetTeams(r,p->id,epoch,Ttw_Read(b+12),Ttw_Read(b+16));break;
     case TTW_ARENA:rc=Tt_SetArena(r,p->id,epoch,Ttw_Read(b+12),Ttw_Read(b+16),Ttw_Read(b+20));break;
     case TTW_SLOT:rc=Tt_SetSlot(r,p->id,epoch,Ttw_Read(b+12),Ttw_Read(b+16),Ttw_Read(b+20));break;
+    case TTW_MOVE:rc=Tt_MovePlayer(r,p->id,epoch,Ttw_Read(b+12),Ttw_Read(b+16));break;
 
     case TTW_INPUT:
 
@@ -298,7 +321,7 @@ static void command(int i){
 
             if(!rc){
 
-                for(j=0;j<r->team_size*2;++j)if(r->players[j].cpu)
+                for(j=0;j<Tt_Count(r);++j)if(r->players[j].cpu)
 
                     Tt_InputPut(q,epoch,j,frame,neutral);
 
@@ -423,6 +446,10 @@ static int tag_random(void *out,unsigned size){
 static int cpu_fill,cpu_difficulty=2,local_room,ws_mode,ws_started,peer_mode;
 static int configured_ffa,configured_quick;
 static unsigned char shared_options_packet[TT_WIRE_BYTES];
+static TtFusionItems shared_fusion_items;
+static unsigned shared_fusion_parts;
+static uint32_t shared_fusion_epoch;
+static uint64_t shared_fusion_digest;
 static int shared_options_pending;
 static unsigned tag_pending_coop;
 void Port_TagModeOptions(int free_for_all,int quick){configured_ffa=free_for_all==1;configured_quick=quick==1;}
@@ -597,7 +624,7 @@ int Port_TagConnect(const char *server){
 }
 
 static int offline_mode, offline_training;
-void Port_TagClose(void){tag_stats_epoch=tag_stats_seed=0;tag_stats_finished=0;tag_stats_descriptor[0]=0;memset(shared_options_packet,0,sizeof(shared_options_packet));shared_options_pending=0;offline_mode=offline_training=0;if(peer_mode)TagPeer_Close();peer_mode=0;Port_TagWaitResumed();TagDirect_Close();tag_direct_supported=tag_direct_ticket=tag_direct_route=0;tag_direct_ticket_at=0;PortVoice_Leave(2);voice_ticket=0;voice_ticket_at=0;Port_TagMenuSet(0,0);Port_TagWaitClear();TagWs_Close();ws_mode=ws_started=0;ws_endpoint[0]=0;channel_close(&client);memset(&state,0,sizeof(state));memset(&received,0,sizeof(received));member=0;configure_pending=chat_count=cancel_pending=0;room_code[0]=error[0]=0;connecting=0;local_room=0;tag_caps_sent=tag_paced=tag_input_sent=tag_sync_count=0;tag_ping=-1;tag_ping_ack=0;tag_ping_at=0;tag_delay_margin=1;tag_delay_clean_frames=0;tag_delay_feedback_seen=0;tag_delay_adjusted=0;tag_pending_coop=0;tag_pending_buttons=tag_pending_l3=tag_pending_skip=0;tag_ping_count=tag_ping_cursor=0;tag_received_valid=0;SDL_SetAtomicInt(&tag_catchup,0);}
+void Port_TagClose(void){shared_fusion_parts=0;shared_fusion_epoch=0;shared_fusion_digest=0;tag_stats_epoch=tag_stats_seed=0;tag_stats_finished=0;tag_stats_descriptor[0]=0;memset(shared_options_packet,0,sizeof(shared_options_packet));shared_options_pending=0;offline_mode=offline_training=0;if(peer_mode)TagPeer_Close();peer_mode=0;Port_TagWaitResumed();TagDirect_Close();tag_direct_supported=tag_direct_ticket=tag_direct_route=0;tag_direct_ticket_at=0;PortVoice_Leave(2);voice_ticket=0;voice_ticket_at=0;Port_TagMenuSet(0,0);Port_TagWaitClear();TagWs_Close();ws_mode=ws_started=0;ws_endpoint[0]=0;channel_close(&client);memset(&state,0,sizeof(state));memset(&received,0,sizeof(received));member=0;configure_pending=chat_count=cancel_pending=0;room_code[0]=error[0]=0;connecting=0;local_room=0;tag_caps_sent=tag_paced=tag_input_sent=tag_sync_count=0;tag_ping=-1;tag_ping_ack=0;tag_ping_at=0;tag_delay_margin=1;tag_delay_clean_frames=0;tag_delay_feedback_seen=0;tag_delay_adjusted=0;tag_pending_coop=0;tag_pending_buttons=tag_pending_l3=tag_pending_skip=0;tag_ping_count=tag_ping_cursor=0;tag_received_valid=0;SDL_SetAtomicInt(&tag_catchup,0);}
 
 int Port_TagReselect(void){
 
@@ -725,7 +752,7 @@ void Port_TagOpenListedWithRules(int size,int limit,int delay,const char *name,u
 #ifdef BT4_TAG_TEAM_EXPANDED
     {TtOptions options;extern int Port_Setting(const char*,int);Tt_OptionsDefault(&options);
         static const char *const keys[]={"tag_off_custom","tag_off_senzu","tag_off_joint","tag_off_fusion","tag_fusion_seconds",
-        "tag_revive_team1","tag_revive_team2","tag_revive_seconds","tag_revive_charge","tag_revive_health","tag_revive_radius","tag_revive_cpu","tag_revive_opacity"};
+        "tag_revive_team1","tag_revive_team2","tag_revive_seconds","tag_revive_charge","tag_revive_health","tag_revive_radius","tag_revive_cpu","tag_revive_opacity","tag_fusion_control","tag_fusion_swap","tag_fusion_prep","tag_fusion_temporary","tag_fusion_prep_enabled","tag_fusion_radius","tag_potara_prep","tag_fusion_potara"};
         for(int i=0;i<TT_OPTION_SCALARS;++i)options.value[i]=Port_Setting(keys[i],options.value[i]);
         static const char *const fields[]={"scale","max","start","percent","freeze"};
         int teamIndex[2]={0};for(int i=0;i<10;++i){int team=i<configured_left+configured_right?(i==0?0:i==1?1:i<configured_left+1?0:1):i&1;
@@ -806,6 +833,27 @@ void Port_TagCommand(int command,int a,int b){
 
     request(packet);
 
+}
+
+int Port_TagPublishFusionItems(const TtFusionItems items){
+    if(!Port_TagHost()||state.phase!=TT_SELECT)return 0;
+    if(!state.options.value[TT_OPT_FUSION_POTARA_SOURCE])return 1;
+    unsigned char packet[TT_WIRE_BYTES];
+    for(unsigned part=0;part<TT_FUSION_PACKET_COUNT;++part){
+        Ttw_FusionItemsPacket(packet,state.epoch,part,items);
+        if(Ttw_AcceptFusionItems(&state,shared_fusion_items,&shared_fusion_parts,member,packet)!=TT_OK)
+            return 0;
+        request(packet);
+        if(state.phase!=TT_SELECT)return 0;
+    }
+    shared_fusion_epoch=state.epoch;
+    shared_fusion_digest=state.fusion_items_digest;
+    return 1;
+}
+const uint16_t *Port_TagFusionItems(int chara){
+    if(chara<0||chara>=TT_FUSION_FIGHTERS||!state.fusion_items_digest||
+        shared_fusion_parts!=TT_FUSION_PACKET_COUNT)return NULL;
+    return shared_fusion_items[chara];
 }
 
 static int tag_read_packet(unsigned char *packet,Uint64 *at,int *direct){
@@ -925,11 +973,27 @@ void Port_TagPoll(void){
         }
 
         if(Ttw_Read(client.in)==TT_PROTOCOL&&Ttw_Read(client.in+4)==TTW_OPTIONS_STATE){memcpy(shared_options_packet,client.in,TT_WIRE_BYTES);continue;}
+        if(Ttw_Read(client.in+4)==TTW_FUSION_ITEMS){
+            if(Ttw_AcceptFusionItems(&state,shared_fusion_items,&shared_fusion_parts,state.host,client.in)!=TT_OK){
+                fail("Invalid shared fusion Potara data.");return;
+            }
+            shared_fusion_epoch=state.epoch;
+            shared_fusion_digest=state.fusion_items_digest;
+            continue;
+        }
+        int previous_phase=state.phase;
         if(!Ttw_Decode(client.in,&state,&member,&result,room_code)){fail("Incompatible TAG TEAM server.");return;}
 #ifdef BT4_TAG_TEAM_EXPANDED
         if(state.phase!=TT_CLOSED&&!state.options_hash){fail("This TAG TEAM room needs the same updated test build on every client.");return;}
 #endif
         if(state.options_hash&&!Ttw_ApplyOptions(shared_options_packet,&state)){fail("Shared TAG TEAM settings are missing or incompatible.");return;}
+        if(previous_phase==TT_FIGHT&&state.phase==TT_LOADING&&state.result_choice==0)
+            shared_fusion_epoch=state.epoch;
+        if(state.epoch==shared_fusion_epoch)state.fusion_items_digest=shared_fusion_digest;
+        if(state.phase==TT_LOADING&&state.options.value[TT_OPT_FUSION_POTARA_SOURCE]&&
+           (!state.fusion_items_digest||state.load_digest!=Tt_LoadDigest(&state))){
+            fail("Shared fusion Potara data is missing or incompatible.");return;
+        }
         shared_options_pending=0;
         if(peer_mode&&!result){
             char descriptor[8192];PortVoiceRoomMember people[TT_MAX_PLAYERS];int i,count=0;
@@ -1237,8 +1301,26 @@ int Port_TagActorHealth(int actor,int32_t values[5]){
     memcpy(values,state.options.value+TT_OPTION_SCALARS+state.players[actor].lobby_slot*5,20);return 1;
 }
 const uint16_t *Port_TagPlayerItems(int actor){return actor>=0&&actor<Tt_Count(&state)&&state.options.version?state.players[actor].items:NULL;}
+int Port_TagLocalWarrior(int chara, int costume) {
+    extern int Port_SkinIsWarrior(int skin), Port_SkinChara(int skin), Port_SkinCostumes(int skin);
+    int skin;
+    if (!local_room || !Port_TagOfflineMode() || costume < 8) return 0;
+    skin = (costume - 8) / 4;
+    return Port_SkinIsWarrior(skin) && Port_SkinChara(skin) == chara &&
+           (costume - 8) % 4 < Port_SkinCostumes(skin);
+}
+
 void Port_TagChoiceItems(int chara,int costume,const uint16_t items[8]){
-    if(local_room){Port_TagCommand(TTW_CHOOSE,chara,costume);return;}
+    if (local_room) {
+        int seat = Port_TagDraftSeat();
+        int warrior = Port_TagLocalWarrior(chara, costume);
+        Port_TagCommand(TTW_CHOOSE, chara, warrior ? 0 : costume);
+        /* Local roster indices only exist on this machine. Keep the same
+           validation and turn progression as a stock fighter. */
+        if (warrior && !error[0] && seat >= 0 && seat < Tt_Count(&state))
+            state.players[seat].costume = costume;
+        return;
+    }
     unsigned char p[512];Ttw_Request(p,TTW_CHOOSE,state.epoch);Ttw_Write(p+12,chara);Ttw_Write(p+16,costume);Ttw_Write(p+20,Port_TagDraftSeat());
     for(int i=0;i<8;++i){unsigned v=Port_TagOfflineCustom()&&items?items[i]:0;if(v>350)return;p[24+i*2]=(unsigned char)v;p[25+i*2]=(unsigned char)(v>>8);}
     request(p);
@@ -1261,6 +1343,15 @@ int Port_TagCPU(int seat){return seat>=0&&seat<TT_MAX_PLAYERS?state.players[seat
 
 int Port_TagDifficulty(int seat){return seat>=0&&seat<TT_MAX_PLAYERS?state.players[seat].difficulty:0;}
 
+int Port_TagDraftPicker(void){
+    uint32_t picker=0;
+    if(!Port_TagNetwork()||!Port_TagRulesV2()||state.free_for_all||Tt_DraftTurn(&state,&picker)<0)return -1;
+    return Tt_Seat(&state,picker);
+}
+int Port_TagShownDraftSeat(void){
+    uint32_t picker=0;
+    return Port_TagDraftPicker()<0?-1:Tt_DraftTurn(&state,&picker);
+}
 int Port_TagDraftSeat(void){
 
     int team,seat=Port_TagSeat();
@@ -1270,6 +1361,11 @@ int Port_TagDraftSeat(void){
     if(state.phase!=TT_SELECT)return -1;
     if(Port_TagRulesV2()){
         int i;
+        if(!state.free_for_all&&Port_TagNetwork()){
+            uint32_t picker=0;
+            int turn=Tt_DraftTurn(&state,&picker);
+            return picker==member?turn:-1;
+        }
         if(!state.players[seat].confirmed)return seat;
         if(member==state.host)for(i=0;i<Tt_Count(&state);++i)
             if(state.players[i].cpu&&!state.players[i].confirmed)return i;
@@ -1403,7 +1499,7 @@ int Port_TagSendInput(uint32_t frame,const unsigned char pad[TT_PAD_BYTES]){
          * neutral input. Preserve held controls but never repeat one-shot commands. */
         for(;next<=frame;++next){
             Ttw_Request(packet,TTW_INPUT,state.epoch);Ttw_Write(packet+12,next);
-            if(next<frame){memcpy(packet+16,tag_input_pad,TT_PAD_BYTES);packet[22]&=0x30;packet[24]=0;}
+            if(next<frame){memcpy(packet+16,tag_input_pad,TT_PAD_BYTES);packet[22]&=0x70;packet[24]=0;}
             else{
                 memcpy(packet+16,pad,TT_PAD_BYTES);Ttw_Write(packet+16,Ttw_Read(pad)|tag_pending_buttons);
                 packet[22]=tag_merge_target_input(tag_pending_l3,pad[6]);

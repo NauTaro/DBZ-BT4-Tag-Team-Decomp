@@ -610,24 +610,24 @@ void Ps_Prompt(s32 kind, char *label) {
     }
 }
 
-static f32 Ps_PromptX(s32 k, f32 x) { /* where prompt k starts: laid from the right edge leftwards */
-    s32 i;
-
-    for (i = sPsPromptCount - 1; i >= k; i--) {
-        x -= Ps_MsgWidth(sPsPromptLabel[i], 1.0f) + Ps_ButtonW(sPsPromptKind[i], 19.0f) + 16.0f;
+static f32 Ps_PromptX(s32 first, f32 right, f32 scale) {
+    for (s32 i = sPsPromptCount - 1; i >= first; i--) {
+        right -= (Ps_MsgWidth(sPsPromptLabel[i], 1.0f) +
+                  Ps_ButtonW(sPsPromptKind[i], 19.0f) + 16.0f) * scale;
     }
-    return x;
+    return right;
 }
 
 void Ps_PromptsDrawAt(f32 right) {
-    s32 k;
-
-    for (k = 0; k < sPsPromptCount; k++) {
-        f32 bw = Ps_ButtonW(sPsPromptKind[k], 19.0f);
-        f32 x = Ps_PromptX(k, right);
-
-        Ps_Button(sPsPromptKind[k], x + bw * 0.5f, 425.0f, 19.0f);
-        Ps_Msg(x + bw + 5.0f, 425.0f - (PS_MSG_BASE - PS_MSG_CAP * 0.5f), sPsPromptLabel[k], 1.0f, 0x80); /* its capitals beside the button's middle */
+    const f32 width = right - Ps_PromptX(0, right, 1.0f);
+    const f32 available = right - 12.0f;
+    const f32 scale = width > available && available > 0.0f ? available / width : 1.0f;
+    for (s32 k = 0; k < sPsPromptCount; k++) {
+        const f32 bw = Ps_ButtonW(sPsPromptKind[k], 19.0f * scale);
+        const f32 x = Ps_PromptX(k, right, scale);
+        Ps_Button(sPsPromptKind[k], x + bw * 0.5f, 425.0f, 19.0f * scale);
+        Ps_Msg(x + bw + 5.0f * scale, 425.0f - (PS_MSG_BASE - PS_MSG_CAP * 0.5f) * scale,
+               sPsPromptLabel[k], scale, 0x80);
     }
 }
 
@@ -776,3 +776,14 @@ void Ps_TextRaw(f32 x,f32 y,char *s,f32 scale,f32 width,s32 style){
     PortOnline_Raw(1);Ps_Text(x,y,s,scale,width,style);PortOnline_Raw(0);
 }
 #endif
+
+void Ps_SelectionOwner36(s32 team,s32 slot,s32 player,const char*name,f32 left,f32 right){
+ char line[160],owner[24];
+ if(player<0)snprintf(owner,sizeof(owner),"CPU");else snprintf(owner,sizeof(owner),"PLAYER %d",player+1);
+ if(slot>=0)snprintf(line,sizeof(line),"TEAM %d | SLOT %d | %s%s%s",team+1,slot+1,owner,name&&name[0]?" | ":"",name?name:"");
+ else snprintf(line,sizeof(line),"TEAM %d | CONFIRM TEAM | %s%s%s",team+1,owner,name&&name[0]?" | ":"",name?name:"");
+ Ps_PageSet();Ps_Align(0);
+ Ps_Rect(left+3,1,right-3,24,Ps_Rgba(4,15,26,116),Ps_Rgba(4,15,26,116));
+ Ps_Rect(left+3,23,right-3,24,Ps_Rgba(255,204,70,128),Ps_Rgba(255,204,70,128));
+ Ps_Text(left+8,3,line,(right-left)>300?.80f:.55f,right-left-16,3);
+}

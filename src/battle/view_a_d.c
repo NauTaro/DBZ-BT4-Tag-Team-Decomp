@@ -337,7 +337,10 @@ s32 ChrView_StepLoad(ChrViewJob *job) {
         job->slot->obj = BtlObj_Create(3, &job->slot->file, 1);
         job->obj = BtlObj_Get(job->slot->obj);
 #ifdef PORT
-        if (gPortVariant != 0) {
+        extern s32 Port_ModPreviewIsWarrior(void);
+        extern s32 PortWarrior_IsBound(const void *obj);
+        if (gPortVariant != 0 && (*(void **)(job->obj + 0x754) == NULL ||
+            (!Port_ModPreviewIsWarrior() && !PortWarrior_IsBound(job->obj)))) {
             s32 index = job->slot - gChrView->slot;
             /* BT4 ELF 0x26BF0C: pose file 0xF3C + character, installed before
              * playing animation 7. File_LoadSync allocates the complete file;

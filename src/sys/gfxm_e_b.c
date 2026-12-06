@@ -199,6 +199,9 @@ void BtlObjMdl_BindFiles(ObjMdlObj *obj) {
             if (textureHeader != NULL && textureHeader[1] >= 8 &&
                 textureHeader[7] == 0x5A575458u) {
                 base = 0;
+                const u32 rampBlocks = textureHeader[6];
+                if (rampBlocks > 0x40 && rampBlocks <= 0x80 && textureHeader[3] <= 0x140 - rampBlocks)
+                    mdl->model->cbp2 = 0x3D40 - rampBlocks;
             }
             MdlTex_RebaseChain(0, mdl->meshes, mdl->model->tbp, mdl->model->cbp, 0x3D40, mdl->model->cbp2, base, base);
         }

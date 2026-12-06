@@ -17,6 +17,7 @@
 #include "battle/emotes.h"
 #ifdef PORT
 #include "battle_emote_motions.inc"
+#include "zw_limits.h"
 #endif
 
 extern void *memset(void *dst, s32 c, u32 n);
@@ -156,6 +157,9 @@ void BtlObjAnim_Retarget(BobjAnim *anim, BobjObj *obj, BobjObj *other, s32 useTa
     } else {
         scale = (*(f32 *)((u8 *)(*(void **)&obj->mdl) + 0x74)) / (*(f32 *)((u8 *)(*(void **)&other->mdl) + 0x74));
     }
+#ifdef PORT
+    if (!(scale > 0.05f && scale < 20.0f)) scale = 1.0f;
+#endif
     while (1) {
         id = bone->id;
         if (id < BOBJ_NODE_MAX && anim->track[id] != 0) {
@@ -395,9 +399,10 @@ void BtlObjAnim_SamplePosRot(BobjTrack *trk, Vec4 *pos, Quat *rot, u16 *cursor, 
 static struct {
     void *obj;
     const u8 *part;
+    const u8 *grab;
 } sPortWarrior[PORT_WARRIOR_OBJS];
 
-static void PortWarrior_Bind(void *obj, const u8 *part) {
+static void PortWarrior_Bind(void *obj, const u8 *part, const u8 *grab) {
     s32 i, slot = -1;
 
     if (part != NULL && memcmp(part, "BT3WARRI", 8) != 0) {
@@ -417,6 +422,37 @@ static void PortWarrior_Bind(void *obj, const u8 *part) {
     }
     sPortWarrior[slot].obj = part != NULL ? obj : NULL;
     sPortWarrior[slot].part = part;
+    sPortWarrior[slot].grab = part != NULL && grab != NULL && memcmp(grab, "ZWGR", 4) == 0 ? grab + 4 : NULL;
+}
+
+s32 PortWarrior_IsBound(const void *obj) {
+    s32 i;
+    for (i = 0; obj != NULL && i < PORT_WARRIOR_OBJS; ++i) {
+        if (sPortWarrior[i].obj == obj && sPortWarrior[i].part != NULL) return 1;
+    }
+    return 0;
+}
+
+static const u8 *PortWarrior_GrabData(void *obj) {
+    s32 i;
+    for (i = 0; i < PORT_WARRIOR_OBJS; ++i) {
+        if (sPortWarrior[i].obj == obj && sPortWarrior[i].grab != NULL)
+            return sPortWarrior[i].grab;
+    }
+    return NULL;
+}
+
+void *PortWarrior_GrabRecord(void *obj, u32 id) {
+    const u8 *grab = PortWarrior_GrabData(obj);
+    return grab != NULL && id >= 0x55 && id <= 0x56 ? (void *)(grab + 4 + (id - 0x55) * 0x30) : NULL;
+}
+
+s32 PortWarrior_GrabSlam(void *obj, s32 original) {
+    const u8 *grab = PortWarrior_GrabData(obj);
+    u32 flags;
+    if (grab == NULL) return original;
+    memcpy(&flags, grab, sizeof(flags));
+    return (flags & 0x200) != 0;
 }
 
 /* Puts the body's tail motion (the "TAIL" clip after the ranges: its length in frames, then the tracks of nodes
@@ -1055,6 +1091,15 @@ void BtlObjAnim_PlayFrom(BobjObj *obj, BobjObj *other, s32 anim, s32 useTable) {
     BobjAnim *data;
 
     ap = &obj->anim;
+#ifdef PORT
+    {
+        const s32 held = anim == 0x97 || anim == 0x9A || anim == 0x9B || anim == 0x189;
+        if (held && (other == NULL || other->mdl.anims[anim] == NULL)) {
+            BtlObjAnim_Play(obj, 0, anim, 1);
+            return;
+        }
+    }
+#endif
     ap->layer[0].data = BtlObjAnim_Load(other, obj->work->layer[0], anim, &size);
     obj->hit.node = 3;
     data = ap->layer[0].data;
@@ -1557,6 +1602,16 @@ void BtlObjHit_BuildVolumes(BobjObj *obj) {
     for (i = 0; i < BOBJ_ATK_NODE_MAX; i++) {
         if ((1 << i) & hit->nodeMask) {
             part = BtlObj_GetNodeByCode(obj, i);
+#ifdef PORT
+            if (part == NULL && (i == 13 || i == 14)) {
+                /* A borrowed weapon move can target a prop the body lacks.
+                   Keep the authored volume on the hand that would carry it. */
+                const s32 hand = i == 13 ? 8 : 11;
+                if (!(hit->nodeMask & (1 << hand)))
+                    part = BtlObj_GetNodeByCode(obj, hand);
+            }
+            if (part == NULL) continue;
+#endif
             if (hit->sphere == 1) {
                 offset.x = hit->x;
                 offset.y = hit->y;
@@ -1900,12 +1955,18 @@ void BtlObjMdl_CopyTexAlpha(BobjMdl *mdl, BobjTexTable *src, BobjTexTable *dst) 
 
 #ifdef PORT /* the original passes no third argument: a2 still holds this function's own `dst` at the call.
                Written out, the compiler copies it through v0 (no explicit form reproduces the code). */
+    if (dst == NULL) return;
     Res_RelocateOffsets(&hdr, dst, dst);
+    if (hdr->rec == NULL || src == NULL || src->rec == NULL || mdl->model->faceTex >= src->count) return;
+    if (*(u8 **)(src->rec + mdl->model->faceTex * 0x40 + 0x3C) == NULL) return;
 #else
     Res_RelocateOffsets(&hdr, dst);
 #endif
     from = *(u8 **)(src->rec + mdl->model->faceTex * 0x40 + 0x3C) + 0x60;
     for (i = 0; i < hdr->count; i++) {
+#ifdef PORT
+        if (*(u8 **)(hdr->rec + i * 0x40 + 0x3C) == NULL) continue;
+#endif
         to = *(u8 **)(hdr->rec + i * 0x40 + 0x3C) + 0x60;
         for (j = 0; j < 16; j++) {
             to[j * 4 + 3] = from[j * 4 + 3];
@@ -2122,6 +2183,9 @@ s32 BtlObjMdl_HasMouthSet(BobjMdl *mdl, s32 n) {
     if (i < 0) {
         return 0;
     }
+#ifdef PORT
+    if (i >= 8) return 0;
+#endif
     return mdl->mouthTexA[i] != NULL;
 }
 
@@ -2525,11 +2589,23 @@ BObjTexEntry *BtlObj_GetFaceTexture(BObj *obj) {
     }
     shape = BtlObj_GetSubState(obj);
     if (shape >= 4) {
+#ifdef PORT
+        if (shape >= 8) return NULL;
+#endif
         set = obj->mdl.mouthB[shape];
         if (set != NULL) {
-            return set->entries + ((*(void **)((u8 *)obj + 0x20) == *(void **)((u8 *)obj + 0x48)) ? 1 : 0);
+            s32 index = (*(void **)((u8 *)obj + 0x20) == *(void **)((u8 *)obj + 0x48)) ? 1 : 0;
+#ifdef PORT
+            if ((u32)index >= set->count || set->entries == NULL) return NULL;
+#endif
+            return set->entries + index;
         }
-    } else if (face->eye != 0) {
+    } else if (face->eye != 0
+#ifdef PORT
+        && obj->mdl.eyes != NULL && obj->mdl.eyes->entries != NULL &&
+           (u32)face->eye <= obj->mdl.eyes->count
+#endif
+    ) {
         return &obj->mdl.eyes->entries[face->eye] - 1;
     }
     return NULL;
@@ -2619,6 +2695,30 @@ void *BObjFile_GetEntry(BObjFile *file, s32 n) {
     return NULL;
 }
 
+#ifdef PORT
+void BtlObjAnim_PlayTechniqueModel(BObj *obj, s32 anim, s32 move) {
+    BobjObj *play = (BobjObj *)obj;
+    if (anim < 0 || anim >= ZW_SCENE_MOTION_TRACKS)
+        return;
+
+    BObjFile *file = &obj->slot->file[0];
+    if (move >= 0 && move < ZW_SCENE_MOTION_MOVES && file->id >= 0x100000 &&
+        file->buf != NULL && file->buf[0] == ZW_SCENE_MODEL_PARTS &&
+        file->size >= (ZW_SCENE_MODEL_PARTS + 2) * sizeof(u32)) {
+        s32 entry = 1 + ZW_SCENE_MOTION_FIRST + move * ZW_SCENE_MOTION_TRACKS + anim;
+        u32 start = file->buf[entry] & ~3u, end = file->buf[entry + 1] & ~3u;
+        if (end <= (u32)file->size && start < end && end - start >= sizeof(BobjAnim)) {
+            BobjAnim *original = play->mdl.modelAnims[anim];
+            play->mdl.modelAnims[anim] = (BobjAnim *)((u8 *)file->buf + start);
+            BtlObjAnim_PlayModel(play, anim, 0);
+            play->mdl.modelAnims[anim] = original;
+            return;
+        }
+    }
+    BtlObjAnim_PlayModel(play, anim, 0);
+}
+#endif
+
 /* Fills the object's table pointers from the files of its resource slot. */
 /* The original's object type nests the model block: the two arrays written through `obj` are addressed as
    (obj + 0x20) + 0xA0 / + 0x90, and this compiler splits every member offset into a multiple of 16 (added to the
@@ -2698,6 +2798,7 @@ void BtlObj_BindTables(BObj *obj) {
     void *aux;
     u8 *tables;
 
+    Bt4Volley_ForgetObject(obj);
     mdl = &obj->mdl;
     slot = obj->slot;
     mdl->unk00 = BObjFile_GetEntry(&slot->file[0], 3);
@@ -2768,11 +2869,14 @@ void BtlObj_BindTables(BObj *obj) {
     if (tables != NULL) Bt4Balance_BindMoves(mdl, Bt4_MoveDonor(slot), tables);
     mdl->chain = BObjFile_GetEntry(&slot->file[0], 0x17);
 #ifdef PORT
-    if (slot->file[0].id >= 0x100000 && ((u32 *)slot->file[0].buf)[0] >= 53) {
-        u16 *skillText = BObjFile_GetEntry(&slot->file[0], 45);
-        if (skillText != NULL && skillText[0] == 0xFEFF) mdl->unkA4 = skillText;
-        PortWarrior_Bind(obj, BObjFile_GetEntry(&slot->file[0], 0x35));
-        if (((u32 *)slot->file[0].buf)[0] >= 55) {
+    if (slot->file[0].id >= 0x100000 && slot->file[0].buf != NULL && ((u32 *)slot->file[0].buf)[0] >= 53) {
+        const u8 *warrior = BObjFile_GetEntry(&slot->file[0], 0x35);
+        const u8 *grab = ((u32 *)slot->file[0].buf)[0] >= 56 ? BObjFile_GetEntry(&slot->file[0], 56) : NULL;
+        PortWarrior_Bind(obj, warrior, grab);
+        if (warrior != NULL && memcmp(warrior, "BT3WARRI", 8) == 0 &&
+            ((u32 *)slot->file[0].buf)[0] >= 55) {
+            u16 *skillText = BObjFile_GetEntry(&slot->file[0], 45);
+            if (skillText != NULL && skillText[0] == 0xFEFF) mdl->unkA4 = skillText;
             void *param = BObjFile_GetEntry(&slot->file[0], 18);
             if (param != NULL) mdl->unk91C = param;
             void *supers = BObjFile_GetEntry(&slot->file[0], 24);
@@ -2781,9 +2885,14 @@ void BtlObj_BindTables(BObj *obj) {
             if (skills != NULL) mdl->unk918 = skills;
             void *placements = BObjFile_GetEntry(&slot->file[0], 28);
             if (placements != NULL) mdl->unk920 = placements;
+            /* DemoCam_PlayObjAnim reads the intro and victory camera pointers here. */
+            for (i = 0; i < 2; ++i) {
+                void *camera = BObjFile_GetEntry(&slot->file[0], 54 + i);
+                if (camera != NULL) ((BObjBindView *)obj)->res.mdl.unk98[i] = camera;
+            }
         }
     } else {
-        PortWarrior_Bind(obj, NULL);
+        PortWarrior_Bind(obj, NULL, NULL);
     }
 #endif
 }

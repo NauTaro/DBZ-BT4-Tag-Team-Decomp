@@ -33,6 +33,7 @@ static void clear_choices(TtRoom *r) {
         r->players[i].ended=0;
     }
     r->load_digest = 0;
+    r->fusion_items_digest = 0;
     for(int j=0;j<TT_MAX_PLAYERS;++j)memset(r->players[j].items,0,sizeof(r->players[j].items));
     r->options_hash=Tt_OptionsHash(r);
 }
@@ -40,10 +41,10 @@ static void clear_choices(TtRoom *r) {
 static const char *const option_keys[TT_OPTION_SCALARS]={
     "tag_off_custom","tag_off_senzu","tag_off_joint","tag_off_fusion","tag_fusion_seconds",
     "tag_revive_team1","tag_revive_team2","tag_revive_seconds","tag_revive_charge",
-    "tag_revive_health","tag_revive_radius","tag_revive_cpu","tag_revive_opacity"};
-static const int option_defaults[TT_OPTION_SCALARS]={1,0,1,1,150,0,0,10,0,25,40,1,30};
-static const int option_min[TT_OPTION_SCALARS]={0,0,0,0,10,0,0,5,0,1,20,0,10};
-static const int option_max[TT_OPTION_SCALARS]={1,5,1,1,600,1,1,20,1,100,100,1,80};
+    "tag_revive_health","tag_revive_radius","tag_revive_cpu","tag_revive_opacity","tag_fusion_control","tag_fusion_swap","tag_fusion_prep","tag_fusion_temporary","tag_fusion_prep_enabled","tag_fusion_radius","tag_potara_prep","tag_fusion_potara"};
+static const int option_defaults[TT_OPTION_SCALARS]={1,0,1,1,150,0,0,10,0,25,40,1,30,0,20,4,0,0,40,0,0};
+static const int option_min[TT_OPTION_SCALARS]={0,0,0,0,1,0,0,5,0,1,20,0,10,0,1,3,0,0,20,0,0};
+static const int option_max[TT_OPTION_SCALARS]={1,5,1,1,3599,1,1,20,1,100,100,3,80,1,3599,20,1797648,1,100,20,3};
 void Tt_OptionsDefault(TtOptions *o){
     int i;memset(o,0,sizeof(*o));o->version=TT_OPTIONS_VERSION;
     for(i=0;i<TT_OPTION_SCALARS;++i)o->value[i]=option_defaults[i];
@@ -60,6 +61,7 @@ int Tt_OptionIndex(const char *key){
 int Tt_OptionsValid(const TtOptions *o){
     int i;if(o->version!=TT_OPTIONS_VERSION&&o->version!=TT_OPTION_COMBAT_VERSION)return 0;
     for(i=0;i<TT_OPTION_SCALARS;++i)if(o->value[i]<option_min[i]||o->value[i]>option_max[i])return 0;
+    if(((o->value[TT_OPT_FUSION_TEMP]>>15)&7)>6||((o->value[TT_OPT_FUSION_TEMP]>>18)&7)>6)return 0;
     for(i=0;i<10;++i){const int32_t *v=&o->value[TT_OPTION_SCALARS+i*5];
         if(v[0]<1||v[0]>100||v[1]<0||v[1]>9999999||v[2]<0||v[2]>9999999||v[3]<1||v[3]>100||v[4]<0||v[4]>1)return 0;}
     if(o->version==TT_OPTION_COMBAT_VERSION)for(i=0;i<TT_MAX_PLAYERS;++i){
@@ -265,6 +267,25 @@ int Tt_CancelSelect(TtRoom *r,uint32_t sender,uint32_t epoch){
     restore_lobby_slots(r);clear_choices(r);r->phase=TT_LOBBY;++r->epoch;++r->revision;
     return TT_OK;
 }
+/* One shared order: host team first; interleave each human and one CPU.
+ * Extra CPUs round-robin among that team's humans, or go to the host. */
+int Tt_DraftTurn(const TtRoom *r,uint32_t *picker){
+    int host=Tt_Seat(r,r->host),first=host>=0?r->players[host].team:0;
+    if(r->phase!=TT_SELECT)return -1;
+    for(int t=0;t<2;++t){
+        int humans[TT_MAX_PLAYERS],cpus[TT_MAX_PLAYERS],nh=0,nc=0,team=first^t;
+        for(int i=0;i<capacity(r);++i){
+            const TtPlayer *p=&r->players[i];
+            if(!p->member||p->team!=team)continue;
+            if(p->cpu)cpus[nc++]=i;else humans[nh++]=i;
+        }
+        for(int i=0;i<nh||i<nc;++i){
+            if(i<nh&&!r->players[humans[i]].confirmed){*picker=r->players[humans[i]].member;return humans[i];}
+            if(i<nc&&!r->players[cpus[i]].confirmed){*picker=nh?r->players[humans[i%nh]].member:r->host;return cpus[i];}
+        }
+    }
+    return -1;
+}
 int Tt_Choose(TtRoom *r, uint32_t sender, uint32_t epoch, int chara, int costume) {
     return Tt_ChooseSeat(r,sender,epoch,Tt_Seat(r,sender),chara,costume);
 }
@@ -272,7 +293,11 @@ int Tt_ChooseSeat(TtRoom *r, uint32_t sender, uint32_t epoch,int seat,int chara,
     int rc = valid(r, sender, epoch, TT_SELECT);
     if (rc) return rc;
     if(seat<0||seat>=capacity(r)||!r->players[seat].member)return TT_BAD_MEMBER;
-    if(r->players[seat].cpu ? sender!=r->host : sender!=r->players[seat].member)return TT_NOT_OWNER;
+    if(chara!=-1&&r->options.version==TT_OPTION_COMBAT_VERSION&&!r->free_for_all){
+        uint32_t picker=0;
+        if(Tt_DraftTurn(r,&picker)!=seat)return TT_NOT_TURN;
+        if(sender!=picker)return TT_NOT_OWNER;
+    }else if(r->players[seat].cpu ? sender!=r->host : sender!=r->players[seat].member)return TT_NOT_OWNER;
     /* Undo only the requesting player's choice, or a CPU owned by the host.
      * Keep the draft phase, epoch and every other participant's selection. */
     if(chara==-1){
@@ -303,6 +328,10 @@ uint64_t Tt_LoadDigest(const TtRoom *r){
     h=load_word(h,TT_PROTOCOL);h=load_word(h,(uint32_t)r->free_for_all);h=load_word(h,(uint32_t)r->content);h=load_word(h,(uint32_t)(r->content>>32));
     h=load_word(h,(uint32_t)r->team_size);h=load_word(h,(uint32_t)r->time);h=load_word(h,(uint32_t)r->delay);h=load_word(h,(uint32_t)count);
     if(r->options_hash)h=load_word(h,r->options_hash);
+    if(r->options.value[TT_OPT_FUSION_POTARA_SOURCE]){
+        h=load_word(h,(uint32_t)r->fusion_items_digest);
+        h=load_word(h,(uint32_t)(r->fusion_items_digest>>32));
+    }
     if(r->battle_rules){
         h=load_word(h,r->battle_rules);
         h=load_word(h,(uint32_t)r->stage);
@@ -317,6 +346,8 @@ int Tt_BeginLoad(TtRoom *r, uint32_t sender, uint32_t epoch, uint64_t digest) {
     int rc = owner(r, sender, epoch, TT_SELECT);
     if (rc) return rc;
     if (Tt_Turn(r, 0) >= 0 || Tt_Turn(r, 1) >= 0) return TT_NOT_READY;
+    if(r->options.value[TT_OPT_FUSION_POTARA_SOURCE]&&!r->fusion_items_digest)return TT_NOT_READY;
+    if(digest!=Tt_LoadDigest(r))return TT_MISMATCH;
     r->phase = TT_LOADING;
     r->load_digest = digest;
     ++r->revision;

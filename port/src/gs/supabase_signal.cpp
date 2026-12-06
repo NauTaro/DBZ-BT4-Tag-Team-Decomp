@@ -112,7 +112,11 @@ static void saveIdentity(){saveIdentityFor(currentIdentity());}
 struct State {
     std::mutex lock;SDL_Thread *thread=nullptr;SDL_Semaphore *wake=nullptr;
     std::atomic<bool> quit{false};std::atomic<int> status{0};
-    std::atomic<int> oauthCommand{0}, oauthStatus{BT4_ONLINE_LOGIN_IDLE};
+    std::atomic<int> accountStatus{BT4_ONLINE_LOGIN_IDLE};
+    unsigned accountRevision=0;
+    std::atomic<unsigned> accountGeneration{0};
+    int accountCommand=0;
+    std::string accountName, accountPassword;
     unsigned consumers=0,realtime=0;
     std::atomic<int> projectIndex{0};
     std::deque<std::string> releasedGenerations;
@@ -443,21 +447,30 @@ extern "C" int Bt4Signal_Open(void){
     state.thread=SDL_CreateThread(cloudBackend()?cloudEntry:entry,"BT4 online signaling",nullptr);if(!state.thread){SDL_DestroySemaphore(state.wake);state.wake=nullptr;return 0;}return 1;
 }
 extern "C" int Bt4Signal_Status(void){return state.status;}
-extern "C" int Bt4OnlineLogin_Start(int provider, int recover) {
-    if (!cloudBackend() || (provider != 1 && provider != 2) || !Bt4Signal_Open()) return 0;
+extern "C" int Bt4OnlineLogin_Start(int action, const char *name, const char *password) {
+    if (!cloudBackend() || action < BT4_ACCOUNT_RESUME || action > BT4_ACCOUNT_GUEST ||
+        !name || !password || strlen(name) > 19 || strlen(password) > 128 || !Bt4Signal_Open()) return 0;
     std::lock_guard<std::mutex> guard(state.lock);
     if (!state.roomGeneration.empty()) return 0;
-    state.oauthStatus = BT4_ONLINE_LOGIN_PENDING;
-    state.oauthCommand = provider + (recover ? 2 : 0);
+    ++state.accountRevision;
+    state.accountName = name;
+    state.accountPassword = password;
+    state.accountCommand = action;
+    state.accountStatus = action == BT4_ACCOUNT_RESUME ? BT4_ONLINE_LOGIN_CHECKING : BT4_ONLINE_LOGIN_PENDING;
     wake(nullptr);
     return 1;
 }
 extern "C" void Bt4OnlineLogin_Cancel(void) {
-    state.oauthCommand = -1;
-    state.oauthStatus = BT4_ONLINE_LOGIN_IDLE;
-    wake(nullptr);
+    std::lock_guard<std::mutex> guard(state.lock);
+    ++state.accountRevision;
+    state.accountCommand = 0;
+    std::fill(state.accountPassword.begin(), state.accountPassword.end(), '\x5c0');
+    state.accountPassword.clear();
+    state.accountName.clear();
+    state.accountStatus = BT4_ONLINE_LOGIN_IDLE;
 }
-extern "C" int Bt4OnlineLogin_Status(void) { return state.oauthStatus.load(); }
+extern "C" int Bt4OnlineLogin_Status(void) { return state.accountStatus.load(); }
+extern "C" unsigned Bt4Signal_AccountGeneration(void) { return state.accountGeneration.load(); }
 extern "C" void Bt4Signal_Listen(int consumer,int enabled){if(consumer<0||consumer>5)return;std::lock_guard<std::mutex> g(state.lock);if(enabled){state.consumers|=1u<<consumer;if(consumer<3)state.realtime|=1u<<consumer;}else{state.consumers&=~(1u<<consumer);state.realtime&=~(1u<<consumer);state.events[consumer].clear();++state.sessions[consumer];
         state.jobs.erase(std::remove_if(state.jobs.begin(),state.jobs.end(),[&](const Job &j){return j.consumer==consumer&&j.op!="leave"&&j.op!="cancel"&&j.op!="ranked_report"&&j.op!="match_report";}),state.jobs.end());}}
 extern "C" int Bt4Signal_Command(int consumer,unsigned serial,const char *op,const char *args){

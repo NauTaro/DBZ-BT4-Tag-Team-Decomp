@@ -417,6 +417,15 @@ s32 BtlCharApi_GetHpMax(s32 objId) {
     return 0;
 }
 
+#ifdef PORT
+s32 BtlCharApi_GetNativeHpMax(s32 objId) {
+    extern s32 BtlMember_NativeMaximum(BtlCapiBChr *, s32);
+    BtlCapiBChr *chr = BtlChar_FindByObjId(objId);
+
+    return chr ? BtlMember_NativeMaximum(chr, BtlMember_GetActiveIndex(chr)) : 0;
+}
+#endif
+
 /* Ki of the active member (no caller). */
 s32 BtlCharApi_GetKi(s32 objId) {
     BtlCapiBChr *chr = BtlChar_FindByObjId(objId);

@@ -24,6 +24,19 @@ int Port_TagSharedHealthAll(int32_t values[2][5][5]);
 void Port_TagChoiceItems(int chara,int costume,const uint16_t items[8]);
 const uint16_t *Port_TagPlayerItems(int actor);
 #define TT_WIRE_BYTES 512
+/* A room transfers only the selected preset, in fighter ID order. */
+#define TTW_FUSION_ITEMS 27
+#define TT_FUSION_FIGHTERS 512
+#define TT_FUSION_ITEMS_PER_FIGHTER 8
+#define TT_FUSION_FIGHTERS_PER_PACKET ((TT_WIRE_BYTES - 16 - 4) / 16)
+#define TT_FUSION_PACKET_COUNT ((TT_FUSION_FIGHTERS + TT_FUSION_FIGHTERS_PER_PACKET - 1) / TT_FUSION_FIGHTERS_PER_PACKET)
+typedef uint16_t TtFusionItems[TT_FUSION_FIGHTERS][TT_FUSION_ITEMS_PER_FIGHTER];
+void Ttw_FusionItemsPacket(unsigned char *packet, uint32_t epoch, unsigned part,
+                           const TtFusionItems items);
+int Ttw_ReadFusionItemsPacket(const unsigned char *packet, uint32_t epoch,
+                              unsigned expected_part, TtFusionItems items);
+int Ttw_AcceptFusionItems(TtRoom *room, TtFusionItems items, unsigned *parts,
+                          uint32_t sender, const unsigned char *packet);
 enum { TTW_OPEN=1, TTW_JOIN, TTW_SELECT, TTW_CHOOSE, TTW_LOAD, TTW_LOADED,
        TTW_ARM, TTW_ACK, TTW_START, TTW_PING, TTW_INPUT, TTW_CANCEL_SELECT=12, TTW_TEAMS=13, TTW_SLOT=14, TTW_ARENA=15, TTW_CHAT=16, TTW_HASH=17, TTW_RESULT=18, TTW_MOVE=19, TTW_VOICE_TICKET=20, TTW_RESULT_ENDED=21, TTW_STATE=100, TTW_FRAME };
 uint32_t Ttw_Read(const unsigned char *p);

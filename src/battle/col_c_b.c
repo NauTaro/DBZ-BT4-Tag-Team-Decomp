@@ -86,7 +86,7 @@ u64 FontIcon_XboxTex0(s32 texture) {
     }
     if (!PortInput_XboxGlyphs(0))
         return 0;
-    return TBO_TEX0(picture);
+    return TBO_TEX0(picture) | 2ULL;
 }
 #endif
 

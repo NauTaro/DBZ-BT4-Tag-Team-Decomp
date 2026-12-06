@@ -541,6 +541,10 @@ void BtlAct_PrepareAttack(BtlActChr *chr, s32 id) {
         }
         chr->nextAttack.parts = BtlUtil_Max(rec->parts, 1);
         chr->nextAttack.flags = rec->flags;
+#ifdef BT4_TAG_TEAM_EXPANDED
+        if(TagBattle_Active() && id>=0x9E&&id<=0xA2&&chr->act.current>=0x67&&chr->act.current<=0x6A)
+            chr->nextAttack.flags|=BT4_ATTACK_SWAY_FOLLOWUP;
+#endif
         chr->nextAttack.unk1C = rec->unk0 * 10.0f * 0.0092592593f;
         chr->nextAttack.unk9 = rec->unk1;
         if (rec->unkC > 0) {
@@ -1018,9 +1022,18 @@ void BtlAct_UpdateTimers(BtlActChr *chr) {
             BtlChar_ClearFlag(chr, 0x86);
         }
     }
-    if (!BtlChar_TestFlag(chr, 0x89)) {
+    if (!BtlChar_TestFlag(chr, 0x89)
+#ifdef BT4_TAG_TEAM_EXPANDED
+        && !(chr->act.current>=0x9E&&chr->act.current<=0xA2&&
+             (chr->attack.flags&BT4_ATTACK_SWAY_FOLLOWUP))
+#endif
+    ) {
         chr->unkD68 = 0;
-        chr->unkD70 = 0;
+#ifdef BT4_TAG_TEAM_EXPANDED
+        extern s32 TagAirCombo_HoldsPursuit(s32);
+        if (!TagAirCombo_HoldsPursuit(chr->player))
+#endif
+            chr->unkD70 = 0;
     }
     if (!BtlChar_TestFlag(chr, 0x95)) {
         chr->unkD40 = 0;
@@ -1193,21 +1206,73 @@ void BtlAct_UpdateTimers(BtlActChr *chr) {
  *             pop the queue, enter the new one; otherwise three motion-layer steps;
  *   stage 5:  run phase of the (possibly new) action, then gauges and timers.
  */
+#ifdef BT4_TAG_TEAM_EXPANDED
+#include "btl_vanishing_assault.inc"
+
+/* Carries the hit attribution until the native reaction takes ownership. */
+static s32 sDirectedVanishLaunch[10];
+
+void BtlAct_ResetDirectedVanishLaunch(void) {
+    memset(sDirectedVanishLaunch,0,sizeof(sDirectedVanishLaunch));
+}
+
+void BtlAct_MarkDirectedVanishLaunch(s32 actor, s32 straight) {
+    if (actor >= 0 && actor < 10)
+        sDirectedVanishLaunch[actor] = straight;
+}
+
+u32 BtlAct_DirectedVanishLaunchHash(u32 hash) {
+    for (s32 actor = 0; actor < TagBattle_Count() && actor < 10; ++actor) {
+        const BtlActChr *chr = BtlChar_Get(actor);
+        hash = (hash ^ sDirectedVanishLaunch[actor]) * 16777619u;
+        if (chr->act.current == 0xD5)
+            hash = (hash ^ chr->work[11]) * 16777619u;
+    }
+    return hash;
+}
+#endif
+
 void BtlAct_Update(BtlActChr *chr) {
     BtlActState *act = &chr->act;
     BtlActHandler *tbl = gBtlActHandlers;
 
     BtlChar_SetStage(chr, 4);
 #ifdef BT4_TAG_TEAM_EXPANDED
-    {
+    if (!TagBattle_Active()) {
+        if (tbl[act->current] != NULL)
+            tbl[act->current](chr, BTLACT_PHASE_DECIDE);
+    } else if (!BtlAssault_Decide(chr)) {
         extern s32 TagAssist_TakeTechnique(s32),TagRelay_TakeAction(s32),BtlAct_QueueTechnique(void *,s32);
         s32 slot=TagAssist_TakeTechnique(chr->player);
-        s32 relay=TagRelay_TakeAction(chr->player);
+        extern s32 TagAirCombo_Next(s32,s32);
+        /* Logical battle buttons from btl_input.h, after controller remapping. */
+        enum { airAscend=0x800,airBlast=4,airCharge=0x200,airDescend=0x1000 };
+        const s32 modifier=BtlInput_IsHeld(chr,airAscend)&&BtlInput_IsPressed(chr,airBlast)&&
+                           !BtlInput_IsHeld(chr,airCharge|airDescend);
+        s32 relay=TagAirCombo_Next(chr->player,modifier);
+        if(relay==0x19&&chr->unkD70>=chr->unkD74){
+            extern void TagAirCombo_RejectAtLimit(s32);
+            TagAirCombo_RejectAtLimit(chr->player);
+            relay=-2;
+        }
+        if(relay==-1&&!modifier){
+            extern s32 TagAirCombo_CanVanish(s32), TagAirCombo_CanFinishAssault(s32);
+            extern s32 BtlDecide_SmashVanish(void *);
+            enum { physicalCircle = 0x08000000 }; /* BTLB_CIRCLE */
+            if (slot < 0 && BtlInput_IsPressed(chr,physicalCircle) && !BtlChar_IsFrozen(chr) &&
+                BtlChar_IsFree(chr) && BtlChar_TestFlag(chr,5) &&
+                TagAirCombo_CanFinishAssault(chr->player)) {
+                chr->work[8] = -1;
+                relay = 0x6E;
+            } else if(TagAirCombo_CanVanish(chr->player)&&BtlDecide_SmashVanish(chr))
+                relay=BtlAct_GetQueued_(chr);
+        }
+        if(relay==-1)relay=TagRelay_TakeAction(chr->player);
         if(slot>=0&&BtlAct_QueueTechnique(chr,slot)){
             BtlAct_Request(chr,BtlAct_GetQueued_(chr));
         }else if(relay>=0){
             BtlAct_Request(chr,relay);
-        }else if(tbl[act->current]!=NULL){
+        }else if(relay!=-2&&tbl[act->current]!=NULL){
             tbl[act->current](chr,BTLACT_PHASE_DECIDE);
         }
     }
@@ -1217,14 +1282,59 @@ void BtlAct_Update(BtlActChr *chr) {
     }
 #endif
     BtlAct_CheckForced(chr);
+#ifdef BT4_TAG_TEAM_EXPANDED
+    {extern s32 TagFusion_SplitPending(s32);
+     if(act->current!=0x103&&TagFusion_SplitPending(chr->player))act->request=0x103;}
+#endif
     if (act->request != -1) {
+#ifdef BT4_TAG_TEAM_EXPANDED
+        extern s32 TagAirCombo_IsChasing(s32);
+        if (act->request == 0x19 && TagAirCombo_IsChasing(chr->player)) {
+            extern s32 TagBattle_Target(s32);
+            extern void BtlMember_ResetIncomingCombo(void *);
+            const s32 target = TagBattle_Active() ? TagBattle_Target(chr->player) : chr->player ^ 1;
+            if (target >= 0)
+                BtlMember_ResetIncomingCombo(BtlChar_Get(target));
+            chr->unkD60 = 0;
+            chr->unkD68 = 0;
+            chr->unkD70 = 0;
+            BtlChar_ClearFlag(chr, 0x86);
+        }
+        const s32 smashVanishDirection = TagBattle_Active() && act->request >= 0x5A && act->request <= 0x5D &&
+            chr->work[8] > 0 ? chr->work[8] : 0;
+#endif
+#ifdef BT4_TAG_TEAM_EXPANDED
+        const s32 vanishFinisher = act->request == 0x6E && chr->work[8] == -1 &&
+            act->current == 0x60;
+        extern s32 BtlAtk_GetSmashLevel(void *);
+        const s32 smashLevel = TagBattle_Active() && act->request >= 0x5A && act->request <= 0x5D ?
+            BtlAtk_GetSmashLevel(chr) : 0;
+        const s32 swaySecondTriangle = act->request >= 0x5A && act->request <= 0x5D &&
+            act->current == 0xA2 && (chr->attack.flags & BT4_ATTACK_SWAY_FOLLOWUP);
+#endif
         if (tbl[act->current] != NULL) {
             tbl[act->current](chr, BTLACT_PHASE_LEAVE);
         }
         BtlChar_ApplyRootYaw(chr);
+        extern void Bt4Volley_UpdateBinding(void *, s32, s32);
+        const s32 volleyContinuation = BtlAct_IsTechniqueId(act->request) &&
+            BtlAct_GetIdClass(chr, act->request) == 3;
+        Bt4Volley_UpdateBinding(BtlChar_GetObj(chr), chr->player,
+                                volleyContinuation ? 0x107 : act->request);
         act->current = act->request;
         act->request = -1;
         memset(chr->work, 0, sizeof(chr->work));
+#ifdef BT4_TAG_TEAM_EXPANDED
+        chr->work[5]=smashVanishDirection;
+        chr->work[9] = swaySecondTriangle;
+        chr->work[15] = smashLevel == 2;
+        chr->work[16] = smashLevel == 3;
+        chr->work[10] = vanishFinisher;
+        if (chr->player >= 0 && chr->player < 10) {
+            chr->work[11] = act->current == 0xD5 ? sDirectedVanishLaunch[chr->player] : 0;
+            sDirectedVanishLaunch[chr->player] = 0;
+        }
+#endif
         chr->actionFrame = 0;
         chr->unkD78 = 0;
         chr->unkD7C = 0;

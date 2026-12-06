@@ -319,10 +319,15 @@ void ObjDraw_UploadTextures(ObjDrawObj *obj) {
             }
         }
     }
-    if (OBJ_FLAG_BITS(&obj->state)->colorStage || OBJ_FLAG_BITS(&obj->state)->colorA) {
-        for (j = 0; j < obj->mdl.model->clutCount; j++) {
-            TexFile_UploadRange(obj->mdl.tex, mdl->model->clutFirst, mdl->model->clutCount, mdl->model->clutTbp, -1);
-        }
+    s32 ownRamps = OBJ_FLAG_BITS(&obj->state)->colorStage || OBJ_FLAG_BITS(&obj->state)->colorA;
+#ifdef PORT
+    /* Repacked material ramps use the fighter's palettes during special lighting.
+       The status still changes the light direction, blend and fade. */
+    if ((obj->state.flags & 0xC0000) && file->entOfs == 8 && ((const u32 *)file)[7] == 0x5A575458u)
+        ownRamps = 1;
+#endif
+    if (ownRamps) {
+        TexFile_UploadRange(file, mdl->model->clutFirst, mdl->model->clutCount, mdl->model->clutTbp, -1);
     } else if (obj->state.flags & 0x80000) {
         for (j = 0; j < obj->mdl.model->clutCount; j++) {
             BtlObjLight_FindRes1(mdl->model->clutTbp + j * 4);
@@ -334,9 +339,7 @@ void ObjDraw_UploadTextures(ObjDrawObj *obj) {
             TexFile_UploadOne(BtlObjLight_Get()->res, 2, mdl->model->clutTbp + j * 4, -1);
         }
     } else if (obj->state.flags & 0x400000) {
-        for (j = 0; j < obj->mdl.model->clutCount; j++) {
-            TexFile_UploadRange(obj->mdl.tex, mdl->model->clutFirst, mdl->model->clutCount, mdl->model->clutTbp, -1);
-        }
+        TexFile_UploadRange(file, mdl->model->clutFirst, mdl->model->clutCount, mdl->model->clutTbp, -1);
     }
 }
 

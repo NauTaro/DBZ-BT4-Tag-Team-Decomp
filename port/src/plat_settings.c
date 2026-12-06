@@ -15,11 +15,11 @@
 #include <string.h>
 
 #define MAX_SETTINGS 4096 /* per-fighter rules and bindings can exceed 250 */
-static struct { char name[24]; int value; } sSet[MAX_SETTINGS];
+static struct { char name[64]; int value; } sSet[MAX_SETTINGS];
 /* The few settings that are text (online name, menu language): `name="text"` in the file, after the numbers. A
    release from before these reads past such a line. */
 #define MAX_TEXTS 16
-static struct { char name[24]; char value[64]; } sText[MAX_TEXTS];
+static struct { char name[64]; char value[64]; } sText[MAX_TEXTS];
 static int sTextCount;
 static int sDirty;
 static int sCount;
@@ -32,13 +32,13 @@ static const char *path(void) {
 }
 
 static void load(void) {
-    char line[128], name[24];
+    char line[192], name[64];
     int value;
     FILE *fp = path() != NULL ? fopen(path(), "r") : NULL;
 
     while (fp != NULL && fgets(line, sizeof(line), fp) != NULL) {
         int start = 0;
-        sscanf(line, " %23[a-z0-9_]=\"%n", name, &start);
+        sscanf(line, " %63[a-z0-9_]=\"%n", name, &start);
         if (start > 0) {
             char *end = strchr(line + start, '"');
             int i, length = end != NULL ? (int)(end - line - start) : -1;
@@ -50,7 +50,7 @@ static void load(void) {
                 memcpy(sText[i].value, line + start, length);
                 sText[i].value[length] = '\0';
             }
-        } else if (sscanf(line, " %23[a-z0-9_]=%d", name, &value) == 2) {
+        } else if (sscanf(line, " %63[a-z0-9_]=%d", name, &value) == 2) {
             int i;
             /* Last saved value wins on load, with one writable entry per key.
              * Keeping duplicates made Save update the first while Setting

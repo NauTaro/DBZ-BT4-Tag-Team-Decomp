@@ -14,6 +14,16 @@ static void TagLongVideo_Position(s32 seat){
     TsMember *member;
     if(!getenv("BT4_RENDER_TEST")||!getenv("BT4_TAG_LONG_VIDEO"))return;
     wanted=TagLongVideo_Chara(seat);member=&gTeamSel->side[team]->member[Port_TagTeamIndex(seat)%5];sTagLongTick=0;
+    if (seat == 0 && getenv("BT4_TAG_TEST_WARRIOR") && sZwCount) {
+        for (cell = 0; cell < gTeamSel->cellCount[team]; ++cell) {
+            if (PortZw_GridAt(team, cell) == 0) {
+                member->row = cell / TS_COLS;
+                member->col = cell % TS_COLS;
+                member->color = 0;
+                return;
+            }
+        }
+    }
     for(cell=0;cell<gTeamSel->masterCount[team];++cell){
         TsCell *entry=&gTeamSel->cells[team][cell];s32 found=entry->id==wanted;
         for(form=0;form<entry->formCount;++form)if(entry->form[form]==wanted)found=1;

@@ -171,6 +171,8 @@ int Port_TagActorName(int actor,char *out,int cap) {
     return Port_CachedFighterName(BtlCharApi_GetChara(BattleSide_GetObjId(actor)),out,cap);
 }
 
+#include "battle/btl_native_lives.h"
+
 static void tag_snapshot(void) {
     static TagHudState st;
     int i;
@@ -193,6 +195,7 @@ static void tag_snapshot(void) {
             st.split=1;st.views[0]=Port_PresentationSplitActor(0);st.views[1]=Port_PresentationSplitActor(1);
             st.spectating[1]=1; /* additional camera never grants another fighter's inputs */
         }
+        for(i=0;i<2;++i)st.targets[i]=TagBattle_Target(st.views[i]);
         if(st.split)for(i=0;i<2;++i)if(sFloatingAllies.viewer[i]==st.views[i]){
             st.floatingCount[i]=sFloatingAllies.count[i];
             memcpy(st.floating[i],sFloatingAllies.item[i],sizeof(st.floating[i]));
@@ -215,6 +218,11 @@ static void tag_snapshot(void) {
 #endif
             a->portrait.chara=BtlCharApi_GetChara(BattleSide_GetObjId(i));
             a->portrait.costume=rd(m,MEMBER_COSTUME);a->portrait.hp=rd(m,MEMBER_GAUGE);a->portrait.hpMax=rd(m,MEMBER_GAUGE+4);
+#ifdef BT4_TAG_TEAM_EXPANDED
+            {extern int BtlCharApi_GetNativeHpMax(int);
+             const int native=BtlCharApi_GetNativeHpMax(i);
+             a->lives=native>0 ? BtlNativeLives_FromHealth(a->portrait.hp,native).count : -1;}
+#endif
             a->ki=rd(m,MEMBER_GAUGE+12);a->kiMax=rd(m,MEMBER_GAUGE+16);
             a->blast=rd(m,MEMBER_GAUGE+20);a->blastMax=rd(m,MEMBER_GAUGE+24);a->maxPower=rd(m,MEMBER_GAUGE+28);
             a->poweredUp=BtlChar_TestFlag(chr,CHR_POWERED_UP)!=0;

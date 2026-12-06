@@ -54,8 +54,13 @@ typedef struct BtlActAChr {
     /* 0x0008 */ s32 side;
     /* 0x000C */ s32 objId;
     /* 0x0010 */ u8 unk10[0x3D0 - 0x10];
-    /* 0x03D0 */ s32 work[6];       /* per-action scratch, zeroed when an action starts: [0] bit flags, [2] step, [3] frame count, [4] animation */
-    /* 0x03E8 */ f32 workF[14];     /* [0] animation progress after which the queued action starts */
+    /* 0x03D0 */ union {
+        s32 work[20];
+        struct {
+            s32 scratch[6];
+            f32 workF[14];
+        };
+    };
     /* 0x0420 */ u8 unk420[0x4A8 - 0x420];
     /* 0x04A8 */ f32 camSide;       /* ChrCam side: sign picks the left / right camera cut */
     /* 0x04AC */ u8 unk4AC[0x964 - 0x4AC];

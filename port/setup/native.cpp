@@ -1018,6 +1018,7 @@ void step_eu(const std::string &root, const std::string &path) {
 
 #include "private_packages.inc"
 #include "language_install.inc"
+#include "../include/bt4_version.h"
 #include "compact_install.inc"
 
 std::string download_optional(const std::string &root,bool portuguese){

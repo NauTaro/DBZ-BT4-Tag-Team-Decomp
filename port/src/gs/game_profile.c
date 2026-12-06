@@ -28,6 +28,11 @@ void Port_GokuCostumePath(const char *relative, char *path, unsigned capacity) {
 }
 
 static int sEnglish,sLanguage,sExternal,sSkip,sReady[3];
+static char sSharedData[1600];
+
+const char *Port_GameSharedData(void) {
+    return sSharedData[0] ? sSharedData : NULL;
+}
 static int sMenuActive,sMenuChoice,sMenuAlpha;
 void Port_GameProfileMenuSet(int active,int choice,int alpha){
     sMenuActive=active!=0;sMenuChoice=choice;sMenuAlpha=alpha<0?0:alpha>128?128:alpha;
@@ -85,6 +90,7 @@ void Port_GameProfileInit(void){
     profile_env_set("BT4_PROFILE_SKIP_ONCE",NULL);
     if (sExternal) SDL_snprintf(root, sizeof(root), "%s", override);
     else SDL_snprintf(root, sizeof(root), "%sgamedata", base ? base : "");
+    SDL_strlcpy(sSharedData, root, sizeof(sSharedData));
     installed=base_language(root);
     for(i=0;i<2;i++){
         if(i==installed)SDL_snprintf(sRoots[i],sizeof(sRoots[i]),"%s",root);
@@ -115,7 +121,9 @@ void Port_GameProfileInit(void){
     profile_env_set("BT3_DATA",sRoots[sEnglish]);
     if (!sExternal && sReady[sEnglish] && !getenv("BT3_BACKGROUND_TEST")) {
         char legacy[1800];
-        Port_BankStartMigration(sRoots[sEnglish]);
+        for (i = 0; i < 2; ++i) {
+            if (sReady[i]) Port_BankStartMigration(sRoots[i]);
+        }
         if (base && SDL_snprintf(legacy, sizeof(legacy), "%sbt3-assets", base) < sizeof(legacy))
             Port_BankStartMigration(legacy);
     }

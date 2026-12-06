@@ -21,4 +21,7 @@ s32 TagFusion_ClashChoice(s32 actor,s32 pick,s32 previous);
 s32 TagFusion_InputActor(s32 actor);
 s32 TagFusion_Pad(s32 actor,s32 fallback);
 void TagFusion_BeforeModelLoaded(void *fighter);
+s32 TagFusion_TransformMaximum(s32 actor,s32 native);
+s32 TagFusion_Preparation(s32 actor,s32 *ticks,s32 *total,s32 *running);
+s32 TagFusion_RadarPartner(s32 actor,s32 *phase);
 #endif

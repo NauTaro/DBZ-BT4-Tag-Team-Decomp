@@ -3,6 +3,7 @@
 #include "menu/menu_g.h"
 #ifdef PORT
 #include "plat_songs.h"
+#include "battle/ai_brain.h"
 extern int Port_NetSession(void); /* port/src/gs/net.c */
 extern int Port_NetLobbyOwnerSide(void); /* port/src/gs/net.c: in a lobby's match, the owner's side; -1 otherwise */
 #endif
@@ -113,6 +114,9 @@ s32 Duel_Main(void) {
             break;
         case 39:
             if (CharSel_Run(2)) {
+#ifdef PORT
+                if (!Port_NetSession()) BtlAiMgr_ArmAdaptive();
+#endif
                 Adx_StopAll();
                 bgm = 0;
                 done = 1;
@@ -133,6 +137,9 @@ s32 Duel_Main(void) {
             break;
         case 40:
             if (TeamSel_Run(2)) {
+#ifdef PORT
+                if (!Port_NetSession()) BtlAiMgr_ArmAdaptive();
+#endif
                 Adx_StopAll();
                 bgm = 0;
                 done = 1;

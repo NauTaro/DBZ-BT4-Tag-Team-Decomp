@@ -1068,10 +1068,10 @@ void EftFlashMgr_Update(EftQTask *task) {
     }
     for (i = 0; i < count; i++) {
         if (BtlCharApi_IsFlag8Action104(i)) {
-            EftFlashArg arg = { { 255.0f, 255.0f, 255.0f, 128.0f }, 0.5f, 1.0f, 0.5f, -1, 0 };
+            EftFlashArg arg = { { 255.0f, 255.0f, 255.0f, 128.0f }, 0.5f, 1.0f, 0.5f, i, 0 };
 
             if (!(gEftFlash->flags & 1)) {
-                EftFlash_Start(&arg);
+                EftFlash_StartOwned(&arg);
                 if (i == 0) {
                     gEftFlash->flags |= 2;
                 } else {
@@ -1196,6 +1196,18 @@ void EftFlash_Draw(EftQTask *task) {
     OtEntry *e;
 
     Vec4_Lerp((Vec4 *)&col, (Vec4 *)&clear, (Vec4 *)&w->arg.color, w->fade);
+#ifdef BT4_TAG_TEAM_EXPANDED
+    extern s32 TagBattle_Active(void),TagBattle_ViewActor(void),BattleSide_GetObjId(s32);
+    if(TagBattle_Active()&&w->arg.color.x>=250&&w->arg.color.y>=250&&w->arg.color.z>=250&&
+       (Battle_IsSplitScreen()||w->arg.objId<0||w->arg.objId!=BattleSide_GetObjId(TagBattle_ViewActor()))){
+        /* Keep the native task and its rush timing. Only the white overlay
+         * from other fighters is limited, even if its task is still waiting. */
+        const f32 age=w->inMax-w->arg.in+w->frames+w->outMax-w->arg.out;
+        if(age>=12.0f)return;
+        f32 alpha=age<6.0f?40.0f:(12.0f-age)*(40.0f/6.0f);
+        if(col.w>alpha)col.w=alpha;
+    }
+#endif
     p = (EftQSpritePkt *)gOtCur;
     gOtCur = (u32 *)(p + 1);
     p->dmaTag = 0x20000003;

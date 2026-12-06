@@ -2,6 +2,12 @@ extern int TagBattle_Active(void);
 #include "common.h"
 extern s32 TagBattle_Target(s32 actor);
 #include "battle/btl_ai_mgr.h"
+#ifdef PORT
+#include "battle/ai_brain.h"
+#include "battle/btl_input.h"
+extern s32 BtlCharApi_GetChara(s32 objId);
+#include "battle/battle_setup.h"
+#endif
 #include "battle/battle.h"
 #include "battle/tag_team_native.h"
 #include "battle/btl_seq.h"
@@ -437,10 +443,79 @@ static void TagAi_SelectTarget(s32 actor){
     }
 }
 
+#ifdef PORT
+static s32 sAdaptiveArmed, sAdaptiveActive, sAdaptiveReady;
+static s32 sAdaptiveTracked[2];
+
+void BtlAiMgr_ArmAdaptive(void) {
+    extern int Port_Setting(const char *, int);
+    sAdaptiveArmed = Port_Setting("duel_adaptive_cpu", 0) == 1;
+}
+
+void BtlAiMgr_StartAdaptive(void) {
+    extern int Port_NetSession(void);
+    sAdaptiveActive = sAdaptiveArmed && !TagBattle_Active() &&
+                     !Port_NetSession() && !BattleReplay_IsLoaded() &&
+                     Battle_GetMode() == BTL_MODE_VERSUS;
+    sAdaptiveArmed = 0;
+    if (sAdaptiveActive && !sAdaptiveReady) {
+        AiBrain_Init(NULL);
+        sAdaptiveReady = 1;
+    }
+}
+
+void BtlAiMgr_FinishAdaptive(s32 winner) {
+    s32 side;
+    if (!sAdaptiveActive) return;
+    for (side = 0; side < 2; ++side) {
+        if (!sAdaptiveTracked[side]) continue;
+        if (winner == BTL_RESULT_WIN_P1 || winner == BTL_RESULT_WIN_P2)
+            AiBrain_EndSide(side, winner == (BTL_RESULT_WIN_P1 << side));
+        else if (winner == BTL_RESULT_DRAW)
+            AiBrain_EndSide(side, -1);
+        else
+            AiBrain_CancelSide(side);
+        sAdaptiveTracked[side] = 0;
+    }
+}
+
+static void DuelAi_RunAdaptive(s32 side, BtlAiWork *ai) {
+    s32 level = ai->level;
+    s8 rates[AI_BRAIN_RATES];
+    if (!sAdaptiveTracked[side]) {
+        s32 myId = BtlCharApi_GetChara(side);
+        s32 opponentId = BtlCharApi_GetChara(side ^ 1);
+        if (myId < 0 || opponentId < 0) {
+            AiThink_Think(ai);
+            BtlAi_RunSeq(ai);
+            return;
+        }
+        AiBrain_BeginSide(side, myId, opponentId);
+        sAdaptiveTracked[side] = 1;
+        if (getenv("BT3_BACKGROUND_TEST"))
+            fprintf(stderr, "duel adaptive: cpu=%d fighter=%d opponent=%d\n", side, myId, opponentId);
+    }
+    memcpy(rates, ai->plan.rate, sizeof(rates));
+    const BtlInputChr *opponent = (const BtlInputChr *)BtlChar_Get(side ^ 1);
+    const u32 buttons = opponent ? opponent->input.held &
+        (BTLB_GUARD | BTLB_DASH | BTLB_BLAST | BTLB_RUSH | BTLB_CHARGE | BTLB_R3) : 0;
+    AiBrain_Observe(side, ai->status.oppAction, ai->status.oppClass, gBtlAi->dist, buttons);
+    AiBrain_Apply(side, &ai->level, ai->plan.rate);
+    AiThink_Think(ai);
+    BtlAi_RunSeq(ai);
+    ai->level = level;
+    memcpy(ai->plan.rate, rates, sizeof(rates));
+}
+#endif
+
 /* Frame entry: runs both sides' controllers while the fight is live. */
 void BtlAiMgr_Update(void) {
     s32 i;
 
+#ifdef PORT
+    extern void AiBrain_PumpControls(int active);
+    AiBrain_PumpControls(sAdaptiveActive && gBtlAi != NULL && BtlSeq_IsFighting());
+#endif
     if (gBtlAi == NULL) {
         return;
     }
@@ -454,6 +529,10 @@ void BtlAiMgr_Update(void) {
         return;
     }
     if (BtlAiMgr_IsIdleState()) {
+#ifdef PORT
+        if (sAdaptiveActive && BattleResult_GetFlags())
+            BtlAiMgr_FinishAdaptive(BattleResult_GetFlags());
+#endif
         return;
     }
     BtlAiMgr_UpdateSight();
@@ -467,17 +546,24 @@ void BtlAiMgr_Update(void) {
 
         if (BtlCharApi_IsInputInjected(i) && s->param != NULL) {
 #ifdef BT4_TAG_TEAM_EXPANDED
-            extern s32 TagFusion_CPUWaiting(s32);
-            if(TagFusion_CPUWaiting(i)){
+            extern s32 TagFusion_ShouldChargeForSplit(s32);
+            if(TagFusion_ShouldChargeForSplit(i)){
                 extern void BtlCharApi_SetInjectedInput(s32,u32,f32,f32);
-                BtlCharApi_SetInjectedInput(s->objId,0,0,0);
+                BtlCharApi_SetInjectedInput(s->objId,BTLAI_BTN_CHARGE,0,0);
                 continue;
             }
 #endif
             if(TagBattle_Active()){TagAi_SelectTarget(i);TagAi_UpdateSight(i);}
             BtlAiSense_Update(s);
-            AiThink_Think(s);
-            BtlAi_RunSeq(s);
+#ifdef PORT
+            if (sAdaptiveActive && i < 2 && BtlSeq_IsFighting())
+                DuelAi_RunAdaptive(i, s);
+            else
+#endif
+            {
+                AiThink_Think(s);
+                BtlAi_RunSeq(s);
+            }
             BtlAi_SendInput(s);
         }
         if (TagBattle_Active() && getenv("BT4_RENDER_TEST") && getenv("BT4_TAG_TARGET_TRACE") && gBtlAi->frame%120==0)

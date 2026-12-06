@@ -297,6 +297,7 @@ static const char *root(void);
 static long file_size(const char *path);
 
 #include "gs/game_profile.h"
+#include "zw_crash.h"
 
 static const char *bt3_source(void) {
     static char location[1024];
@@ -355,6 +356,12 @@ static int chara_name_copy(int chara, char *out, size_t size) {
 static const char *root(void) {
     const char *r = getenv("BT3_DATA");
     return r != NULL ? r : "gamedata";
+}
+
+/* The locale selects stock files. User-created warriors belong to the installation. */
+static const char *mods_root(void) {
+    const char *shared = Port_GameSharedData();
+    return shared != NULL ? shared : root();
 }
 
 /* The asset builder can run during startup, independently of the character viewer.
@@ -1062,8 +1069,27 @@ static uint32_t pak_count(const char *path, long len) {
     return n;
 }
 
-static int pak_ok(const char *path, long len) {
-    return pak_count(path, len) > 0;
+static int pak_ok(const char *path, long len, int model) {
+    FILE *fp = fopen(path, "rb");
+    uint32_t count, offset, previous, i;
+    int ok = 0;
+
+    if (fp == NULL) return 0;
+    if (len >= 12 && fread(&count, sizeof(count), 1, fp) == 1 &&
+        count > 0 && count < 4096 && (!model || count > 11) &&
+        4 * (count + 2) < (unsigned long)len) {
+        previous = 4 * (count + 2);
+        for (i = 0; i <= count; ++i) {
+            if (fread(&offset, sizeof(offset), 1, fp) != 1 ||
+                offset < previous || offset > (unsigned long)len) break;
+            if (model && ((i == 3 && offset - previous < 0x90) ||
+                          (i == 12 && offset - previous < 0x14))) break;
+            previous = offset;
+        }
+        ok = i > count;
+    }
+    fclose(fp);
+    return ok;
 }
 
 /* What a file is by what it holds (not by its name): 0 a costume's model (252 parts), 8 the animations (440), 9 the
@@ -1123,7 +1149,7 @@ static int check_files(const Mod *m) {
         if (len > MAX_FILE_SIZE) {
             return PROBLEM_BIG;
         }
-        if (k == 10 ? !portrait_ok(path) : !pak_ok(path, len)) {
+        if (k == 10 ? !portrait_ok(path) : !pak_ok(path, len, k < 8)) {
             return k == 10 ? PROBLEM_PORTRAIT : PROBLEM_PAK;
         }
     }
@@ -1201,7 +1227,7 @@ static int on_order(int *out) {
     int i, j, n = 0;
 
     for (i = 0; i < sModCount; i++) {
-        if (sMod[i].on) {
+        if (sMod[i].on && !sMod[i].problem) {
             for (j = n; j > 0 && sMod[out[j - 1]].rank > sMod[i].rank; j--) {
                 out[j] = out[j - 1];
             }
@@ -1225,7 +1251,7 @@ static void rebuild(void) {
         sRedirect[i] = NULL;
     }
     memset(claimed, 0, sizeof(claimed));
-    if (sPreview != NULL) {
+    if (sPreview != NULL && !sPreview->problem) {
         static Mod tmp; /* shown in the place of its fighter (target or template), whether it is on or a new one */
         tmp = *sPreview;
         tmp.target = target_of(sPreview); /* the fighter the manager shows it as */
@@ -1257,13 +1283,14 @@ static void rebuild(void) {
     }
     /* the mod grid: the order of <data>/mods/roster.txt, then whatever is new and on */
     sSkinCount = 0;
-    snprintf(path, sizeof(path), "%s/mods/roster.txt", root());
+    snprintf(path, sizeof(path), "%s/mods/roster.txt", mods_root());
     fp = fopen(path, "r");
     if (fp != NULL) {
         while (fgets(line, sizeof(line), fp) != NULL) {
             line[strcspn(line, "\r\n")] = '\0';
             for (i = 0; i < sModCount; i++) {
-                if (sMod[i].on && sMod[i].isNew && target_of(&sMod[i]) >= 0 && strcmp(sMod[i].name, line) == 0) {
+                if (sMod[i].on && sMod[i].isNew && !sMod[i].problem &&
+                    target_of(&sMod[i]) >= 0 && strcmp(sMod[i].name, line) == 0) {
                     for (j = 0; j < sSkinCount && sSkin[j] != i; j++) {
                     }
                     if (j == sSkinCount) {
@@ -1275,7 +1302,8 @@ static void rebuild(void) {
         fclose(fp);
     }
     for (i = 0; i < sModCount; i++) {
-        if (sMod[i].on && sMod[i].isNew && target_of(&sMod[i]) >= 0) { /* (without a template there is nothing to be) */
+        if (sMod[i].on && sMod[i].isNew && !sMod[i].problem &&
+            target_of(&sMod[i]) >= 0) { /* (without a template there is nothing to be) */
             for (j = 0; j < sSkinCount && sSkin[j] != i; j++) {
             }
             if (j == sSkinCount) {
@@ -1290,7 +1318,7 @@ static void save(void) {
     FILE *fp;
     int i, k;
 
-    snprintf(path, sizeof(path), "%s/mods/enabled.txt", root());
+    snprintf(path, sizeof(path), "%s/mods/enabled.txt", mods_root());
     fp = fopen(path, "w");
     if (fp != NULL) {
         static int order[MAX_MODS];
@@ -1300,7 +1328,7 @@ static void save(void) {
         }
         fclose(fp);
     }
-    snprintf(path, sizeof(path), "%s/mods/roster.txt", root());
+    snprintf(path, sizeof(path), "%s/mods/roster.txt", mods_root());
     fp = fopen(path, "w");
     if (fp != NULL) {
         for (i = 0; i < sSkinCount; i++) {
@@ -1308,7 +1336,7 @@ static void save(void) {
         }
         fclose(fp);
     }
-    snprintf(path, sizeof(path), "%s/mods/transform.txt", root());
+    snprintf(path, sizeof(path), "%s/mods/transform.txt", mods_root());
     fp = fopen(path, "w");
     if (fp != NULL) { /* a line per fighter of the roster set here: <id>|T<set>|<4 records>|N<next>|F<fuseSet>|<3 fusions> */
         for (i = 0; i < CHARA_COUNT; i++) {
@@ -1354,7 +1382,7 @@ static long mods_stamp(void) {
     DirEnt *ents = malloc(sizeof(DirEnt) * 512);
     long n = 0;
 
-    snprintf(path, sizeof(path), "%s/mods", root());
+    snprintf(path, sizeof(path), "%s/mods", mods_root());
     if (ents != NULL) {
         n = dir_read(path, ents, 512);
         free(ents);
@@ -1401,13 +1429,15 @@ static long mods_stamp(void) {
 #define WARRIOR_META_PART WARRIOR_PARTS
 #define WARRIOR_INTRO_PART (WARRIOR_META_PART + 1)
 #define WARRIOR_VICTORY_PART (WARRIOR_META_PART + 2)
-#define WARRIOR_MODEL_PARTS (WARRIOR_META_PART + 3)
-#define WARRIOR_VERSION "#warrior 52 zw-bt4-106-2"
+#define WARRIOR_GRAB_PART (WARRIOR_META_PART + 3)
+#define WARRIOR_MODEL_PARTS ZW_SCENE_MODEL_PARTS
+#define WARRIOR_VERSION "#warrior 80 zw-bt4-140-2"
 static int warrior_model_parts(uint32_t n) {
-    return n == WARRIOR_PARTS || n == WARRIOR_META_PART + 1 || n == WARRIOR_MODEL_PARTS;
+    return n == WARRIOR_PARTS || n == WARRIOR_META_PART + 1 || n == WARRIOR_GRAB_PART ||
+           n == WARRIOR_GRAB_PART + 1 || n == WARRIOR_MODEL_PARTS;
 }
 #define WARRIOR_ANIM_ROOM 0x160800  /* the animation file's buffer (BTL_RES_ANIM0_SIZE) */
-#define WARRIOR_EFF_ROOM 0xCE800    /* the effect file's buffer (BTL_RES_ANIM1_SIZE) */
+
 
 /* What a warrior is made of: fighter ids, -1 = not given (the moves fighter's own). */
 #define WARRIOR_COLOURS 48 /* colour= lines a warrior keeps (ZW_COLOURS of port_zw.h: the same) */
@@ -1885,7 +1915,7 @@ static const uint16_t kWarriorSuper[][3] = {
     {0x141, 1, 1}, {0x144, 1, 1}, {0x147, 1, 1}, {0x14A, 1, 1}, {0x14D, 1, 1}, {0x150, 1, 1}, {0x153, 1, 2},
     {0x159, 1, 1}, {0x15C, 1, 3}, {0x165, 1, 1}, {0x168, 1, 1}, {0x16C, 4, 1}, {0x178, 4, 1}, {0x184, 4, 1},
     {0x190, 4, 1}, {0x19C, 4, 1}, {0x1A8, 4, 1}, {0x1B4, 4, 1}, {0x1C0, 4, 1}, {0x1CC, 4, 1}, {0x1D8, 4, 1},
-    {0x1E4, 4, 1}, {0x1F0, 4, 1}, {0x1FC, 4, 1}, {0x208, 2, 1}, {0x20E, 2, 1}, {0x214, 4, 1}, {0x220, 1, 1},
+    {0x1E4, 4, 1}, {0x1F0, 4, 1}, {0x1FC, 4, 1}, {0x208, 4, 1}, {0x214, 4, 1}, {0x220, 1, 1},
     {0x223, 1, 1}, {0x226, 1, 1}, {0x229, 1, 1}, {0x22C, 4, 1}, {0x238, 4, 1},
 };
 
@@ -1989,7 +2019,7 @@ static Mod *mod_ref_mod(int who) {
     }
     if (!sModRefRead[r]) {
         sModRefRead[r] = 2;
-        snprintf(dir, sizeof(dir), "%s/mods/%s", root(), sModRef[r]);
+        snprintf(dir, sizeof(dir), "%s/mods/%s", mods_root(), sModRef[r]);
         memset(&sModRefMod[r], 0, sizeof(sModRefMod[r]));
         sModRefMod[r].target = sModRefMod[r].tmpl = sModRefMod[r].voice = -1;
         if (is_dir(dir) && load_mod(&sModRefMod[r], dir, sModRef[r])) {
@@ -1998,7 +2028,7 @@ static Mod *mod_ref_mod(int who) {
             snprintf(recipe, sizeof(recipe), "%s/warrior.txt", dir);
             sModRefMod[r].warrior = !stat(recipe, &recipeInfo) && S_ISREG(recipeInfo.st_mode);
             read_settings(&sModRefMod[r]);
-            sModRefRead[r] = 1;
+            sModRefRead[r] = check_files(&sModRefMod[r]) ? 2 : 1;
         }
     }
     return sModRefRead[r] == 1 ? &sModRefMod[r] : NULL;
@@ -2288,16 +2318,83 @@ static int warrior_open(WarriorPak *p, int id) {
 static const uint8_t *warrior_part(const WarriorPak *p, uint32_t i, uint32_t *size) {
     uint32_t a, b;
 
+    *size = 0;
+    if (p->d == NULL || p->len < 8 || i >= p->n || 12u + (uint64_t)i * 4 > (uint64_t)p->len) {
+        return NULL;
+    }
     memcpy(&a, p->d + 4 + i * 4, 4);
     memcpy(&b, p->d + 8 + i * 4, 4);
+    if (a > b || b > (uint64_t)p->len) {
+        return NULL;
+    }
     *size = b - a;
     return p->d + a;
+}
+
+static uint8_t *bpe_decode(const uint8_t *d, long len, uint32_t *size);
+
+static int warrior_viewer_pose_valid(const uint8_t *pose, uint32_t size) {
+    int tracks = 0;
+    if (!pose || size < 0x94) return 0;
+    for (int i = 0; i < 71; ++i) {
+        uint16_t offset, flags, count;
+        memcpy(&offset, pose + 6 + i * 2, 2);
+        if (!offset) continue;
+        const uint32_t at = offset * 4u;
+        if (at < 0x94 || at + 4u > size) return 0;
+        memcpy(&flags, pose + at, 2);
+        memcpy(&count, pose + at + 2, 2);
+        if (at + 4u + count * ((flags & 1) ? 10u : 24u) > size) return 0;
+        tracks += count > 0;
+    }
+    return tracks > 0;
+}
+
+/* Test the embedded and separate viewer poses before falling back to the idle motion. */
+static uint8_t *warrior_menu_pose(int donor, const WarriorPak *model, uint32_t *size) {
+    const uint8_t *packed = warrior_part(model, 35, size);
+    uint8_t *pose;
+    char path[700];
+    long length;
+
+    if (warrior_viewer_pose_valid(packed, *size)) {
+        pose = malloc(*size);
+        if (pose != NULL) memcpy(pose, packed, *size);
+        return pose;
+    }
+    *size = 0;
+    if (donor >= 0 && donor < CHARA_COUNT) {
+        stock_path(path, sizeof(path), 0xF3C + donor);
+        pose = read_all(path, &length);
+        if (pose && length <= MAX_FILE_SIZE && warrior_viewer_pose_valid(pose, (uint32_t)length)) {
+            *size = (uint32_t)length;
+            return pose;
+        }
+        free(pose);
+    }
+    if (donor >= 0 && (donor < CHARA_COUNT || bt3_appearance(donor))) {
+        WarriorPak animation;
+        if (warrior_open(&animation, MODEL_FILE + donor * 10 + 8)) {
+            uint32_t compressed;
+            packed = warrior_part(&animation, 0, &compressed);
+            pose = packed ? bpe_decode(packed, compressed, size) : NULL;
+            if (warrior_viewer_pose_valid(pose, *size)) {
+                free(animation.d);
+                return pose;
+            }
+            free(pose);
+        }
+        free(animation.d);
+    }
+    *size = 0;
+    return NULL;
 }
 
 /* Sub-part i of a pak held in memory (a part of a file), NULL when it has none. */
 static const uint8_t *warrior_sub(const uint8_t *p, uint32_t len, uint32_t i, uint32_t *size) {
     uint32_t n, a, b;
 
+    *size = 0;
     if (p == NULL || len < 8) {
         return NULL;
     }
@@ -2307,7 +2404,7 @@ static const uint8_t *warrior_sub(const uint8_t *p, uint32_t len, uint32_t i, ui
     }
     memcpy(&a, p + 4 + i * 4, 4);
     memcpy(&b, p + 8 + i * 4, 4);
-    if (a > b || b > len) {
+    if (a >= b || b > len) {
         return NULL;
     }
     *size = b - a;
@@ -2330,7 +2427,7 @@ static uint8_t *warrior_make_pak(const uint8_t *const *part, const uint32_t *siz
     for (i = 0, o = head; i <= n; i++) {
         memcpy(out + 4 + i * 4, &o, 4);
         if (i < n) {
-            memcpy(out + o, part[i], size[i]);
+            if (size[i] != 0) memcpy(out + o, part[i], size[i]);
             o += (size[i] + 0x3F) & ~0x3Fu;
         }
     }
@@ -3409,9 +3506,18 @@ static int warrior_parts_open(WarriorParts *wp, const int *part, const int *laye
             continue;
         }
         who[s] = s < WP_SLOTS ? (part != NULL ? part[s] : -1) : (layer != NULL ? layer[s - WP_SLOTS] : -1);
-        file[s] = who[s] >= 0 ? warrior_costume_file(who[s], cos != NULL ? cos[s] : 0, k) : -1;
+        int costumeSlot = s;
+        /* Doore's face is the exposed part of the helmet. Use the matching
+           face and expression textures unless the editor chose another face. */
+        if (s == WP_FACE && part != NULL && part[WP_HEAD] == 215 && who[s] == -1) {
+            who[s] = part[WP_HEAD];
+            costumeSlot = WP_HEAD;
+        }
+        file[s] = who[s] >= 0 ? warrior_costume_file(who[s], cos != NULL ? cos[costumeSlot] : 0, k) : -1;
     }
     part = who;
+    for (s = 0; s < WP_ORIGINS; s++)
+        wp_donorIsDoore[s] = who[s] == 215;
     for (s = 0; s < WP_ORIGINS; s++) {
         if (s == WP_BODY) {
             continue;
@@ -4230,6 +4336,7 @@ static int warrior_model(const WarriorSpec *ws, const WarriorDonors *dn, int k, 
     static const uint8_t *part[WARRIOR_MODEL_PARTS];
     static uint32_t size[WARRIOR_MODEL_PARTS];
     WarriorPak src[3];
+    WarriorPak scene[ZW_SCENE_MOTION_MOVES] = {{0}};
     uint8_t *cameraPack[2] = {NULL, NULL};
     const int who[3] = {ws->body, ws->moves, ws->voice};
     uint8_t *own[WARRIOR_MODEL_PARTS]; /* parts made here (freed at the end) */
@@ -4263,8 +4370,8 @@ static int warrior_model(const WarriorSpec *ws, const WarriorDonors *dn, int k, 
         part[i] = warrior_part(&src[from], i, &size[i]);
     }
     for (j = 0; j < 2; j++) {
-        int donor = ws->anim[6 + j];
-        const WarriorPak *model = &dn->anim[6 + j];
+        int donor = ws->anim[6 + j] >= 0 ? ws->anim[6 + j] : ws->moves;
+        const WarriorPak *model = ws->anim[6 + j] >= 0 ? &dn->anim[6 + j] : &src[1];
         uint32_t entry = WARRIOR_INTRO_PART + (uint32_t)j;
         if (model->d != NULL && model->n > entry) {
             part[entry] = warrior_part(model, entry, &size[entry]);
@@ -4371,6 +4478,15 @@ static int warrior_model(const WarriorSpec *ws, const WarriorDonors *dn, int k, 
         }
         if (own[23] != NULL && n >= 0x244) {
             warrior_column(own[23], q, kWarriorSuper, sizeof(kWarriorSuper) / sizeof(kWarriorSuper[0]), 3, (uint32_t)j, from);
+            /* BT4 stores the cinematic actor in a separate row for each costume. */
+            if (size[23] >= 0x25C && n >= 0x25C) {
+                for (i = 0; i < 4; ++i) {
+                    const size_t row = 0x244 + i * 6;
+                    int16_t actor;
+                    memcpy(&actor, q + row + from * 2, sizeof(actor));
+                    memcpy(own[23] + row + j * 2, &actor, sizeof(actor));
+                }
+            }
         }
         part[40 + j] = warrior_part(d, 40 + from, &size[40 + j]);
         q = warrior_part(d, 27, &n); /* its camera cut (cut t of part 27, and the Ultimate's opening pose cut 3) */
@@ -4394,6 +4510,49 @@ static int warrior_model(const WarriorSpec *ws, const WarriorDonors *dn, int k, 
                 own[i] = text;
                 part[i] = text;
                 size[i] = made;
+            }
+        }
+    }
+    if (size[23] >= 0x25C) {
+        if (own[23] == NULL && (own[23] = malloc(size[23])) != NULL) {
+            memcpy(own[23], part[23], size[23]);
+            part[23] = own[23];
+        }
+        const int16_t identity = (int16_t)mod_ref_chara(ws->style >= 0 ? ws->style : ws->moves);
+        for (j = 0; own[23] && identity >= 0 && j < 3; ++j) {
+            const int borrowed = dn->tech[j].d != NULL;
+            const WarriorPak *techModel = borrowed ? &dn->tech[j] : &src[1];
+            const int donor = mod_ref_chara(borrowed ? ws->tech[j] : ws->moves);
+            const int slot = borrowed ? ws->techFrom[j] : j;
+            const uint32_t baseEntry = ZW_SCENE_MOTION_FIRST + j * ZW_SCENE_MOTION_TRACKS;
+            if (techModel->n == WARRIOR_MODEL_PARTS && slot >= 0 && slot < ZW_SCENE_MOTION_MOVES) {
+                const uint32_t sourceEntry = ZW_SCENE_MOTION_FIRST + slot * ZW_SCENE_MOTION_TRACKS;
+                for (uint32_t track = 0; track < ZW_SCENE_MOTION_TRACKS; ++track) {
+                    part[baseEntry + track] = warrior_part(techModel, sourceEntry + track, &size[baseEntry + track]);
+                }
+            }
+            for (i = 0; i < 4; ++i) {
+                uint8_t *field = own[23] + 0x244 + i * 6 + j * 2;
+                int16_t actor;
+                memcpy(&actor, field, sizeof(actor));
+                /* Genkidama and Sadistic Dance use a different roster slot for the cinematic model. */
+                const int auxiliary = slot == 2 && ((donor == 3 && (actor == 4 || actor == 240)) ||
+                                                     (donor == 102 && actor == 101));
+                if (auxiliary && i == (uint32_t)(k & 3)) {
+                    const int file = MODEL_FILE + actor * 10;
+                    int opened = warrior_open(&scene[j], file + (k & 3));
+                    if (!opened && (k & 3) != 0) {
+                        free(scene[j].d);
+                        opened = warrior_open(&scene[j], file);
+                    }
+                    if (opened) {
+                        for (uint32_t motion = 0; motion < ZW_SCENE_MOTION_TRACKS; ++motion) {
+                            part[baseEntry + motion] = warrior_part(&scene[j], 28 + motion, &size[baseEntry + motion]);
+                        }
+                    }
+                }
+                if (actor >= 0 && actor < 0x100 && (actor == donor || auxiliary))
+                    memcpy(field, &identity, sizeof(identity));
             }
         }
     }
@@ -4440,22 +4599,6 @@ static int warrior_model(const WarriorSpec *ws, const WarriorDonors *dn, int k, 
         warrior_lab_apply(own[23], own[23] != NULL ? size[23] : 0, own[24], own[24] != NULL ? size[24] : 0, ws->labSet,
                           (const int32_t(*)[16])ws->lab);
     }
-    for (j = 0; j < 3; j++) { /* a cinematic technique from another fighter: the character its throw brings in (+0x208, and its
-                                 alternate +0x20E) is that fighter for "itself" - on the warrior, who the game counts as another
-                                 fighter, it brought in a second one of them (Broly's): made the warrior's own */
-        int16_t tc, me = (int16_t)(ws->style >= 0 ? ws->style : ws->moves), from = (int16_t)ws->tech[j];
-        int q;
-
-        if (ws->tech[j] < 0 || own[23] == NULL || size[23] < 0x244 || from == me) {
-            continue;
-        }
-        for (q = 0; q < 2; q++) {
-            memcpy(&tc, own[23] + (q == 0 ? 0x208 : 0x20E) + j * 2, 2);
-            if (tc == from) {
-                memcpy(own[23] + (q == 0 ? 0x208 : 0x20E) + j * 2, &me, 2);
-            }
-        }
-    }
     for (j = 0; j < 3; j++) { /* (which techniques are rushes now) */
         sTechRush[j] = size[23] >= 0x244 && (part[23][0x138 + j] == 2 || part[23][0x138 + j] == 7);
     }
@@ -4466,9 +4609,13 @@ static int warrior_model(const WarriorSpec *ws, const WarriorDonors *dn, int k, 
         uint32_t from = (uint32_t)ws->camSlot[j];
         const uint8_t *q;
 
-        if (d->d == NULL || from > 2 || sTechRush[j]) { /* (a rush keeps its own) */
-            continue;
+        /* Opening cuts must use the donor of the attack when mixing moves.
+         * The cut can be overridden for beams; rush motion and cut stay paired. */
+        if (d->d == NULL || from > 2 || sTechRush[j]) {
+            d = &dn->tech[j];
+            from = (uint32_t)ws->techFrom[j];
         }
+        if (d->d == NULL || from > 2) continue;
         q = warrior_part(d, 27, &n);
         if (own[27] == NULL && size[27] >= 0x24 * 4 && (own[27] = malloc(size[27])) != NULL) {
             memcpy(own[27], part[27], size[27]);
@@ -4478,8 +4625,47 @@ static int warrior_model(const WarriorSpec *ws, const WarriorDonors *dn, int k, 
             continue;
         }
         memcpy(own[27] + 0x24 * j, q + 0x24 * from, 0x24);
-        if (j == 2 && from == 2) {
-            memcpy(own[27] + 0x24 * 3, q + 0x24 * 3, 0x24);
+        if (j == 2) {
+            /* An Ultimate borrowed from a Blast 2 has no separate Ultimate
+               opening. The old move's opening points at the wrong fighter. */
+            memcpy(own[27] + 0x24 * 3, q + 0x24 * (from == 2 ? 3 : from), 0x24);
+        }
+    }
+    if (ws->anim[4] >= 0 || ws->moves != ws->body) {
+        int donor = ws->anim[4] >= 0 ? ws->anim[4] : ws->moves;
+        const WarriorPak *grabModel = ws->anim[4] >= 0 ? &dn->anim[4] : &src[1];
+        const uint8_t *cuts = warrior_part(grabModel, 27, &n);
+        if (cuts != NULL && n >= 0x24 * 9 && size[27] >= 0x24 * 9) {
+            if (own[27] == NULL && (own[27] = malloc(size[27])) != NULL) {
+                memcpy(own[27], part[27], size[27]);
+                part[27] = own[27];
+            }
+            if (own[27] != NULL) memcpy(own[27] + 0x24 * 7, cuts + 0x24 * 7, 0x24 * 2);
+        }
+        if (is_mod_ref(donor)) {
+            Mod *mod = mod_ref_mod(donor);
+            donor = mod != NULL ? target_of(mod) : -1;
+        }
+        if (donor >= 0 && donor < CHARA_COUNT) {
+            char path[700];
+            long length;
+            uint32_t tablesSize;
+            uint8_t *pack;
+            stock_path(path, sizeof(path), 0x1036 + donor);
+            pack = read_all(path, &length);
+            if (pack != NULL && length > 0) {
+                const uint8_t *tables = warrior_sub(pack, (uint32_t)length, 1, &tablesSize);
+                const size_t first = 0x100 + 0x55 * 0x30;
+                if (tables != NULL && tablesSize >= first + 0x60 &&
+                    (own[WARRIOR_GRAB_PART] = malloc(8 + 0x60)) != NULL) {
+                    memcpy(own[WARRIOR_GRAB_PART], "ZWGR", 4);
+                    memcpy(own[WARRIOR_GRAB_PART] + 4, tables + 0x10, 4);
+                    memcpy(own[WARRIOR_GRAB_PART] + 8, tables + first, 0x60);
+                    part[WARRIOR_GRAB_PART] = own[WARRIOR_GRAB_PART];
+                    size[WARRIOR_GRAB_PART] = 8 + 0x60;
+                }
+            }
+            free(pack);
         }
     }
     for (j = 0; j < 5; j++) { /* the techniques' names of their own: the move list's line, in every language */
@@ -4532,6 +4718,7 @@ static int warrior_model(const WarriorSpec *ws, const WarriorDonors *dn, int k, 
             const WarriorPak *mf = r > 0 ? warrior_parts_face(&wp) : NULL;
 
             wp_mouthFrom = mf != NULL ? WP_FACE : WP_BODY;
+            memset(wp_mouthDrop, 0, sizeof(wp_mouthDrop));
             for (j = 0; j < 8; j++) {
                 uint32_t mn = 0;
 
@@ -4620,6 +4807,11 @@ static int warrior_model(const WarriorSpec *ws, const WarriorDonors *dn, int k, 
                     wp_mouthOut[i - 3] = NULL;
                     part[i] = own[i];
                     size[i] = wp_mouthN[i - 3];
+                } else {
+                    /* The base body's mouth offsets refer to its old atlas.
+                     * An absent donor shape must use the composed neutral face. */
+                    part[i] = NULL;
+                    size[i] = 0;
                 }
             }
             if (fp != NULL) { /* (the face's colours as the face fighter's expressions were made for) */
@@ -4628,12 +4820,9 @@ static int warrior_model(const WarriorSpec *ws, const WarriorDonors *dn, int k, 
 
                 exprFaceOk = warrior_face_clut(fm, fmn, ft, ftn, exprFace);
             }
-            for (i = 11; fp != NULL && i <= 16; i++) { /* the face's sets: its eyes and expressions */
+            for (i = 12; fp != NULL && i <= 16; i++) { /* the face donor's eyes and expressions */
                 const uint8_t *q;
 
-                if (i == 11) {
-                    continue;
-                }
                 q = warrior_part(fp, i, &n);
                 free(own[i]);
                 own[i] = NULL;
@@ -4642,6 +4831,12 @@ static int warrior_model(const WarriorSpec *ws, const WarriorDonors *dn, int k, 
                 }
                 part[i] = own[i] != NULL ? own[i] : q;
                 size[i] = own[i] != NULL ? n : 0;
+            }
+            for (i = 0; i < 8; i++) {
+                if (!wp_mouthDrop[i]) continue;
+                /* A neutral expression is safer than a shape addressing another material. */
+                size[3 + i] = 0;
+                if (i >= 4) size[9 + i] = 0;
             }
         }
         warrior_parts_close(&wp);
@@ -4844,18 +5039,23 @@ static int warrior_model(const WarriorSpec *ws, const WarriorDonors *dn, int k, 
     }
     if (dn->stance.d != NULL) { /* the menus' pose (model part 35: the model's own motion 7), the stance fighter's, scaled to the body */
         uint32_t ps;
-        const uint8_t *pose = warrior_part(&dn->stance, 35, &ps);
+        uint8_t *pose = warrior_menu_pose(ws->stance, &dn->stance, &ps);
         float sc = warrior_scale(warrior_hip(&src[0]), warrior_hip(&dn->stance));
 
-        if (ps >= 0x94) {
+        if (pose == NULL && ws->stance != ws->body) {
+            pose = warrior_menu_pose(ws->body, &src[0], &ps);
+            sc = 1.0f;
+        }
+        if (pose == NULL && ws->stance != ws->moves) {
+            pose = warrior_menu_pose(ws->moves, &src[1], &ps);
+            sc = warrior_scale(warrior_hip(&src[0]), warrior_hip(&src[1]));
+        }
+        if (pose != NULL) {
             free(own[35]);
-            own[35] = malloc(ps);
-            if (own[35] != NULL) {
-                memcpy(own[35], pose, ps);
-                warrior_scale_motion(own[35], ps, sc);
-                part[35] = own[35];
-                size[35] = ps;
-            }
+            own[35] = pose;
+            warrior_scale_motion(own[35], ps, sc);
+            part[35] = own[35];
+            size[35] = ps;
         }
     } else if (size[35] >= 0x94 && ws->moves != ws->body) { /* the menus' pose is the moves fighter's (src[1]): scaled to the
                                                                  body too, a taller or smaller body floated or sank in it */
@@ -5033,6 +5233,7 @@ done:
     for (j = 0; j < 2; j++) free(cameraPack[j]);
     for (j = 0; j < 3; j++) {
         free(src[j].d);
+        free(scene[j].d);
     }
     free(dropLayout);
     for (i = 0; i < WARRIOR_MODEL_PARTS; i++) {
@@ -5086,7 +5287,12 @@ static int warrior_anims(const WarriorSpec *ws, const char *path) {
         }
         for (c = 0; c < 4 && kWarriorAnimCat[j][c][1] > 0; c++) {
             for (i = kWarriorAnimCat[j][c][0]; i < (uint32_t)(kWarriorAnimCat[j][c][0] + kWarriorAnimCat[j][c][1]) && i < base.n; i++) {
-                part[i] = warrior_part(&an[j], i, &size[i]);
+                uint32_t bytes;
+                const uint8_t *motion = warrior_part(&an[j], i, &bytes);
+                if (motion && bytes >= 16) {
+                    part[i] = motion;
+                    size[i] = bytes;
+                }
             }
         }
     }
@@ -5119,7 +5325,12 @@ static int warrior_anims(const WarriorSpec *ws, const char *path) {
         }
         for (c = 0; c < sizeof(kWarriorStance) / sizeof(kWarriorStance[0]); c++) {
             for (i = kWarriorStance[c][0]; i < (uint32_t)(kWarriorStance[c][0] + kWarriorStance[c][1]); i++) {
-                part[i] = warrior_part(&st, i, &size[i]);
+                uint32_t bytes;
+                const uint8_t *motion = warrior_part(&st, i, &bytes);
+                if (motion && bytes >= 16) {
+                    part[i] = motion;
+                    size[i] = bytes;
+                }
             }
         }
     }
@@ -5133,8 +5344,9 @@ static int warrior_anims(const WarriorSpec *ws, const char *path) {
         for (i = 0; i < 0x22; i++) {
             part[WARRIOR_TECH_ANIM(j) + i] = warrior_part(&tech[j], WARRIOR_TECH_ANIM(ws->techFrom[j]) + i, &size[WARRIOR_TECH_ANIM(j) + i]);
         }
-        if (j == 2 && ws->techFrom[j] == 2) { /* the Ultimate's opening pose (action 0x105) */
-            part[WARRIOR_ULT_POSE] = warrior_part(&tech[j], WARRIOR_ULT_POSE, &size[WARRIOR_ULT_POSE]);
+        if (j == 2) { /* Match the model's opening camera when a Blast 2 becomes an Ultimate. */
+            uint32_t opening = ws->techFrom[j] == 2 ? WARRIOR_ULT_POSE : WARRIOR_TECH_ANIM(ws->techFrom[j]);
+            part[WARRIOR_ULT_POSE] = warrior_part(&tech[j], opening, &size[WARRIOR_ULT_POSE]);
         }
     }
     if (pose_any(ws->pose)) { /* the stance maker's pose on the standing motions (packed again): on the menus' pose (7) as made
@@ -5147,11 +5359,8 @@ static int warrior_anims(const WarriorSpec *ws, const char *path) {
         if (warrior_open(&mp, MODEL_FILE + (ws->stance >= 0 ? ws->stance : ws->moves >= 0 ? ws->moves : ws->body) * 10) && warrior_model_parts(mp.n)) {
             /* (the stand loop of whoever's standing motions the warrior has -- the stance fighter's, else the moves fighter's --
                as the fight scales those to the body: the body's own was scaled as if it were the moves fighter's) */
-            const uint8_t *r35 = warrior_part(&mp, 35, &refRaw); /* (the menus' pose the stance maker shows: uncompressed) */
-
-            if (r35 != NULL && refRaw >= 0x94 && (ref = malloc(refRaw)) != NULL) {
-                memcpy(ref, r35, refRaw);
-            }
+            int donor = ws->stance >= 0 ? ws->stance : ws->moves >= 0 ? ws->moves : ws->body;
+            ref = warrior_menu_pose(donor, &mp, &refRaw);
         }
         free(mp.d);
         { /* the battle stances, on the ground (0) and in the air (0x26): the stance maker's stand loop itself, posed -- the
@@ -5317,7 +5526,7 @@ static int warrior_effects(const WarriorSpec *spec, const char *path) {
         const uint8_t *sub[16], *cam[4];
         uint32_t subSize[16], camSize[4], n5 = 0, c;
 
-        memcpy(&n5, part[5], size[5] >= 4 ? 4 : 0);
+        if (size[5] >= 4) memcpy(&n5, part[5], 4);
         if (n5 > 7 && n5 <= 16) {
             for (c = 0; c < n5; c++) {
                 sub[c] = warrior_sub(part[5], size[5], c, &subSize[c]);
@@ -5426,7 +5635,7 @@ static int warrior_effects(const WarriorSpec *spec, const char *path) {
         }
         fprintf(stderr, "bt3: warrior effects: technique %d colour %08x, %u of %u bytes turned\n", j, (unsigned)spec->techColour[j], turned, size[2 + j]);
     }
-    if (warrior_pak_size(size, base.n) > WARRIOR_EFF_ROOM) {
+    if (warrior_pak_size(size, base.n) > ZW_EFFECT_PACK_MAX_BYTES) {
         ok = -1;
         goto done;
     }
@@ -5574,17 +5783,11 @@ static int warrior_paint_apply(uint8_t *tex, uint32_t size, const char *dir) {
 
 /* One texture worn: level 1 scuffed, 2 battle-torn; seed makes each texture's own. */
 static void wd_wear(uint8_t *ix, int w, int h, const uint8_t *pal, int level, uint32_t seed) {
-    int lum[16], solid[16], darker[16], lighter[16], darkest = -1, c, j, x, y, n, cell, strokes;
+    int lum[16], solid[16], darker[16], lighter[16], c, j, x, y, n, cell, strokes;
 
     for (c = 0; c < 16; c++) {
         lum[c] = pal[c * 4] * 30 + pal[c * 4 + 1] * 59 + pal[c * 4 + 2] * 11;
         solid[c] = pal[c * 4 + 3] >= 0x60;
-        if (solid[c] && (darkest < 0 || lum[c] < lum[darkest])) {
-            darkest = c;
-        }
-    }
-    if (darkest < 0) {
-        return;
     }
     for (c = 0; c < 16; c++) { /* each colour's dirtier one (about 60% of it) and its lighter one (a torn edge) */
         int best = -1, bestD = 0, lit = -1, litD = 0;
@@ -5593,7 +5796,7 @@ static void wd_wear(uint8_t *ix, int w, int h, const uint8_t *pal, int level, ui
         for (j = 0; j < 16; j++) {
             int dr, dg, db, dd;
 
-            if (!solid[j] || j == c) {
+            if (!solid[j] || j == c || pal[j * 4 + 3] != pal[c * 4 + 3]) {
                 continue;
             }
             dr = pal[j * 4] - pal[c * 4] * 6 / 10;
@@ -5613,10 +5816,10 @@ static void wd_wear(uint8_t *ix, int w, int h, const uint8_t *pal, int level, ui
                 litD = dd;
             }
         }
-        if (best >= 0 && bestD < 90 * 90) {
+        if (best >= 0 && bestD < 52 * 52) {
             darker[c] = best;
         }
-        if (lit >= 0 && litD < 110 * 110) {
+        if (lit >= 0 && litD < 65 * 65) {
             lighter[c] = lit;
         }
     }
@@ -5631,7 +5834,7 @@ static void wd_wear(uint8_t *ix, int w, int h, const uint8_t *pal, int level, ui
             int k = ix[y * w + x] & 15;
 
             v += (int)(wd_hash(x, y, seed ^ 0x51ED) & 31) - 16;
-            if (solid[k] && k != darkest && v > (level == 1 ? 196 : 168)) {
+            if (solid[k] && v > (level == 1 ? 218 : 184)) {
                 ix[y * w + x] = (uint8_t)darker[k];
             }
         }
@@ -5655,9 +5858,10 @@ static void wd_wear(uint8_t *ix, int w, int h, const uint8_t *pal, int level, ui
             if (!solid[k]) {
                 break; /* (not into what is see-through) */
             }
-            ix[py * w + px] = (uint8_t)darkest;
-            if (level == 2 && py + 1 < h && solid[ix[(py + 1) * w + px] & 15] && (ix[(py + 1) * w + px] & 15) != (uint8_t)darkest) {
-                ix[(py + 1) * w + px] = (uint8_t)lighter[ix[(py + 1) * w + px] & 15];
+            ix[py * w + px] = (uint8_t)darker[k];
+            if (level == 2 && py + 1 < h) {
+                const int edge = ix[(py + 1) * w + px] & 15;
+                if (solid[edge]) ix[(py + 1) * w + px] = (uint8_t)lighter[edge];
             }
         }
     }
@@ -5701,7 +5905,9 @@ static void warrior_damage_file(const char *path, int level, int which) {
         int tw, th;
         uint8_t *ix;
 
-        if (t == mdl[0x4C] || wp_is_hair(hairKey, hairs, ent[t].tbpOfs | (ent[t].cbpOfs << 16)) || ent[t].clutOfs == 0 ||
+        if (t == mdl[0x4C] || t == mdl[0x4D] ||
+            (mdl[0x4C] < count && ent[t].tbpOfs == ent[mdl[0x4C]].tbpOfs) ||
+            wp_is_hair(hairKey, hairs, ent[t].tbpOfs | (ent[t].cbpOfs << 16)) || ent[t].clutOfs == 0 ||
             ent[t].clutOfs * 4 + 0x60 + 64 > sz11) {
             continue; /* (the face, the hair, no palette) */
         }
@@ -5785,8 +5991,8 @@ static uint64_t warrior_recipe_stamp(const char *dir) {
         }
         closedir(dp);
     }
-    /* Rebuild warriors with the corrected entrance and victory animation ranges. */
-    return stamp ^ paint ^ UINT64_C(0xfb56ee8af8557c12);
+    /* Invalidate generated files that predate the BT4 camera and facial fixes. */
+    return stamp ^ paint ^ UINT64_C(0x6ed2b402721da5e3);
 }
 
 static int warrior_generated_path(const char *name) {
@@ -5821,11 +6027,11 @@ done:
 
 static void warrior_build(const char *dir, const char *name) {
     static const char *const kModel[8] = {"1p", "2p", "3p", "4p", "1p_dmg", "2p_dmg", "3p_dmg", "4p_dmg"};
-    char path[600], built[600], line[256], file[700], made[16][96], identityPrefix[32];
+    char path[600], built[600], line[256], file[700], made[16][96], identityPrefix[32], effectsTemp[700] = "";
     char white[40] = "", yellow[40] = "";
     WarriorSpec ws;
     WarriorDonors dn;
-    int k, side, count = 0, first, unknown = 0, identity;
+    int k, side, count = 0, first, unknown = 0, identity, formsAuthored = 0;
     struct stat a, b;
     FILE *fp;
     Mod tmp;
@@ -5839,6 +6045,7 @@ static void warrior_build(const char *dir, const char *name) {
     first = stat(built, &b) != 0;
     recipeStamp = warrior_recipe_stamp(dir);
     if (!first && b.st_mtime >= a.st_mtime && warrior_cache_current(dir, built, recipeStamp)) return;
+    Port_CrashWarrior(ZW_CRASH_BUILD, -1, 0);
     if ((fp = fopen(path, "r")) == NULL) {
         return;
     }
@@ -5945,6 +6152,8 @@ static void warrior_build(const char *dir, const char *name) {
             unknown |= (ws.shadeFrom = warrior_fighter(v)) < 0;
         } else if (strcmp(line, "dynamic") == 0) {
             ws.dynShade = strcmp(v, "on") == 0 ? 1 : strcmp(v, "off") == 0 ? 2 : 0;
+        } else if (strcmp(line, "forms") == 0) {
+            formsAuthored = strcmp(v, "1") == 0;
         } else if (strncmp(line, "form", 4) == 0) {
             int fc, fk, f;
             char to[64];
@@ -6153,6 +6362,29 @@ static void warrior_build(const char *dir, const char *name) {
         warrior_fail(dir, "A fighter named by blast1_1, blast1_2, blast2_1, blast2_2, ultimate, style or finishers was not found on the disc.");
         goto out;
     }
+    /* Imported recipes bypass the editor's compatibility check. Keep the
+       technique's own effect when the replacement uses another effect type. */
+    for (side = 0; side < 3; ++side) {
+        uint32_t size;
+        const uint8_t *effect;
+        int technique, slot, type;
+        if (ws.techFx[side] < 0) continue;
+        effect = warrior_part(&dn.fx[side], 23, &size);
+        technique = ws.tech[side] >= 0 ? ws.tech[side] : ws.moves;
+        slot = ws.tech[side] >= 0 ? ws.techFrom[side] : side;
+        type = Port_FighterMoveFx(technique, 2 + slot);
+        if (size >= 0x13B && type >= 0 && effect[0x138 + ws.techFxFrom[side]] == type) continue;
+        free(dn.fx[side].d);
+        memset(&dn.fx[side], 0, sizeof(dn.fx[side]));
+        ws.techFx[side] = -1;
+    }
+    snprintf(effectsTemp, sizeof(effectsTemp), "%s/.warrior_effects.tmp", dir);
+    side = warrior_effects(&ws, effectsTemp);
+    if (side <= 0) {
+        warrior_fail(dir, side < 0 ? "The combined effects exceed 4 MiB. Choose a smaller effect for one technique." :
+                                   "The effects could not be built from the game files.");
+        goto out;
+    }
     if (!first && (fp = fopen(built, "r")) != NULL) { /* what was made last time goes (the moves fighter may differ) */
         while (fgets(line, sizeof(line), fp) != NULL) {
             line[strcspn(line, "\r\n")] = '\0';
@@ -6173,9 +6405,10 @@ static void warrior_build(const char *dir, const char *name) {
         for (k = 0; k < 16; k++) {
             tx |= ws.texShade[k][0] != 0;
         }
-        for (k = 0; k < 12; k++) { /* (a layer over the body: its damaged version is not made for that body) */
-            tx |= ws.layer[k] >= 0 || (k < 4 && ws.xlayer[k] >= 0);
+        for (k = 0; k < 12; k++) { /* Borrowed parts retain the clean model's texture layout. */
+            tx |= ws.part[k] >= 0 || ws.layer[k] >= 0 || (k < 4 && ws.xlayer[k] >= 0);
         }
+        for (k = 0; k < 3; ++k) tx |= ws.shapeId[k][0] != '\0';
         if (ws.damage <= 0 && ws.look[0][0] == '\0' && (ws.colours > 0 || tx || is_dir(pd))) {
             ws.damage = 1;
         }
@@ -6222,12 +6455,12 @@ static void warrior_build(const char *dir, const char *name) {
     }
     snprintf(made[count], sizeof(made[0]), "%s_eff.pak", identityPrefix);
     snprintf(file, sizeof(file), "%s/%s", dir, made[count++]);
-    side = warrior_effects(&ws, file);
-    if (side < 0) {
-        warrior_fail(dir, "The effects taken from those fighters do not fit in the game's effect buffer together.");
+    remove(file);
+    if (rename(effectsTemp, file) != 0) {
+        warrior_fail(dir, "The effects file could not be saved. Check that the mods folder is writable.");
         goto out;
     }
-    k &= side;
+    effectsTemp[0] = '\0';
     snprintf(made[count], sizeof(made[0]), "%s_img.cdbt", identityPrefix);
     snprintf(file, sizeof(file), "%s/%s", dir, made[count++]);
     k &= warrior_copy(FACE_FILE + (ws.render >= 0 ? ws.render : ws.body), file);
@@ -6259,7 +6492,7 @@ static void warrior_build(const char *dir, const char *name) {
     if (!tmp.tr.set) { /* none of the moves fighter's forms */
         tmp.tr.set = 1;
     }
-    if (ws.formTo[0][0] || ws.formTo[1][0] || ws.formTo[2][0] || ws.formTo[3][0]) { /* its forms of Z Warriors: into those
+    if (formsAuthored || ws.formTo[0][0] || ws.formTo[1][0] || ws.formTo[2][0] || ws.formTo[3][0]) { /* its forms of Z Warriors: into those
                                                                                        warriors (their mods, by name) */
         tmp.tr.set = 1;
         for (k = 0; k < 4; k++) {
@@ -6307,13 +6540,14 @@ static void warrior_build(const char *dir, const char *name) {
     snprintf(file, sizeof(file), "%s/warrior_error.txt", dir);
     remove(file);
     if (first && name[0] != '_' && name[0] != '.') { /* local creations only, not previews or session cache */
-        snprintf(file, sizeof(file), "%s/mods/enabled.txt", root());
+        snprintf(file, sizeof(file), "%s/mods/enabled.txt", mods_root());
         if ((fp = fopen(file, "a")) != NULL) {
             fprintf(fp, "\n%s\n", name); /* (the file may not end in a newline; an empty line names no mod) */
             fclose(fp);
         }
     }
 out:
+    if (effectsTemp[0]) remove(effectsTemp);
     free(dn.skill[0].d);
     free(dn.skill[1].d);
     free(dn.style.d);
@@ -6440,7 +6674,7 @@ static void warrior_sort(void) {
         char path[700], line[256], name[64] = "", title[64] = "";
         FILE *fp;
 
-        snprintf(path, sizeof(path), "%s/mods/%s/warrior.txt", root(), sWarrior[i]);
+        snprintf(path, sizeof(path), "%s/mods/%s/warrior.txt", mods_root(), sWarrior[i]);
         if ((fp = fopen(path, "r")) != NULL) {
             while (fgets(line, sizeof(line), fp) != NULL) {
                 line[strcspn(line, "\r\n")] = '\0';
@@ -6506,7 +6740,7 @@ static int warrior_look_spec(const char *folder, const WarriorSpec *base, Warrio
     memcpy(out->edit, w.edit, sizeof(out->edit));
     memcpy(out->shape, w.shape, sizeof(out->shape));
     memcpy(out->shapeId, w.shapeId, sizeof(out->shapeId));
-    snprintf(out->shapeDir, sizeof(out->shapeDir), "%s/mods/%s", root(), folder);
+    snprintf(out->shapeDir, sizeof(out->shapeDir), "%s/mods/%s", mods_root(), folder);
     return 1;
 }
 
@@ -6543,7 +6777,7 @@ static void warrior_read(const char *folder, PortWarrior *w) {
 
     warrior_init(w);
     snprintf(w->folder, sizeof(w->folder), "%s", folder);
-    snprintf(path, sizeof(path), "%s/mods/%s/warrior.txt", root(), folder);
+    snprintf(path, sizeof(path), "%s/mods/%s/warrior.txt", mods_root(), folder);
     if ((fp = fopen(path, "r")) == NULL) {
         return;
     }
@@ -6790,8 +7024,8 @@ void Port_WarriorGet(int i, uint32_t outAddr) {
     }
     warrior_read(sWarrior[i], w);
     w->mod = mod_by_name(sWarrior[i]);
-    snprintf(path, sizeof(path), "%s/mods/%s/warrior_error.txt", root(), sWarrior[i]);
-    w->problem = stat(path, &st) == 0;
+    snprintf(path, sizeof(path), "%s/mods/%s/warrior_error.txt", mods_root(), sWarrior[i]);
+    w->problem = (w->mod >= 0 && sMod[w->mod].problem) || stat(path, &st) == 0;
 }
 
 /* What went wrong when its files were made (warrior_error.txt), "" nothing. */
@@ -6803,13 +7037,17 @@ void Port_WarriorError(int i, uint32_t outAddr, int size) {
     if (i < 0 || i >= sWarriorCount) {
         return;
     }
-    snprintf(path, sizeof(path), "%s/mods/%s/warrior_error.txt", root(), sWarrior[i]);
+    snprintf(path, sizeof(path), "%s/mods/%s/warrior_error.txt", mods_root(), sWarrior[i]);
     if ((fp = fopen(path, "r")) != NULL) {
         if (fgets(out, size, fp) == NULL) {
             out[0] = '\0';
         }
         out[strcspn(out, "\r\n")] = '\0';
         fclose(fp);
+    } else {
+        int mod = mod_by_name(sWarrior[i]);
+        if (mod >= 0 && sMod[mod].problem)
+            snprintf(out, size, "Invalid warrior model files.");
     }
 }
 
@@ -6849,7 +7087,7 @@ static void warrior_folder(const char *want, char *out, size_t size) {
         } else {
             snprintf(out, size, "Warrior - %s (%d)", base, n);
         }
-        snprintf(path, sizeof(path), "%s/mods/%s", root(), out);
+        snprintf(path, sizeof(path), "%s/mods/%s", mods_root(), out);
         if (stat(path, &st) != 0) {
             return;
         }
@@ -6926,9 +7164,9 @@ void Port_PaintBegin(uint32_t folderAddr) {
     char from[600], to[600];
 
     ensure();
-    snprintf(to, sizeof(to), "%s/mods/_zw_paint", root());
+    snprintf(to, sizeof(to), "%s/mods/_zw_paint", mods_root());
     if (folder != NULL && folder[0] != '\0') {
-        snprintf(from, sizeof(from), "%s/mods/%s/paint", root(), folder);
+        snprintf(from, sizeof(from), "%s/mods/%s/paint", mods_root(), folder);
         paint_copy_dir(from, to);
         if (!is_dir(to)) {
             make_dir(to);
@@ -6943,7 +7181,7 @@ void Port_PaintBegin(uint32_t folderAddr) {
 }
 
 static void paint_path(int key, char *out, size_t n) {
-    snprintf(out, n, "%s/mods/_zw_paint/%06x.bin", root(), (unsigned)(((uint32_t)key >> 5) & 0xFFFFFF));
+    snprintf(out, n, "%s/mods/_zw_paint/%06x.bin", mods_root(), (unsigned)(((uint32_t)key >> 5) & 0xFFFFFF));
 }
 
 /* Texture `key` (the colours screen's) drawn: its colour numbers idx (w x h), and its 16 colours (RGBA) when pal is not
@@ -7201,7 +7439,7 @@ typedef struct PaintLayer {
 } PaintLayer;
 
 static void layer_path(int key, const char *what, char *out, size_t n) {
-    snprintf(out, n, "%s/mods/_zw_paint/%06x%s", root(), (unsigned)(((uint32_t)key >> 5) & 0xFFFFFF), what);
+    snprintf(out, n, "%s/mods/_zw_paint/%06x%s", mods_root(), (unsigned)(((uint32_t)key >> 5) & 0xFFFFFF), what);
 }
 
 static int layers_read(int key, PaintLayer *l) {
@@ -7248,7 +7486,7 @@ static uint8_t *layer_image(const char *file, int *w, int *h) {
     uint8_t *out;
     int y;
 
-    snprintf(path, sizeof(path), "%s/mods/_zw_paint/%s", root(), file);
+    snprintf(path, sizeof(path), "%s/mods/_zw_paint/%s", mods_root(), file);
     if ((s = SDL_LoadSurface(path)) == NULL) {
         return NULL;
     }
@@ -7380,7 +7618,7 @@ int Port_LayerKeep(int key, int i, uint32_t pathAddr, int x100, int y100, int w1
             FILE *fp;
 
             snprintf(e.file, sizeof(e.file), "%06x_L%d.png", (unsigned)(((uint32_t)key >> 5) & 0xFFFFFF), k);
-            snprintf(to, sizeof(to), "%s/mods/_zw_paint/%s", root(), e.file);
+            snprintf(to, sizeof(to), "%s/mods/_zw_paint/%s", mods_root(), e.file);
             if ((fp = fopen(to, "rb")) == NULL) {
                 break;
             }
@@ -7436,7 +7674,7 @@ int Port_LayerRemove(int key, int i, uint32_t idxAddr, int w, int h, uint32_t pa
     }
     free(all);
     free(base);
-    snprintf(path, sizeof(path), "%s/mods/_zw_paint/%s", root(), l[i].file);
+    snprintf(path, sizeof(path), "%s/mods/_zw_paint/%s", mods_root(), l[i].file);
     remove(path);
     memmove(&l[i], &l[i + 1], sizeof(PaintLayer) * (size_t)(n - i - 1));
     layers_write(key, l, n - 1);
@@ -7456,7 +7694,7 @@ void Port_PaintClear(int key) {
     paint_path(key, path, sizeof(path));
     remove(path);
     for (i = 0; i < n; i++) {
-        snprintf(path, sizeof(path), "%s/mods/_zw_paint/%s", root(), l[i].file);
+        snprintf(path, sizeof(path), "%s/mods/_zw_paint/%s", mods_root(), l[i].file);
         remove(path);
     }
     layers_write(key, l, 0);
@@ -7678,6 +7916,7 @@ int Port_WarriorSave(int i, uint32_t inAddr) {
     const PortWarrior *costumes = sSaveCos;
     char folder[64], path[600];
 
+    Port_CrashWarrior(ZW_CRASH_SAVE, w->body, i);
     sSaveCos = NULL;
     ensure();
     if (i >= 0 && i < sWarriorCount) {
@@ -7685,14 +7924,14 @@ int Port_WarriorSave(int i, uint32_t inAddr) {
     } else {
         if (sWarriorCount >= MAX_WARRIORS || sModCount >= MAX_MODS) return -2;
         warrior_folder(w->name[0] != '\0' ? w->name : "Warrior", folder, sizeof(folder));
-        snprintf(path, sizeof(path), "%s/mods/%s", root(), folder);
+        snprintf(path, sizeof(path), "%s/mods/%s", mods_root(), folder);
         if (make_dir(path) != 0) return -1;
     }
     if (sPaintActive) { /* (its drawings: what the editor holds, in paint/ of its folder) */
         char from[600], to[600];
 
-        snprintf(from, sizeof(from), "%s/mods/_zw_paint", root());
-        snprintf(to, sizeof(to), "%s/mods/%s/paint", root(), folder);
+        snprintf(from, sizeof(from), "%s/mods/_zw_paint", mods_root());
+        snprintf(to, sizeof(to), "%s/mods/%s/paint", mods_root(), folder);
         paint_copy_dir(from, to);
     }
     if (costumes != NULL) { /* (its costumes first: warrior.txt written last, so it is the newest and the files are made again) */
@@ -7702,7 +7941,7 @@ int Port_WarriorSave(int i, uint32_t inAddr) {
             char sub[160];
 
             snprintf(sub, sizeof(sub), "%s/costume%d", folder, k + 1);
-            snprintf(path, sizeof(path), "%s/mods/%s", root(), sub);
+            snprintf(path, sizeof(path), "%s/mods/%s", mods_root(), sub);
             if ((sSaveCosMask >> k) & 1) {
                 if (make_dir(path) != 0 || !warrior_write(sub, &costumes[k])) return -1;
             } else if (is_dir(path)) {
@@ -7824,7 +8063,7 @@ static int warrior_preview_paint(const PortWarrior *w) {
         if (own[11] != NULL) {
             char pdir[700];
 
-            snprintf(pdir, sizeof(pdir), "%s/mods/_zw_paint", root());
+            snprintf(pdir, sizeof(pdir), "%s/mods/_zw_paint", mods_root());
             warrior_paint_apply(own[11], size[11], pdir);
             wp_shade_regen(own[11], size[11]);
             part[11] = own[11];
@@ -7916,11 +8155,12 @@ int Port_WarriorPreview(uint32_t inAddr) {
     ensure();
     index = mod_by_name("_zw_preview");
     if (index < 0 && sModCount >= MAX_MODS) return -1;
-    snprintf(path, sizeof(path), "%s/mods/_zw_preview", root());
+    snprintf(path, sizeof(path), "%s/mods/_zw_preview", mods_root());
     remove_tree(path, 0); /* (all of the last preview goes: another body or moves fighter leaves other files) */
     make_dir(path);
     bare = *w;
     warrior_no_colours(&bare);
+    Port_CrashWarrior(ZW_CRASH_PREVIEW, w->body, w->shadeFrom);
     wp_rampShort = 0;
     free(sPrevBase);
     sPrevBase = NULL;
@@ -7954,6 +8194,7 @@ int Port_WarriorPreview(uint32_t inAddr) {
         }
         closedir(dp);
     }
+    Port_CrashWarrior(ZW_CRASH_PREVIEW, w->body, w->shadeFrom);
     if (sPrevPath[0] != '\0' && (sPrevBase = read_all(sPrevPath, &sPrevBaseLen)) != NULL) {
         sPrevSnap = bare;
         warrior_preview_paint(w);
@@ -7967,6 +8208,7 @@ int Port_WarriorPreview(uint32_t inAddr) {
    again), 0 the preview must be made again (something else changed). */
 int Port_WarriorPreviewPaint(uint32_t inAddr) {
     const PortWarrior *w = (const PortWarrior *)(uintptr_t)inAddr;
+    Port_CrashWarrior(ZW_CRASH_REPAINT, w->body, w->colours);
     static PortWarrior bare;
 
     bare = *w;
@@ -8009,7 +8251,7 @@ static int warrior_tinted(const int32_t *w) {
     {
         char pdir[700];
 
-        snprintf(pdir, sizeof(pdir), "%s/mods/_zw_paint", root());
+        snprintf(pdir, sizeof(pdir), "%s/mods/_zw_paint", mods_root());
         warrior_paint_apply(sTintTex, sTintSize, pdir);
     }
     return 1;
@@ -8156,7 +8398,7 @@ int Port_WarriorTexturePicture(uint32_t warriorAddr, int key, uint32_t idxAddr, 
                 if (sTintTex != NULL && sTintSize == sLookTexSize) {
                     warrior_recolour_follow(e, sExprSize[j], sLookTex, sTintTex, sLookTexSize);
                 }
-                snprintf(pdir, sizeof(pdir), "%s/mods/_zw_paint", root());
+                snprintf(pdir, sizeof(pdir), "%s/mods/_zw_paint", mods_root());
                 warrior_paint_apply(e, sExprSize[j], pdir);
                 if ((ix = wc_indices(e, sExprSize[j], &ent[t], &tw, &th)) == NULL || tw * th > capacity) {
                     free(ix);
@@ -8215,14 +8457,14 @@ static int warrior_save_shapes(const char *folder, const PortWarrior *w) {
 
         if (!id[0]) continue;
         if (strspn(id, "0123456789abcdef") != 16 || id[16]) return 0;
-        snprintf(dir, sizeof(dir), "%s/mods/%s/shapes", root(), folder);
+        snprintf(dir, sizeof(dir), "%s/mods/%s/shapes", mods_root(), folder);
         snprintf(to, sizeof(to), "%s/%s.obj", dir, id);
         if (stat(to, &st) == 0 && S_ISREG(st.st_mode)) continue;
         warrior_obj_path(from, sizeof(from), id);
         if (stat(from, &st) != 0 || !S_ISREG(st.st_mode)) {
-            snprintf(from, sizeof(from), "%s/mods/%s/shapes/%s.obj", root(), w->folder, id);
+            snprintf(from, sizeof(from), "%s/mods/%s/shapes/%s.obj", mods_root(), w->folder, id);
             for (costume = 2; costume <= 4 && stat(from, &st) != 0; ++costume) {
-                snprintf(from, sizeof(from), "%s/mods/%s/costume%d/shapes/%s.obj", root(), w->folder, costume, id);
+                snprintf(from, sizeof(from), "%s/mods/%s/costume%d/shapes/%s.obj", mods_root(), w->folder, costume, id);
             }
             if (stat(from, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
         }
@@ -8240,7 +8482,12 @@ static int warrior_write(const char *folder, const PortWarrior *w) {
         fprintf(stderr, "Z Warriors: could not save the shapes for %s\n", folder);
         return 0;
     }
-    snprintf(path, sizeof(path), "%s/mods/%s/warrior.txt", root(), folder);
+    snprintf(path, sizeof(path), "%s/mods/%s", mods_root(), folder);
+    if (make_dir(path) != 0) {
+        fprintf(stderr, "Z Warriors: could not create the recipe folder %s\n", path);
+        return 0;
+    }
+    snprintf(path, sizeof(path), "%s/mods/%s/warrior.txt", mods_root(), folder);
     snprintf(temp, sizeof(temp), "%s.tmp", path);
     if ((fp = fopen(temp, "w")) == NULL) {
         fprintf(stderr, "Z Warriors: could not open %s for writing: %s\n", temp, strerror(errno));
@@ -8249,6 +8496,7 @@ static int warrior_write(const char *folder, const PortWarrior *w) {
     fprintf(fp, "# A custom warrior, made in Z Warriors. The game makes this mod's files from the fighters named here.\n");
     fprintf(fp, "name=%s\n", w->name);
     fprintf(fp, "title=%s\n", w->title);
+    fprintf(fp, "forms=1\n");
     for (k = 0; k < WARRIOR_SHAPE_SLOTS; k++) {
         int field;
 
@@ -8442,16 +8690,16 @@ int Port_WarriorRemove(int i) {
     if (i < 0 || i >= sWarriorCount) {
         return 0;
     }
-    snprintf(from, sizeof(from), "%s/mods/%s", root(), sWarrior[i]);
-    snprintf(to, sizeof(to), "%s/mods_removed", root());
+    snprintf(from, sizeof(from), "%s/mods/%s", mods_root(), sWarrior[i]);
+    snprintf(to, sizeof(to), "%s/mods_removed", mods_root());
     make_dir(to);
     for (n = 0; n < 100 && !ok; n++) {
         struct stat st;
 
         if (n == 0) {
-            snprintf(to, sizeof(to), "%s/mods_removed/%s", root(), sWarrior[i]);
+            snprintf(to, sizeof(to), "%s/mods_removed/%s", mods_root(), sWarrior[i]);
         } else {
-            snprintf(to, sizeof(to), "%s/mods_removed/%s (%d)", root(), sWarrior[i], n + 1);
+            snprintf(to, sizeof(to), "%s/mods_removed/%s (%d)", mods_root(), sWarrior[i], n + 1);
         }
         if (stat(to, &st) != 0) {
             ok = rename(from, to) == 0;
@@ -8531,8 +8779,8 @@ void Port_ModRescan(void) {
     sModCount = 0;
     sWarriorCount = 0;
     sPreview = NULL;
-    snprintf(path, sizeof(path), "%s/mods", root());
-    d = opendir(path);
+    snprintf(path, sizeof(path), "%s/mods", mods_root());
+    d = getenv("BT4_SAFE_MODE") ? NULL : opendir(path);
     while (d != NULL && (e = readdir(d)) != NULL && sModCount < MAX_MODS) {
         char dir[400];
 
@@ -8550,6 +8798,11 @@ void Port_ModRescan(void) {
             sMod[sModCount].warrior = sWarriorCount > 0 && strcmp(sWarrior[sWarriorCount - 1], e->d_name) == 0;
             read_settings(&sMod[sModCount]);
             sMod[sModCount].problem = check_files(&sMod[sModCount]);
+            if (sMod[sModCount].warrior && !sMod[sModCount].problem) {
+                char errorPath[700];
+                snprintf(errorPath, sizeof(errorPath), "%s/warrior_error.txt", dir);
+                if (file_size(errorPath) > 0) sMod[sModCount].problem = PROBLEM_PAK;
+            }
             sModCount++;
         }
     }
@@ -8558,7 +8811,7 @@ void Port_ModRescan(void) {
     }
     qsort(sMod, (size_t)sModCount, sizeof(Mod), by_name);
     warrior_sort();
-    snprintf(path, sizeof(path), "%s/mods/enabled.txt", root());
+    snprintf(path, sizeof(path), "%s/mods/enabled.txt", mods_root());
     fp = fopen(path, "r");
     sRankLow = 0;
     if (fp != NULL) {
@@ -8571,6 +8824,8 @@ void Port_ModRescan(void) {
             } else if (i >= 0 && !sMod[i].on) {
                 sMod[i].on = 1;
                 sMod[i].rank = rank++;
+                if (sMod[i].problem)
+                    fprintf(stderr, "bt4: mod '%s' ignored: invalid files (%d)\n", sMod[i].name, sMod[i].problem);
             }
         }
         fclose(fp);
@@ -8578,7 +8833,7 @@ void Port_ModRescan(void) {
     for (i = 0; i < CHARA_COUNT; i++) {
         trans_clear(&sVanilla[i]);
     }
-    snprintf(path, sizeof(path), "%s/mods/transform.txt", root());
+    snprintf(path, sizeof(path), "%s/mods/transform.txt", mods_root());
     fp = fopen(path, "r");
     if (fp != NULL) {
         while (fgets(line, sizeof(line), fp) != NULL) {
@@ -8644,7 +8899,7 @@ static void ensure(void) {
     if (!sScanned) {
         char path[600];
 
-        snprintf(path, sizeof(path), "%s/mods", root());
+        snprintf(path, sizeof(path), "%s/mods", mods_root());
         make_dir(path); /* (a fresh install has none) */
         Port_ModRescan();
     }
@@ -8730,13 +8985,23 @@ int Port_CostumeOf(int code) {
     return code >= 8 ? (code - 8) & 3 : code;
 }
 
+int Port_ZwIsCostume(int code) {
+    if (code < 8) return 0;
+    const Mod *mod = skin_mod((code - 8) / 4);
+    return mod && mod->warrior;
+}
+
+int Port_ZwNormalizeCostume(int code) {
+    return Port_ZwIsCostume(code) ? code - Port_CostumeOf(code) : code;
+}
+
 /* The file id of a character file for (character, costume code): kind 0 model (variant: damaged), 8 animations,
    9 effects, 10 portrait, 11 / 12 gauge face. Plain ids for plain costumes. */
 int Port_SkinFile(int chara, int code, int kind, int variant) {
     int skin, cos;
 
     ensure();
-    cos = Port_CostumeOf(code);
+    cos = Port_CostumeOf(Port_ZwNormalizeCostume(code));
     skin = code >= 8 ? skin_as((code - 8) / 4, chara) : -1;
     if ((kind == KIND_FACE || kind == KIND_FACE + 1) && getenv("BT3_MOD_VERBOSE")) {
         fprintf(stderr, "bt3: gauge face asked: fighter %d, costume code %d, side %d -> %s\n", chara, code, kind - KIND_FACE + 1,
@@ -8747,6 +9012,7 @@ int Port_SkinFile(int chara, int code, int kind, int variant) {
         return stock_asset(chara, kind == 0 ? cos + (variant ? 4 : 0) : kind);
     }
     if (kind == 0) {
+        if (sMod[sSkin[skin]].warrior) cos = 0;
         kind = cos + (variant ? 4 : 0);
     }
     return SKIN_FILE + skin * 16 + kind;
@@ -9155,7 +9421,7 @@ void Port_ModShowFolder(int i) {
     if (i >= 0 && i < sModCount) {
         snprintf(path, sizeof(path), "%s", sMod[i].dir);
     } else {
-        snprintf(path, sizeof(path), "%s/mods", root());
+        snprintf(path, sizeof(path), "%s/mods", mods_root());
         make_dir(path);
     }
     if (_fullpath(cmd, path, sizeof(cmd)) != NULL) {
@@ -9218,10 +9484,16 @@ int Port_ModToggle(int i) {
    browser looked at last. */
 void Port_ModPreview(int i) {
     Mod *m = i == -2 ? &sBrowseMod : i >= 0 && i < sModCount ? &sMod[i] : NULL;
+    if (m != NULL && m->problem) m = NULL;
     if (sPreview != m) {
         sPreview = m;
         rebuild();
     }
+}
+
+int Port_ModPreviewIsWarrior(void) {
+    return sPreview != NULL && !sPreview->problem &&
+           (sPreview->warrior || editor_scratch(sPreview->name));
 }
 
 /* field: 0 new (1) or replacing (0), 1 template, 2 target, 3..5 the chip's square */
@@ -9318,15 +9590,15 @@ int Port_ModRemove(int i) {
     if (i < 0 || i >= sModCount) {
         return 0;
     }
-    snprintf(to, sizeof(to), "%s/mods_removed", root());
+    snprintf(to, sizeof(to), "%s/mods_removed", mods_root());
     make_dir(to);
     for (n = 0; n < 100 && !ok; n++) {
         struct stat st;
 
         if (n == 0) {
-            snprintf(to, sizeof(to), "%s/mods_removed/%s", root(), sMod[i].name);
+            snprintf(to, sizeof(to), "%s/mods_removed/%s", mods_root(), sMod[i].name);
         } else {
-            snprintf(to, sizeof(to), "%s/mods_removed/%s (%d)", root(), sMod[i].name, n + 1);
+            snprintf(to, sizeof(to), "%s/mods_removed/%s (%d)", mods_root(), sMod[i].name, n + 1);
         }
         if (stat(to, &st) != 0) {
             ok = rename(sMod[i].dir, to) == 0;
@@ -9355,7 +9627,7 @@ int Port_RemovedList(void) {
     int n, k;
 
     sGoneCount = 0;
-    snprintf(path, sizeof(path), "%s/mods_removed", root());
+    snprintf(path, sizeof(path), "%s/mods_removed", mods_root());
     if (ents == NULL) {
         return 0;
     }
@@ -9382,14 +9654,14 @@ int Port_RemovedRestore(int i) {
     if (i < 0 || i >= sGoneCount) {
         return -1;
     }
-    snprintf(from, sizeof(from), "%s/mods_removed/%s", root(), sGone[i]);
+    snprintf(from, sizeof(from), "%s/mods_removed/%s", mods_root(), sGone[i]);
     for (n = 0; n < 100; n++) {
         if (n == 0) {
             snprintf(name, sizeof(name), "%s", sGone[i]);
         } else {
             snprintf(name, sizeof(name), "%.50s (%d)", sGone[i], n + 1);
         }
-        snprintf(to, sizeof(to), "%s/mods/%s", root(), name);
+        snprintf(to, sizeof(to), "%s/mods/%s", mods_root(), name);
         if (file_size(to) < 0) {
             break;
         }
@@ -10124,7 +10396,7 @@ int Port_ZwHdPath(uint32_t key, char *out, int max) {
     FILE *fp;
 
     if ((key & 15) == HD_WS_COVER) {
-        snprintf(out, (size_t)max, "%s/workshop_cache/.covers/%06x.png", root(), key);
+        snprintf(out, (size_t)max, "%s/workshop_cache/.covers/%06x.png", mods_root(), key);
         return file_size(out) > 0;
     }
     for (i = 0; i < sModCount; i++) {
@@ -10209,7 +10481,9 @@ static int hud_window(int kind, uint8_t *out) {
                 }
                 count = wp_textures(part, pn, ent, 8);
                 if (count > kind && ((ent[kind].tex0 >> 20) & 0x3F) == 0x13 && (1u << ((ent[kind].tex0 >> 26) & 0xF)) == 64 &&
-                    (1u << ((ent[kind].tex0 >> 30) & 0xF)) == 64 && ent[kind].pixOfs * 4 + 0x60 + 4096 <= pn && ent[kind].clutOfs * 4 + 0x60 + 1024 <= pn) {
+                    (1u << ((ent[kind].tex0 >> 30) & 0xF)) == 64 &&
+                    (uint64_t)ent[kind].pixOfs * 4 + 0x60 + 4096 <= pn &&
+                    (uint64_t)ent[kind].clutOfs * 4 + 0x60 + 1024 <= pn) {
                     px = part + ent[kind].pixOfs * 4 + 0x60;
                     cl = part + ent[kind].clutOfs * 4 + 0x60;
                 }
@@ -10228,7 +10502,8 @@ static int hud_window(int kind, uint8_t *out) {
                 memcpy(f, p.d + 0x20, 16);
                 memcpy(&tex0, p.d + 0x20 + 0x30, 8);
                 if (hn == 1 && ((tex0 >> 20) & 0x3F) == 0x13 && (1u << ((tex0 >> 26) & 0xF)) == 64 && (1u << ((tex0 >> 30) & 0xF)) == 32 &&
-                    (long)f[0] * 4 + 0x60 + 64 * 32 <= len && (long)f[1] * 4 + 0x60 + 1024 <= len) {
+                    (uint64_t)f[0] * 4 + 0x60 + 64 * 32 <= (uint64_t)len &&
+                    (uint64_t)f[1] * 4 + 0x60 + 1024 <= (uint64_t)len) {
                     px = p.d + f[0] * 4 + 0x60;
                     cl = p.d + f[1] * 4 + 0x60;
                 }
@@ -10397,14 +10672,18 @@ static int gauge_write(const char *path, const uint8_t *photo, int ph, const uin
     if ((d = read_all(path, &len)) == NULL) {
         return 0;
     }
+    if (len < 16) {
+        free(d);
+        return 0;
+    }
     memcpy(&n, d, 4);
-    if (len < 16 || n == 0 || n > 4096) {
+    if (n == 0 || n > 4096) {
         free(d);
         return 0;
     }
     memcpy(&a, d + 4, 4);
     memcpy(&b, d + 8, 4);
-    if (b <= a + 0x60 || (long)b > len) {
+    if (a > b || b - a <= 0x60 || (uint64_t)b > (uint64_t)len) {
         free(d);
         return 0;
     }
@@ -10412,13 +10691,14 @@ static int gauge_write(const char *path, const uint8_t *photo, int ph, const uin
     count = wp_textures(part, b - a, ent, 8);
     for (t = 0; t < count && t < 2; t++) {
         WpTex *e = &ent[t];
-        uint8_t *px = part + e->pixOfs * 4 + 0x60, *cl = part + e->clutOfs * 4 + 0x60;
         int x0 = 64, y0 = 64, x1 = -1, y1 = -1;
 
         if (((e->tex0 >> 20) & 0x3F) != 0x13 || (1u << ((e->tex0 >> 26) & 0xF)) != 64 || (1u << ((e->tex0 >> 30) & 0xF)) != 64 ||
-            e->pixOfs * 4 + 0x60 + 4096 > b - a || e->clutOfs * 4 + 0x60 + 1024 > b - a) {
+            (uint64_t)e->pixOfs * 4 + 0x60 + 4096 > b - a ||
+            (uint64_t)e->clutOfs * 4 + 0x60 + 1024 > b - a) {
             continue;
         }
+        uint8_t *px = part + e->pixOfs * 4 + 0x60, *cl = part + e->clutOfs * 4 + 0x60;
         swizzle8(mIdx, px, 64, 64, 0);
         for (i = 0; i < 64 * 64; i++) { /* the shape: where the picture shows */
             if (cl[csm1(mIdx[i]) * 4 + 3] >= 0x40) {
@@ -10524,7 +10804,8 @@ static int hud_write(const char *path, const uint8_t *rgba, int mirror, const ui
     memcpy(f, d + 0x20, 16);
     memcpy(&tex0, d + 0x20 + 0x30, 8);
     if (n != 1 || ((tex0 >> 20) & 0x3F) != 0x13 || (1u << ((tex0 >> 26) & 0xF)) != HUD_W || (1u << ((tex0 >> 30) & 0xF)) != HUD_H ||
-        (long)f[0] * 4 + 0x60 + HUD_W * HUD_H > len || (long)f[1] * 4 + 0x60 + 1024 > len) {
+        (uint64_t)f[0] * 4 + 0x60 + HUD_W * HUD_H > (uint64_t)len ||
+        (uint64_t)f[1] * 4 + 0x60 + 1024 > (uint64_t)len) {
         goto out;
     }
     for (y = 0; y < HUD_H; y++) {
@@ -10544,8 +10825,9 @@ static int hud_write(const char *path, const uint8_t *rgba, int mirror, const ui
 
         snprintf(disc, sizeof(disc), "%s/pzs4us1/%s", root(), base != NULL ? base + 1 : path);
         if ((md = read_all(disc, &ml)) != NULL) {
-            memcpy(mf, md + 0x20, 16);
-            if (ml >= 0x60 && (long)mf[0] * 4 + 0x60 + HUD_W * HUD_H <= ml && (long)mf[1] * 4 + 0x60 + 1024 <= ml) {
+            if (ml >= 0x60) memcpy(mf, md + 0x20, sizeof(mf));
+            if (ml >= 0x60 && (uint64_t)mf[0] * 4 + 0x60 + HUD_W * HUD_H <= (uint64_t)ml &&
+                (uint64_t)mf[1] * 4 + 0x60 + 1024 <= (uint64_t)ml) {
                 swizzle8(mIdx, md + mf[0] * 4 + 0x60, HUD_W, HUD_H, 0);
                 for (i = 0; i < HUD_W * HUD_H; i++) {
                     if (md[mf[1] * 4 + 0x60 + csm1(mIdx[i]) * 4 + 3] < 0x40) {
@@ -11110,7 +11392,7 @@ static int chip_hd_from_render(const Mod *m, int x0, int y0, int s, uint8_t *pal
     return ok;
 }
 
-int Port_ModChip(int i, uint32_t outAddr, int max) {
+static int mod_chip(int i, uint32_t outAddr, int max, int allowStock) {
     static uint8_t idx[256 * 512], pal[1024];
     uint8_t chip[64 * 64], *o;
     Mod *m;
@@ -11127,6 +11409,16 @@ int Port_ModChip(int i, uint32_t outAddr, int max) {
     }
     if (max < 5504) {
         return 0;
+    }
+    if (!allowStock) {
+        char art[700];
+        long photoSize;
+        snprintf(art, sizeof(art), "%s/chip_photo.raw", m->dir);
+        photoSize = file_size(art);
+        if (photoSize != ZW_CLOUD_COVER_SIZE && photoSize != ZW_CLOUD_COVER_V2_SIZE) {
+            mod_path(m, 10, art, sizeof(art));
+            if (art[0] == 0) return 0;
+        }
     }
     if (m->chipData == NULL && chip_photo(m, chip, pal)) {
         goto made; /* (its own photo: Z Warriors' small portrait) */
@@ -11193,6 +11485,7 @@ int Port_ModChip(int i, uint32_t outAddr, int max) {
         }
     made:
         o = m->chipData = calloc(1, 5504);
+        if (o == NULL) return 0;
         w[0] = 1;
         w[1] = 8;
         memcpy(o, w, 8);
@@ -11219,6 +11512,10 @@ int Port_ModChip(int i, uint32_t outAddr, int max) {
     }
     memcpy((void *)(uintptr_t)outAddr, m->chipData, 5504);
     return 5504;
+}
+
+int Port_ModChip(int i, uint32_t outAddr, int max) {
+    return mod_chip(i, outAddr, max, 1);
 }
 
 /* ------------------------------------------------------------------------------------------------- the browser */
@@ -11445,7 +11742,7 @@ static int in_library(const char *path) {
     char a[700], b[700];
     size_t n, i;
 
-    snprintf(b, sizeof(b), "%s/mods", root());
+    snprintf(b, sizeof(b), "%s/mods", mods_root());
 #ifdef _WIN32
     if (_fullpath(a, path, sizeof(a)) == NULL) {
         snprintf(a, sizeof(a), "%s", path);
@@ -11666,7 +11963,7 @@ static void free_name(const char *want, char *name) {
         } else {
             snprintf(name, 64, "%.50s (%d)", clean, n + 1);
         }
-        snprintf(to, sizeof(to), "%s/mods/%s", root(), name);
+        snprintf(to, sizeof(to), "%s/mods/%s", mods_root(), name);
         if (file_size(to) < 0) {
             break;
         }
@@ -11730,10 +12027,10 @@ static int import_one(const char *path, char *name, const char *batch) {
     if (have != -1) { /* (the library has these very files: they are not copied a second time) */
         return seen(&probe, have, name);
     }
-    snprintf(to, sizeof(to), "%s/mods", root());
+    snprintf(to, sizeof(to), "%s/mods", mods_root());
     make_dir(to);
     mod_name(base, probe.chara, batch, name);
-    snprintf(to, sizeof(to), "%s/mods/%s", root(), name);
+    snprintf(to, sizeof(to), "%s/mods/%s", mods_root(), name);
     if (!copy_tree(path, to, 0)) {
         remove_tree(to, 0); /* (half a copy would be a broken mod in the list) */
         return 0;
@@ -11791,7 +12088,7 @@ static int import_loose(const char *path, const char *batch) {
             continue;
         }
         mod_name("", charas[c], batch, name);
-        snprintf(to, sizeof(to), "%s/mods/%s", root(), name);
+        snprintf(to, sizeof(to), "%s/mods/%s", mods_root(), name);
         make_dir(to);
         for (k = 0; k < KIND_COUNT && ok; k++) {
             if (probe.file[k][0] != '\0') {
@@ -11889,7 +12186,7 @@ static int import_path(const char *src, int all) {
         if (dot != NULL) {
             *dot = '\0';
         }
-        snprintf(tmp, sizeof(tmp), "%s/mods_unpack_tmp", root());
+        snprintf(tmp, sizeof(tmp), "%s/mods_unpack_tmp", mods_root());
         remove_tree(tmp, 0);
         make_dir(tmp);
         snprintf(in, sizeof(in), "%s/%s", tmp, base[0] != '\0' ? base : "mod");
@@ -13232,7 +13529,7 @@ int Port_WarriorDraft(uint32_t warriorAddr, int op) {
     FILE *fp;
     int ok = 0;
 
-    snprintf(path, sizeof(path), "%s/mods/_zw_draft.bin", root());
+    snprintf(path, sizeof(path), "%s/mods/_zw_draft.bin", mods_root());
     if (op == 2) {
         remove(path);
         return 1;
@@ -13336,16 +13633,16 @@ int Port_MakeReport(uint32_t folderAddr) {
         }
     }
     snprintf(cmd + strlen(cmd), sizeof(cmd) - strlen(cmd), "%s", shot);
-    snprintf(path, sizeof(path), "%s/mods/enabled.txt", root());
+    snprintf(path, sizeof(path), "%s/mods/enabled.txt", mods_root());
     if (stat(path, &st) == 0) {
         snprintf(cmd + strlen(cmd), sizeof(cmd) - strlen(cmd), " \"%s\"", path);
     }
     if (folder != NULL && folder[0] && strstr(folder, "..") == NULL) {
-        snprintf(path, sizeof(path), "%s/mods/%s/warrior.txt", root(), folder);
+        snprintf(path, sizeof(path), "%s/mods/%s/warrior.txt", mods_root(), folder);
         if (stat(path, &st) == 0) {
             snprintf(cmd + strlen(cmd), sizeof(cmd) - strlen(cmd), " \"%s\"", path);
         }
-        snprintf(path, sizeof(path), "%s/mods/%s/warrior_error.txt", root(), folder);
+        snprintf(path, sizeof(path), "%s/mods/%s/warrior_error.txt", mods_root(), folder);
         if (stat(path, &st) == 0) {
             snprintf(cmd + strlen(cmd), sizeof(cmd) - strlen(cmd), " \"%s\"", path);
         }
@@ -13723,7 +14020,7 @@ static int ws_cover_hd(const char *dir, const uint8_t *source) {
     uint8_t *pixels;
     int i, ok;
 
-    snprintf(cache, sizeof(cache), "%s/workshop_cache/.covers", root());
+    snprintf(cache, sizeof(cache), "%s/workshop_cache/.covers", mods_root());
     make_dir(cache);
     snprintf(path, sizeof(path), "%s/%06x.png", cache, key);
     pixels = calloc((size_t)w * w, 4);
@@ -13811,7 +14108,7 @@ static int ws_install_package(const char *path, const char *folder, const char *
 static void ws_clear_preview_dependencies(void);
 
 static void ws_dir(char *out, size_t n) {
-    snprintf(out, n, "%s/%s", root(), ZwCloud_Enabled() ? "workshop_cache" : "workshop_local");
+    snprintf(out, n, "%s/%s", mods_root(), ZwCloud_Enabled() ? "workshop_cache" : "workshop_local");
 }
 
 static void ws_entry_path(char *out, size_t n, const char *id, const char *suffix) {
@@ -14021,7 +14318,7 @@ static int ws_owner_index(const char *id) {
         char path[700], got[32] = "";
         FILE *fp;
 
-        snprintf(path, sizeof(path), "%s/mods/%s/.workshop", root(), sWarrior[i]);
+        snprintf(path, sizeof(path), "%s/mods/%s/.workshop", mods_root(), sWarrior[i]);
         if ((fp = fopen(path, "r")) != NULL) {
             if (fgets(got, sizeof(got), fp) != NULL) {
                 got[strcspn(got, "\r\n")] = '\0';
@@ -14052,9 +14349,9 @@ static void ws_apply_installed_cover(const char *id, const char *folder) {
     ws_entry_path(path, sizeof(path), id, "cover/chip_photo.raw");
     cover = read_all(path, &size);
     if (!cover || (size != ZW_CLOUD_COVER_SIZE && size != ZW_CLOUD_COVER_V2_SIZE)) { free(cover); return; }
-    snprintf(dir, sizeof(dir), "%s/mods/%s", root(), folder);
+    snprintf(dir, sizeof(dir), "%s/mods/%s", mods_root(), folder);
     snprintf(path, sizeof(path), "%s/chip_photo.raw", dir);
-    if (file_size(path) <= 0) ws_write_file(path, cover, ZW_CLOUD_COVER_SIZE);
+    if (file_size(path) <= 0) ws_write_file(path, cover, (size_t)size);
     if (load_mod(&mod, dir, folder)) {
         read_settings(&mod);
         snprintf(path, sizeof(path), "%s/render.rgba", dir);
@@ -14385,18 +14682,19 @@ int Port_WsCloudPublish(uint32_t folderAddr, uint32_t bioAddr, uint32_t tagsAddr
         !folder[0] || folder[0] == '_' || folder[0] == '.') return 0;
     snprintf(entry.id, sizeof(entry.id), "%s", id);
     warrior_read(folder, &warrior);
-    if (warrior.problem || warrior.mod < 0 || warrior.body < 0) return 0;
+    if (warrior.problem || warrior.mod < 0 || warrior.body < 0) return -1;
     snprintf(entry.name, sizeof(entry.name), "%s", warrior.name[0] ? warrior.name : folder);
     snprintf(entry.title, sizeof(entry.title), "%s", warrior.title);
     snprintf(entry.bio, sizeof(entry.bio), "%s", bio);
     snprintf(entry.tags, sizeof(entry.tags), "%s", tags);
-    entry.body = mod_ref_chara(warrior.body);
-    if (entry.body < 0 || entry.body >= CHARA_COUNT || warrior.moves < 0 || warrior.moves >= CHARA_COUNT) return 0;
-    snprintf(recipe, sizeof(recipe), "body=%d\nmoves=%d\n", (int)entry.body, (int)warrior.moves);
-    if (coverPath[0] && !(length = ws_cover_pixels(coverPath, cover, 1))) return 0;
+    entry.body = bt3_appearance(warrior.body) ? bt3_to_bt4(warrior.body - BT3_APPEARANCE_BASE) : mod_ref_chara(warrior.body);
+    int moves = mod_ref_chara(warrior.moves);
+    if (entry.body < 0 || entry.body >= CHARA_COUNT || moves < 0 || moves >= CHARA_COUNT) return -1;
+    snprintf(recipe, sizeof(recipe), "body=%d\nmoves=%d\n", (int)entry.body, moves);
+    if (coverPath[0] && !(length = ws_cover_pixels(coverPath, cover, 1))) return -2;
     uint8_t *bundle;
     uint32_t size;
-    if (!ws_build_package(folder, &bundle, &size)) return 0;
+    if (!ws_build_package(folder, &bundle, &size)) return -3;
     int ok = ZwCloud_Publish(&entry, recipe, length ? cover : NULL, (unsigned)length, bundle, size);
     free(bundle);
     return ok;
@@ -14446,7 +14744,7 @@ int Port_WsPublish(uint32_t folderAddr, uint32_t bioAddr, uint32_t tagsAddr, uin
         snprintf(entry, sizeof(entry), "%s/%s", dir, id);
     } while (is_dir(entry));
     make_dir(entry);
-    snprintf(from, sizeof(from), "%s/mods/%s", root(), folder);
+    snprintf(from, sizeof(from), "%s/mods/%s", mods_root(), folder);
     snprintf(to, sizeof(to), "%s/%s/recipe", dir, id);
     ok = ws_copy_recipe(from, to);
     if (ok && cover[0]) {
@@ -14502,7 +14800,7 @@ int Port_WsDownload(int i) {
         if (errno != ENOENT) return 0;
     }
     ws_entry_path(from, sizeof(from), sWsId[i], "recipe");
-    snprintf(to, sizeof(to), "%s/mods/%s", root(), folder);
+    snprintf(to, sizeof(to), "%s/mods/%s", mods_root(), folder);
     ok = ws_copy_recipe(from, to);
     if (ok) {
         warrior_build(to, folder);
@@ -14566,7 +14864,7 @@ int Port_WsPreview(int i) {
     if (i < 0 || i >= sWsN || (sWsBt3 && bt3_source() == NULL)) {
         return -1;
     }
-    snprintf(to, sizeof(to), "%s/mods/_zw_wspreview", root());
+    snprintf(to, sizeof(to), "%s/mods/_zw_wspreview", mods_root());
     remove_tree(to, 0);
     ws_clear_preview_dependencies();
     if (ZwCloud_Enabled()) {
@@ -14648,7 +14946,7 @@ int Port_WsDelete(int i) {
     if (ZwCloud_Enabled()) {
         return ZwCloud_Remove(sWsId[i], sCloudEntries[i].revision) ? 2 : 0;
     }
-    snprintf(path, sizeof(path), "%s/workshop_local/%s", root(), sWsId[i]);
+    snprintf(path, sizeof(path), "%s/workshop_local/%s", mods_root(), sWsId[i]);
     remove_tree(path, 0);
     fprintf(stderr, "bt3: workshop: %s taken down\n", sWsId[i]);
     fflush(stderr);
@@ -14913,13 +15211,14 @@ static void chip_to_reel(uint8_t *o) {
 
 /* Mod i's chip for the character select's reel. */
 int Port_ModChipReel(int i, uint32_t outAddr, int max) {
-    int got = Port_ModChip(i, outAddr, max);
+    int got = mod_chip(i, outAddr, max, 0);
 
     if (got >= 5504) {
         uint8_t *o = (uint8_t *)(uintptr_t)outAddr, *e = o + 0x60 + 0x1080 + 0x60;
 
         chip_to_reel(o);
-        if (e[csm1(253) * 4 + 3] == 0x01 && e[csm1(253) * 4] == 0x48 && e[csm1(254) * 4 + 3] == 0x02) {
+        if (e[csm1(253) * 4 + 3] == 0x01 && e[csm1(253) * 4] == 0x48 && e[csm1(254) * 4 + 3] == 0x02 &&
+            (e[csm1(254) * 4] & 0x0F) == HD_CHIP) {
             e[csm1(254) * 4] = (uint8_t)((e[csm1(254) * 4] & 0xF0) | HD_REEL); /* (the reel's HD picture) */
         }
     }
@@ -14934,7 +15233,7 @@ int Port_SkinCostumes(int skin) {
 
     ensure();
     m = skin_mod(skin);
-    if (m == NULL) {
+    if (m == NULL || m->warrior) {
         return 1;
     }
     for (k = 1; k < 4; k++) {
@@ -14954,7 +15253,7 @@ int Port_ZwCustomChip(uint32_t outAddr, int max) {
     ensure();
     keep = sBrowseMod;
     memset(&sBrowseMod, 0, sizeof(sBrowseMod));
-    snprintf(sBrowseMod.dir, sizeof(sBrowseMod.dir), "%s/zw_custom", root());
+    snprintf(sBrowseMod.dir, sizeof(sBrowseMod.dir), "%s/zw_custom", mods_root());
     sBrowseMod.chara = -1;
     got = Port_ModChip(-2, outAddr, max);
     free(sBrowseMod.chipData);
@@ -15178,7 +15477,7 @@ int Port_WarriorShare(int i) {
     if (i < 0 || i >= sWarriorCount) {
         return 0;
     }
-    snprintf(path, sizeof(path), "%s/mods/%s/warrior.txt", root(), sWarrior[i]);
+    snprintf(path, sizeof(path), "%s/mods/%s/warrior.txt", mods_root(), sWarrior[i]);
     if ((fp = fopen(path, "rb")) == NULL) {
         return 0;
     }
@@ -15255,9 +15554,9 @@ static int warrior_import_code(const char *code) {
     ensure();
     if (sWarriorCount >= MAX_WARRIORS || sModCount >= MAX_MODS) return -1;
     warrior_folder(name[0] != '\0' ? name : "Warrior", folder, sizeof(folder));
-    snprintf(path, sizeof(path), "%s/mods/%s", root(), folder);
+    snprintf(path, sizeof(path), "%s/mods/%s", mods_root(), folder);
     make_dir(path);
-    snprintf(path, sizeof(path), "%s/mods/%s/warrior.txt", root(), folder);
+    snprintf(path, sizeof(path), "%s/mods/%s/warrior.txt", mods_root(), folder);
     if ((fp = fopen(path, "wb")) == NULL) {
         return -1;
     }
@@ -15463,7 +15762,7 @@ static int ws_stage_package(void *data, unsigned index, const char *name, int en
 
     (void)name;
     (void)enabled;
-    if (snprintf(path, sizeof(path), "%s/mods/%s/%s", root(), package->folder[index], relative) >= (int)sizeof(path))
+    if (snprintf(path, sizeof(path), "%s/mods/%s/%s", mods_root(), package->folder[index], relative) >= (int)sizeof(path))
         return 0;
     snprintf(parent, sizeof(parent), "%s", path);
     slash = strrchr(parent, '/');
@@ -15492,7 +15791,7 @@ static int ws_build_download(WsPackage *package, unsigned i) {
     char dir[800], path[856];
     Mod mod;
 
-    snprintf(dir, sizeof(dir), "%s/mods/%s", root(), package->folder[i]);
+    snprintf(dir, sizeof(dir), "%s/mods/%s", mods_root(), package->folder[i]);
     warrior_build(dir, package->folder[i]);
     snprintf(path, sizeof(path), "%s/.warrior_built", dir);
     if (!warrior_cache_current(dir, path, warrior_recipe_stamp(dir)) ||
@@ -15520,7 +15819,7 @@ static void ws_clear_preview_dependencies(void) {
     struct stat info;
 
     for (i = 1; i <= sWsPreviewDependencyCount; i++) {
-        snprintf(path, sizeof(path), "%s/mods/zwwspreview-dependency-%u", root(), i);
+        snprintf(path, sizeof(path), "%s/mods/zwwspreview-dependency-%u", mods_root(), i);
         snprintf(marker, sizeof(marker), "%s/.workshop-preview", path);
         if (stat(marker, &info) == 0 && S_ISREG(info.st_mode)) remove_tree(path, 0);
     }
@@ -15563,7 +15862,7 @@ static int ws_install_package(const char *path, const char *folder, const char *
             snprintf(want, sizeof(want), "Workshop %u - %.30s", i, folder);
             warrior_folder(want, package->folder[i], sizeof(package->folder[i]));
         }
-        snprintf(dir, sizeof(dir), "%s/mods/%s", root(), package->folder[i]);
+        snprintf(dir, sizeof(dir), "%s/mods/%s", mods_root(), package->folder[i]);
         if (stat(dir, &existing) == 0 || errno != ENOENT) goto done;
         make_dir(dir);
         if (!is_dir(dir)) goto done;
@@ -15582,7 +15881,7 @@ static int ws_install_package(const char *path, const char *folder, const char *
     }
     if (id) {
         char marker[856], contents[24];
-        snprintf(marker, sizeof(marker), "%s/mods/%s/.workshop", root(), package->folder[0]);
+        snprintf(marker, sizeof(marker), "%s/mods/%s/.workshop", mods_root(), package->folder[0]);
         snprintf(contents, sizeof(contents), "%s\n", id);
         step = "save the installation marker";
         if (!ws_write_file(marker, contents, strlen(contents))) goto done;
@@ -15594,7 +15893,7 @@ done:
         fprintf(stderr, "bt3: workshop: could not %s for %s\n", step, folder);
         while (reserved) {
             char dir[800];
-            snprintf(dir, sizeof(dir), "%s/mods/%s", root(), package->folder[--reserved]);
+            snprintf(dir, sizeof(dir), "%s/mods/%s", mods_root(), package->folder[--reserved]);
             remove_tree(dir, 0);
         }
         mod_ref_forget();
@@ -15656,7 +15955,7 @@ int Port_WarriorImportPath(const char *path) {
     ensure();
     if (sWarriorCount >= MAX_WARRIORS || sModCount >= MAX_MODS || PortZw_NetBusy()) { free(data); return -1; }
     warrior_folder(name, folder, sizeof(folder));
-    snprintf(target, sizeof(target), "%s/mods/%s", root(), folder);
+    snprintf(target, sizeof(target), "%s/mods/%s", mods_root(), folder);
     if (package) {
         ok = ws_install_package(path, folder, NULL);
     } else {

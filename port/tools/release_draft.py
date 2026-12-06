@@ -48,7 +48,7 @@ def refresh(repository, tag, title, commit, notes, assets, api=request, draft_id
         raise ValueError('Release listing exceeded its review limit')
     if draft_id is not None:
         old = next((r for r in releases if r['id'] == draft_id), None)
-        if not old or not old['draft'] or old['tag_name'] not in (tag, 'bt4-1.6-staging-inputs'):
+        if not old or not old['draft'] or old['tag_name'] not in (tag, 'bt4-release-staging'):
             raise ValueError('The requested release is not the staged draft')
     else:
         old = select_draft(releases, tag, title)

@@ -29,6 +29,17 @@ export function acceptsOpponent(own, other, now) {
     return true;
 }
 
+/* Smooth small records toward 50%; the rating remains the primary signal. */
+export function opponentDistance(own, other) {
+    const winRate = ({wins = 0, losses = 0}) => (wins + 6) / (wins + losses + 12);
+    const record = 80 * Math.abs(winRate(own) - winRate(other));
+    const confidence = Math.min(own.skill_samples ?? 0, other.skill_samples ?? 0, 8) / 8;
+    const mechanics = confidence
+        ? 30 * Math.abs(own.counter_rate - other.counter_rate) + 15 * Math.min(1, Math.abs(own.combo_avg - other.combo_avg) / 20)
+        : 0;
+    return Math.abs(own.rating - other.rating) + record + mechanics;
+}
+
 export function scoreRankedWinner(winnerRating, loserRating, winStreak, topRanked) {
     const upset = 1 / (1 + 10 ** ((winnerRating - loserRating) / 400));
     const ordinary = Math.max(topRanked ? RANKED_FLOOR_TOP : 1, Math.round(RATING_K * upset));

@@ -133,7 +133,7 @@ int Port_FilePath(int ptid, int flid, const char *fname, char *out, int size) {
         fp=fopen(out,"rb");if(fp){fclose(fp);return 1;}
     }
     snprintf(out, (size_t)size, "%s/mods/%s", root(), rel);
-    fp = fopen(out, "rb");
+    fp = getenv("BT4_SAFE_MODE") ? NULL : fopen(out, "rb");
     if (fp == NULL) {
         snprintf(out, (size_t)size, "%s/%s", root(), rel);
         fp = fopen(out, "rb");

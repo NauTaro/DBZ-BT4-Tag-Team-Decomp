@@ -1,3 +1,5 @@
+#include "../../port/include/tag_team_handoff59.h"
+#include "../../port/include/tag_team.h"
 #include <stdio.h>
 extern int Port_TagTeams(int,int),Port_TagSlot(int,int,int),Port_TagSlots(void),Port_TagTeam(int),Port_TagTeamIndex(int),Port_TagTeamCount(int),Port_TagTeamSlots(int),Port_TagCanStart(void);
 #include "common.h"
@@ -5,6 +7,8 @@ extern int Port_TagTeams(int,int),Port_TagSlot(int,int,int),Port_TagSlots(void),
 #include "../../port/src/gs/match_supabase.h"
 #include "../../port/src/gs/supabase_signal.h"
 #include "menu/menu_e.h"
+#include "menu/menu_d.h"
+#include "menu/port_modui.h"
 #include "battle/tag_team_native.h"
 #include "sys/pad.h"
 #include "sys/save.h"
@@ -61,10 +65,10 @@ extern void MsgWin_PortSameTop(void);
 extern s32 Font_GetWidth(u16 *str); /* (battle/col_c.c) a line's width in the game's font */
 #define Port_TextMode PortTbo_TextMode
 #define Port_TextRead PortTbo_TextRead
-static void Port_EscQuit(s32 on) {
+static void Tb_EscQuit(s32 on) {
     (void)on;
 }
-static s32 Port_EscTake(void) {
+static s32 Tb_EscTake(void) {
     return 0;
 }
 
@@ -234,6 +238,7 @@ static const char *const sTbNames[] = {
 };
 #include "menu/tbo_art.h"
 #include "menu/tbo_sizes.h"
+#include "bt4_rank_art.h"
 #include "menu/port_screen.h"
 
 extern void Job_Run(void);
@@ -375,8 +380,9 @@ extern const char *Port_TagPlayerName(int seat), *Port_TagCode(void), *Port_TagE
 #define CR_ROLL 4
 #define CR_DELAY 5
 #define CR_ADDR 6
-#define CR_OPEN 7
-#define CR_COUNT 8
+#define CR_HP 7
+#define CR_OPEN 8
+#define CR_COUNT 9
 #define CR_Y 78.0f
 #define CR_STEP 29.0f
 
@@ -432,7 +438,8 @@ typedef struct TboScreen {
     s32 oldTold;
     char sayLine[256];
     s32 hubCur;
-    s32 loginOpen, loginRow, loginRecover, loginMouse;
+    s32 loginOpen, loginRow, loginField, loginMouse, loginReturn, loginReady;
+    char loginName[20], loginPassword[129];
     s32 rankedCur, rankedPage;
     s32 nicknameState, nicknameRequired, nicknameSaving;
     f32 hubY;           /* where the hub's cursor plate is drawn: it glides */
@@ -473,7 +480,7 @@ typedef struct TboScreen {
     s32 typing;         /* the PC keyboard types (circle on a keypad); else its keys are the pad's, as everywhere */
     s32 lower;          /* the name pad shows small letters */
     /* typing the name */
-    char typed[20];
+    char typed[129];
     s32 typedLen;
     /* the lobby (TB_LOBBY) */
     s32 lbCol;          /* 0 the places, 1 the right side (the rules, the buttons) */
@@ -1169,13 +1176,13 @@ extern void PortSpectator_SetMode(int),PortSpectator_SetSpeed(int),PortSpectator
             PortSpectator_SetTarget(int),PortSpectator_ResetCamera(void);
 enum {TAG_OFF_MODE,TAG_OFF_LEFT,TAG_OFF_RIGHT,TAG_OFF_TIME,TAG_OFF_CPU,TAG_OFF_PRESETS,
       TAG_OFF_RECOVERY,TAG_OFF_HEALTH,TAG_OFF_BATTLE_RULES,TAG_OFF_START,TAG_OFF_ROWS};
-enum {TAG_OPT_CINEMA,TAG_OPT_CAMERA,TAG_OPT_TARGET,TAG_OPT_SPEED,TAG_OPT_ZOOM,TAG_OPT_RESET,TAG_OPT_LOCKON,TAG_OPT_JOINT,TAG_OPT_FUSION,TAG_OPT_ROWS};
+enum {TAG_OPT_CINEMA,TAG_OPT_CAMERA,TAG_OPT_TARGET,TAG_OPT_SPEED,TAG_OPT_ZOOM,TAG_OPT_RESET,TAG_OPT_JOINT,TAG_OPT_FUSION,TAG_OPT_ROWS};
 enum {TAG_NET_MODE,TAG_NET_LEFT,TAG_NET_RIGHT,TAG_NET_TIME,TAG_NET_CPU,TAG_NET_DIFFICULTY,
       TAG_NET_CREATE,TAG_NET_JOIN,TAG_NET_QUICK,TAG_NET_BATTLE_RULES,TAG_NET_ROWS};
 static char *sTagLocalModes[]={"Singleplayer","Two-player","Spectator Mode","Two-player co-op"};
 static char *sTagCameras[]={"Game camera","Free camera","Follow fighter","Fight overview"};
 static char *sTagOptions[]={"Special-move cinematic cameras","Camera mode","Fighter",
-    "Camera speed","Camera zoom","Reset camera","Target selection","Joint attacks","Cooperative fusion"};
+    "Camera speed","Camera zoom","Reset camera","Joint attacks","Cooperative fusion"};
 void PortTbo_TagOfflineMode(s32 mode){sTagOfflineMode=mode>=1&&mode<=4?mode:1;}
 static s32 Tb_TagOffline(void){return sTb->tagSection==TAG_LOCAL;}
 static s32 Tb_TagSpectating(void){return sTagOfflineMode==3;}
@@ -1195,6 +1202,8 @@ static s32 Tb_TagSharedEditable(void){return !sTagConfigRoom||Port_TagHost();}
 static s32 Tb_TagOptionValue(const char *key,s32 fallback){return sTagConfigRoom?Port_TagSharedOption(key,fallback):Port_Setting(key,fallback);}
 static void Tb_TagOptionSave(const char *key,s32 value){if(sTagConfigRoom)Port_TagSharedSave(key,value);else Port_SettingSave(key,value);}
 static TagHealthRule sTagHealth[2][5];
+static s32 sHp35Editor=-1;
+static const char *sHp35Prefixes[]={"single","team","dp"};
 static s32 sTagHealthSlot, sTagHealthRow, sTagHealthStep;
 static s32 sTagFighterPage;
 enum {TAG_COMBAT_SLOT,TAG_COMBAT_PRESET,TAG_COMBAT_BOSS,TAG_COMBAT_DAMAGE,
@@ -1225,27 +1234,94 @@ static char *sTagHealthLabels[TAG_HP_ROWS] = {
 static const s32 sTagHealthSteps[] = {1, 10, 100, 1000, 10000, 100000, 1000000};
 static const TagHealthRule sTagHealthDefault = {1, 0, 0, 100, 0};
 enum {TAG_REC_TEAM1,TAG_REC_TEAM2,TAG_REC_TIME,TAG_REC_METHOD,TAG_REC_HP,
-      TAG_REC_RADIUS,TAG_REC_OPACITY,TAG_REC_CPU,TAG_REC_BEANS,TAG_REC_ROWS};
-static s32 sTagRecoveryRow,sTagFusionRow;
-static char *sTagFusionLabels[]={"Cooperative fusion","Temporary fusion duration"};
+      TAG_REC_RADIUS,TAG_REC_OPACITY,TAG_REC_CPU,TAG_REC_FUSED_CPU,TAG_REC_BEANS,TAG_REC_ROWS};
+static s32 sTagRecoveryRow,sTagFusionRow,sTagFusionTimeEdit,sTagFusionTimeField;
+enum {F35_ENABLE,F35_DANCE_ETERNAL,F35_POT_ETERNAL,F35_DANCE_TIME,F35_POT_TIME,F35_CONTROL,F35_HANDOFF_COOLDOWN,F35_SWAP_TIME,F35_PREP_ON,F35_PREP,F35_POTARA_PREP,F35_RADIUS,F35_POTARA_SOURCE,F35_ROWS,F35_VISIBLE=8};
+static s32 Tb_TagFusionRows(void){return F35_ROWS;}
+static s32 Tb_TagFusionPotaraSource(void){
+    s32 value=Tb_TagOptionValue("tag_fusion_potara",0);
+    return value>=0&&value<=3?value:0;
+}
+static s32 Tb_TagFusionFirst(void){
+    return sTagFusionRow<F35_VISIBLE?0:sTagFusionRow-F35_VISIBLE+1;
+}
+static char *sTagFusionLabels[]={"Cooperative fusion","Eternal Fusion Dance","Eternal Potara","Fusion Dance duration","Potara duration",
+    "Fusion control","Request cooldown","Control swap interval","Fusion preparation","Fusion Dance preparation","Potara preparation","Preparation radius","Fusion Potara Source"};
+static s32 Tb_TagFusionRule(void){return Tb_TagOptionValue("tag_fusion_temporary",0);}
+static s32 Tb_TagPotaraDuration(void){
+    s32 rule=Tb_TagFusionRule();
+    return rule>1&&(rule&4095)>=2?(rule&4095)-1:Tb_TagOptionValue("tag_fusion_seconds",150);
+}
+static s32 Tb_TagEternalFlags(void){
+    s32 rule=Tb_TagFusionRule();
+    return (rule&4096)?3:(rule>>13)&3;
+}
+static s32 Tb_TagPotaraValue(s32 seconds,s32 flags){return (Tb_TagFusionRule()&~32767)+seconds+1+(flags<<13);}
+static s32 Tb_TagFusionTime(s32 row){
+    if(row==F35_POT_TIME)return Tb_TagPotaraDuration();
+    return row==F35_DANCE_TIME?Tb_TagOptionValue("tag_fusion_seconds",150):Tb_TagOptionValue("tag_fusion_swap",20);
+}
 static void Tb_TagFusionUpdate(s32 live){
-    s32 dir;Ps_Prompt(3,"Change");Ps_Prompt(0,"Confirm");Ps_Prompt(2,"Back");
+    s32 dir,confirm=gPad[0].gamePressed&PADG_CROSS;
+    s32 back=gPad[0].gamePressed&PADG_TRIANGLE;
+    Ps_Prompt(3,sTagFusionTimeEdit?"Minutes / seconds":"Change");
+    Ps_Prompt(0,sTagFusionTimeEdit?"Done":"Confirm");Ps_Prompt(2,"Back");
     if(!Tb_TagSharedLive()||!live)return;
-    if(gPad[0].gamePressed&PADG_TRIANGLE){Port_SettingsWrite();Tb_SetMode(sTagDetailReturn);Snd_PlaySe(1,2);return;}
-    Ps_Move(&sTagFusionRow,2);dir=Ps_Side();
-    if(!dir&&(gPad[0].gamePressed&PADG_CROSS))dir=1;
-    if(!dir||!Tb_TagSharedEditable())return;
-    if(sTagFusionRow==0)Tb_TagOptionSave("tag_off_fusion",!Tb_TagOptionValue("tag_off_fusion",1));
-    else Tb_TagOptionSave("tag_fusion_seconds",Ps_Wrap(Tb_TagOptionValue("tag_fusion_seconds",150)+dir*10,10,600));
+    if(sTagFusionTimeEdit){
+        if(confirm||back||!Tb_TagSharedEditable()){sTagFusionTimeEdit=0;return;}
+        dir=Ps_Side();
+        if(dir)sTagFusionTimeField=dir>0;
+        u32 repeat=gPad[0].gameRepeat;
+        dir=((repeat&(PADG_UP|PADG_UP2))!=0)-((repeat&(PADG_DOWN|PADG_DOWN2))!=0);
+        if(!dir)return;
+        s32 row=sTagFusionRow,time=Tb_TagFusionTime(row);
+        s32 minutes=time/60,seconds=time%60;
+        if(sTagFusionTimeField)seconds=Ps_Wrap(seconds+dir,0,59);
+        else minutes=Ps_Wrap(minutes+dir,0,59);
+        time=minutes*60+seconds;if(time<1)time=1;
+        if(row==F35_POT_TIME)Tb_TagOptionSave("tag_fusion_temporary",Tb_TagPotaraValue(time,Tb_TagEternalFlags()));
+        else Tb_TagOptionSave(row==F35_DANCE_TIME?"tag_fusion_seconds":"tag_fusion_swap",time);
+        Port_SettingsWrite();Snd_PlaySe(1,0);return;
+    }
+    if(back){Port_SettingsWrite();Tb_SetMode(sTagDetailReturn);Snd_PlaySe(1,2);return;}
+    Ps_Move(&sTagFusionRow,Tb_TagFusionRows());dir=Ps_Side();
+    if(!Tb_TagSharedEditable())return;
+    s32 row=sTagFusionRow;
+    if(row==F35_DANCE_TIME||row==F35_POT_TIME||row==F35_SWAP_TIME){
+        s32 flags=Tb_TagEternalFlags();
+        if(confirm&&!((row==F35_DANCE_TIME&&(flags&1))||(row==F35_POT_TIME&&(flags&2)))){
+            sTagFusionTimeEdit=1;sTagFusionTimeField=0;Snd_PlaySe(1,0);
+        }
+        return;
+    }
+    if(!dir&&confirm)dir=1;
+    if(!dir)return;
+        if(row==F35_DANCE_ETERNAL||row==F35_POT_ETERNAL)
+            Tb_TagOptionSave("tag_fusion_temporary",Tb_TagPotaraValue(Tb_TagPotaraDuration(),Tb_TagEternalFlags()^(row==F35_DANCE_ETERNAL?1:2)));
+        else if(row==F35_PREP_ON)Tb_TagOptionSave("tag_fusion_prep_enabled",!Tb_TagOptionValue("tag_fusion_prep_enabled",0));
+        else if(row==F35_RADIUS)Tb_TagOptionSave("tag_fusion_radius",Ps_Wrap(Tb_TagOptionValue("tag_fusion_radius",40)+dir*5,20,100));
+        else if(row==F35_ENABLE)Tb_TagOptionSave("tag_off_fusion",!Tb_TagOptionValue("tag_off_fusion",1));
+        else if(row==F35_HANDOFF_COOLDOWN){
+            s32 rule=Tb_TagFusionRule(),online=Port_TagNetwork()!=0;
+            Tb_TagOptionSave("tag_fusion_temporary",TtHandoff_Set(rule,online,Ps_Wrap(TtHandoff_Index(rule,online)+dir,0,5)));
+        }
+        else if(row==F35_CONTROL)Tb_TagOptionSave("tag_fusion_control",!Tb_TagOptionValue("tag_fusion_control",0));
+        else if(row==F35_POTARA_SOURCE)Tb_TagOptionSave("tag_fusion_potara",Ps_Wrap(Tb_TagFusionPotaraSource()+dir,0,3));
+        else if(row==F35_POTARA_PREP){
+            s32 seconds=Tb_TagOptionValue("tag_potara_prep",0);
+            if(seconds<1)seconds=Tb_TagOptionValue("tag_fusion_prep",4);
+            Tb_TagOptionSave("tag_potara_prep",Ps_Wrap(seconds+dir,1,20));
+        }
+        else if(row==F35_PREP)Tb_TagOptionSave("tag_fusion_prep",Ps_Wrap(Tb_TagOptionValue("tag_fusion_prep",4)+dir,1,20));
     Port_SettingsWrite();Snd_PlaySe(1,0);
 }
 static char *sTagRecoveryLabels[TAG_REC_ROWS]={"Team 1 revival","Team 2 revival","Revival duration",
-    "Revival method","Revived health","Revival radius","Marker opacity","CPU rescue","Senzu Beans"};
+    "Revival method","Revived health","Revival radius","Marker opacity","CPU rescue","Fused CPU rescue","Senzu Beans"};
 static const char *const sTagRecoveryKeys[TAG_REC_ROWS]={"tag_revive_team1","tag_revive_team2","tag_revive_seconds",
-    "tag_revive_charge","tag_revive_health","tag_revive_radius","tag_revive_opacity","tag_revive_cpu","tag_off_senzu"};
-static const s32 sTagRecoveryDefault[TAG_REC_ROWS]={0,0,10,0,25,40,30,1,0};
-static const s32 sTagRecoveryMin[TAG_REC_ROWS]={0,0,5,0,1,20,10,0,0};
-static const s32 sTagRecoveryMax[TAG_REC_ROWS]={1,1,20,1,100,100,80,1,5};
+    "tag_revive_charge","tag_revive_health","tag_revive_radius","tag_revive_opacity","tag_revive_cpu","tag_revive_cpu","tag_off_senzu"};
+static const s32 sTagRecoveryDefault[TAG_REC_ROWS]={0,0,10,0,25,40,30,1,1,0};
+static const s32 sTagRecoveryMin[TAG_REC_ROWS]={0,0,5,0,1,20,10,0,0,0};
+static const s32 sTagRecoveryMax[TAG_REC_ROWS]={1,1,20,1,100,100,80,1,1,5};
 static void Tb_TagRecoveryUpdate(s32 live){
     Pad *pad=&gPad[0];s32 dir,row=sTagRecoveryRow,value;
     Ps_Prompt(3,"Change");Ps_Prompt(0,"Confirm");Ps_Prompt(2,"Back");
@@ -1257,7 +1333,8 @@ static void Tb_TagRecoveryUpdate(s32 live){
     if(!dir)return;
     if(!Tb_TagSharedEditable())return;
     value=Tb_TagOptionValue(sTagRecoveryKeys[row],sTagRecoveryDefault[row]);
-    value=Ps_Wrap(value+dir,sTagRecoveryMin[row],sTagRecoveryMax[row]);
+    if(row==TAG_REC_CPU||row==TAG_REC_FUSED_CPU)value^=row==TAG_REC_CPU?1:2;
+    else value=Ps_Wrap(value+dir,sTagRecoveryMin[row],sTagRecoveryMax[row]);
     Tb_TagOptionSave(sTagRecoveryKeys[row],value);
     if(row==TAG_REC_BEANS)sTagOfflineBeans=value;
     Snd_PlaySe(1,0);
@@ -1314,6 +1391,7 @@ static unsigned Tb_TagNetworkRules(void) {
     if(Tb_TagSetting(sTagNetworkRuleKeys[1],0,0,1))rules|=8;
     if(!Tb_TagSetting(sTagNetworkRuleKeys[2],1,0,1))rules|=16;
     if(!Tb_TagSetting(sTagNetworkRuleKeys[3],1,0,1))rules|=32;
+    if(Port_Setting("tag_fusion_partner_selection",0))rules|=TT_RULE_MANUAL_FUSION_PARTNER;
     return rules;
 }
 
@@ -1390,7 +1468,7 @@ static void Tb_TagHealthSettings(s32 save) {
         const s32 defaults[] = {1, 0, 0, 100, 0};
         for (s32 field = 0; field < 5; ++field) {
             char key[24];
-            snprintf(key, sizeof(key), "tag_hp%d%d_%s", team + 1, slot + 1, names[field]);
+            snprintf(key, sizeof(key), "%s_hp%d%d_%s", sHp35Editor>=0?sHp35Prefixes[sHp35Editor]:"tag", team + 1, slot + 1, names[field]);
             const s32 saved = Tb_TagSetting(key, defaults[field], low[field], high[field]);
             if (!save) *values[field] = saved;
             else if (*values[field] != saved) Port_SettingSave(key, *values[field]);
@@ -1411,11 +1489,12 @@ static void Tb_TagHealthUpdate(s32 live) {
         Tb_TagHealthSettings(1);
         Port_SettingsWrite();
         Tb_SetMode(sTagDetailReturn);
+        sHp35Editor=-1;
         Snd_PlaySe(1, 2);
         return;
     }
     if(!Tb_TagSharedEditable()){Tb_TagHealthSettings(0);}
-    if((!sTagConfigRoom||Port_TagRulesV2())&&(sTagFighterPage||
+    if(sHp35Editor<0&&(!sTagConfigRoom||Port_TagRulesV2())&&(sTagFighterPage||
        (sTagHealthRow!=TAG_HP_MAX&&sTagHealthRow!=TAG_HP_START))){
         Ps_Prompt(1,sTagFighterPage?"Health":"Combat modifiers");
         if(pad->gamePressed&PADG_SQUARE){
@@ -1504,6 +1583,8 @@ static void Tb_TagHealthUpdate(s32 live) {
     if (direction || confirm) Snd_PlaySe(1, confirm ? 1 : 0);
 }
 
+static void Tb_OpenLogin(s32 returnMode);
+
 static void Tb_TagSection(s32 section){
     sTagConfigRoom=0;sTagDetailReturn=TB_TAG;
     s32 old=Tb_TagOffline()?0:1;
@@ -1529,7 +1610,10 @@ static void Tb_TagSection(s32 section){
     sTb->tagCur=section==TAG_ONLINE?TAG_NET_QUICK:0;
     sTagSettingsRow=0;
     Tb_SetMode(section==TAG_CAMERA?TB_TAG_OPTIONS:TB_TAG);
-    if(section==TAG_ONLINE&&!getenv("BT4_RENDER_TEST"))Port_OnlineNicknameBegin();
+    if(section==TAG_ONLINE&&!getenv("BT4_RENDER_TEST")){
+        if (!sTb->loginReady) Tb_OpenLogin(TB_TAG);
+        else Port_OnlineNicknameBegin();
+    }
 }
 
 static void Tb_TagOfflineUpdate(s32 live){
@@ -1580,8 +1664,12 @@ static void Tb_TagOfflineUpdate(s32 live){
        !(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_OFFLINE_TEST"))){
         Tb_Note("Connect a second controller.");return;
     }
-    if(!Port_TagStartOffline(Tb_TagSpectating()?3:sTagOfflineMode,sTb->tagLeft,sTb->tagRight,sTb->time,
-                             sTb->tagDifficulty,sTagOfflinePresets,sTagOfflineBeans)){
+    s32 offlineStarted=Port_TagStartOffline(Tb_TagSpectating()?3:sTagOfflineMode,sTb->tagLeft,sTb->tagRight,sTb->time,
+                             sTb->tagDifficulty,sTagOfflinePresets,sTagOfflineBeans);
+    if(getenv("BT4_RENDER_TEST")&&getenv("BT4_NATIVE_TAG_OFFLINE_TEST")){
+        static s32 reported;if(!reported++){fprintf(stderr,"hp37 native START result=%d mode=%d left=%d right=%d time=%d cpu=%d custom=%d beans=%d\n",offlineStarted,sTagOfflineMode,sTb->tagLeft,sTb->tagRight,sTb->time,sTb->tagDifficulty,sTagOfflinePresets,sTagOfflineBeans);}
+    }
+    if(!offlineStarted){
         Tb_Note("Could not start Tag Team.");return;
     }
     Port_SettingSave("tag_off_left",sTb->tagLeft);
@@ -1620,8 +1708,7 @@ static void Tb_TagSettingsUpdate(s32 live){
     case TAG_OPT_RESET:
         if(press){PortSpectator_SetMode(0);PortSpectator_SetTarget(0);PortSpectator_SetSpeed(100);PortSpectator_ResetCamera();}
         break;
-    case TAG_OPT_LOCKON:PortInput_TagTargetMethod(0,Ps_Wrap(PortInput_TagTargetMethod(0,-1)+(dir?dir:1),0,2));break;
-    case TAG_OPT_FUSION:sTagFusionRow=0;sTagDetailReturn=TB_TAG_OPTIONS;Tb_SetMode(TB_TAG_FUSION);break;
+    case TAG_OPT_FUSION:sTagFusionRow=sTagFusionTimeEdit=0;sTagDetailReturn=TB_TAG_OPTIONS;Tb_SetMode(TB_TAG_FUSION);break;
     case TAG_OPT_JOINT:if(Tb_TagSharedEditable())Tb_TagOptionSave("tag_off_joint",!Tb_TagOptionValue("tag_off_joint",1));Port_SettingsWrite();break;
     }
     Snd_PlaySe(1,press?1:0);
@@ -1848,7 +1935,10 @@ static void Tb_TagUpdate(s32 live){
         if(sTb->tagCur==0){sTb->tagPreset=Ps_Wrap(sTb->tagPreset+dir,0,3);sTb->tagFreeForAll=sTb->tagPreset==2;if(sTb->tagPreset<3)sTb->tagLeft=sTb->tagRight=sTb->tagPreset==0?2:5;}
         if(sTb->tagCur==1&&sTb->tagPreset>=2)sTb->tagLeft=Ps_Wrap(sTb->tagLeft+dir,1,5);
         if(sTb->tagCur==2&&sTb->tagPreset>=2)sTb->tagRight=Ps_Wrap(sTb->tagRight+dir,1,5);
-        if(sTb->tagCur==3)sTb->time=Ps_Wrap(sTb->time+dir,0,4);
+        if(sTb->tagCur==3){
+            sTb->time=Ps_Wrap(sTb->time+dir,0,4);
+            Port_SettingSave("tag_team_time",sTb->time);Port_SettingsWrite();
+        }
         if(sTb->tagCur==4)sTb->tagCPU=!sTb->tagCPU;
         if(sTb->tagCur==5)sTb->tagDifficulty=Ps_Wrap(sTb->tagDifficulty+dir,0,4);
         Snd_PlaySe(1,0);
@@ -1970,7 +2060,7 @@ static void Tb_TagRoomUpdate(s32 live){
 /* ---------------------------------------------------------------------------------------------- the hub */
 static void Tb_OpenName(s32 required) {
     const char *current = Port_NetNameGet();
-    Ps_Copy(sTb->typed, required && !strcmp(current,"Player") ? "" : current, 20);
+    Ps_Copy(sTb->typed, required ? "" : current, 20);
     sTb->typedLen = Ps_Len(sTb->typed);
     sTb->nicknameRequired = required;
     sTb->nicknameSaving = 0;
@@ -1979,6 +2069,9 @@ static void Tb_OpenName(s32 required) {
 }
 
 static s32 sOnlineRule,sBanAction,sRankedPointsFilter,sRankedRegionFilter=1;
+static s32 sRankedTopFighter=-1;
+static s32 sRankedQueueFighter=-1;
+static s32 sRankedRoster[250], sRankedRosterCount, sRankedPick, sRankedPreviewOpen;
 static char *sRankedRatings[]={"Similar points","Higher points","No limit"};
 static const char *const sOnlineRules[][2]={
     {"No cheating.","Mods, trainers, hex editing, macros or modified saves in online play result in a permanent ban from online services."},
@@ -1990,14 +2083,16 @@ static const char *const sOnlineRules[][2]={
     {"One account per player.","Alternate accounts used for evasion or matchmaking abuse are prohibited."},
     {"Enforcement.","Violations can result in a warning, mute, kick, suspension or ban, depending on severity. Cheating always results in a permanent ban."},
 };
+#define ONLINE_RULE_COUNT ((s32)(sizeof(sOnlineRules) / sizeof(sOnlineRules[0])))
 static char *sBanActions[]={"Go to Discord","Exit Online"};
 
 static void Tb_OnlinePolicyUpdate(s32 live) {
     Ps_Prompt(2,"Back");
     if(!live)return;
     if(sTb->mode==TB_ONLINE_RULES){
-        Ps_Move(&sOnlineRule,8);
-        if(Ps_Side())sOnlineRule=Ps_Wrap(sOnlineRule+Ps_Side(),0,7);
+        sOnlineRule = Ps_Wrap(sOnlineRule, 0, ONLINE_RULE_COUNT - 1);
+        Ps_Move(&sOnlineRule, ONLINE_RULE_COUNT);
+        if(Ps_Side())sOnlineRule=Ps_Wrap(sOnlineRule+Ps_Side(),0,ONLINE_RULE_COUNT - 1);
         if(gPad[0].gamePressed&(PADG_TRIANGLE|PADG_CIRCLE))Tb_SetMode(TB_HUB);
         return;
     }
@@ -2025,62 +2120,96 @@ static s32 Tb_NicknameCanPlay(void) {
     return 0;
 }
 
+static void Tb_OpenLogin(s32 returnMode) {
+    const char *name = Port_NetNameGet();
+    Bt4OnlineLogin_Cancel();
+    sTb->loginReturn = returnMode;
+    sTb->loginOpen = 1;
+    sTb->loginRow = 0;
+    if (strcmp(name, "Player")) Ps_Copy(sTb->loginName, name, sizeof(sTb->loginName));
+    Tb_SetMode(TB_HUB);
+    if (!getenv("BT4_RENDER_TEST")) Bt4OnlineLogin_Start(BT4_ACCOUNT_RESUME, "", "");
+}
+
+static void Tb_LoginErase(char *text, size_t size) {
+    volatile char *buffer = text;
+    while (size--) *buffer++ = 0;
+}
+
 static void Tb_LoginDone(void) {
     sTb->loginOpen = 0;
-    sTb->loginRecover = 0;
+    sTb->loginField = 0;
+    sTb->loginReady = 1;
+    Tb_SetMode(sTb->loginReturn);
+    Tb_LoginErase(sTb->loginPassword, sizeof(sTb->loginPassword));
     if (!getenv("BT4_RENDER_TEST")) Port_OnlineNicknameBegin();
+}
+
+static void Tb_LoginEdit(s32 field) {
+    sTb->loginField = field;
+    sTb->typedLen = Ps_Len(field == 1 ? sTb->loginName : sTb->loginPassword);
+    memcpy(sTb->typed, field == 1 ? sTb->loginName : sTb->loginPassword, sTb->typedLen + 1);
+    sTb->keyRow = sTb->keyCol = sTb->lower = 0;
+    Tb_SetMode(TB_NAME);
 }
 
 static void Tb_LoginUpdate(s32 live) {
     extern void Port_MouseState(s32 *out);
-    Pad *pad = &gPad[0];
-    s32 mouse[5], clicked, x, y, activate, busy, row;
-    s32 status = Bt4OnlineLogin_Status();
-
+    s32 mouse[5], clicked, x, y, activate;
+    const s32 status = Bt4OnlineLogin_Status();
+    const u32 pressed = gPad[0].gamePressed;
     if (!live) return;
     if (status == BT4_ONLINE_LOGIN_DONE) {
         Bt4OnlineLogin_Cancel();
         Tb_LoginDone();
         return;
     }
-    if (pad->gamePressed & (PADG_TRIANGLE | PADG_CIRCLE)) {
+    if (pressed & (PADG_TRIANGLE | PADG_CIRCLE)) {
         Bt4OnlineLogin_Cancel();
-        if (sTb->loginRecover) {
-            sTb->loginRecover = 0;
-            sTb->loginRow = 3;
-        } else if (status == BT4_ONLINE_LOGIN_IDLE) {
-            sTb->leaving = 1;
-            ColorFade_StartOut(0, 0, 0, 20);
+        Tb_LoginErase(sTb->loginPassword, sizeof(sTb->loginPassword));
+        if (status != BT4_ONLINE_LOGIN_PENDING) {
+            if (sTb->loginReturn == TB_TAG) {
+                sTb->loginOpen = 0;
+                Tb_TagSection(TAG_LOCAL);
+            } else {
+                sTb->leaving = 1;
+                ColorFade_StartOut(0, 0, 0, 20);
+            }
         }
         return;
     }
-    busy = status == BT4_ONLINE_LOGIN_PENDING || status == BT4_ONLINE_LOGIN_BROWSER;
-    row = sTb->loginRow - 1;
-    if (!sTb->loginRecover) Ps_Move(&row, 3);
-    sTb->loginRow = sTb->loginRecover ? 1 : row + 1;
+    if (status == BT4_ONLINE_LOGIN_PENDING || status == BT4_ONLINE_LOGIN_CHECKING) return;
+    Ps_Move(&sTb->loginRow, 6);
     Port_MouseState(mouse);
     clicked = (mouse[2] & 1) && !sTb->loginMouse;
     sTb->loginMouse = mouse[2] & 1;
     x = mouse[0] * 512 / 10000;
     y = mouse[1] * 448 / 10000;
-    activate = (pad->gamePressed & PADG_CROSS) != 0;
-    if (clicked && x >= 105 && x <= 407) {
-        if (y >= 210 && y <= 244) { sTb->loginRow = 1; activate = 1; }
-        if (!sTb->loginRecover && y >= 252 && y <= 291) { sTb->loginRow = 2; activate = 1; }
-        if (!sTb->loginRecover && y >= 296 && y <= 324) { sTb->loginRow = 3; activate = 1; }
+    activate = (pressed & PADG_CROSS) != 0;
+    if (clicked && x >= 105 && x <= 407 && y >= 145 && y < 355 && (y - 145) % 35 < 30) {
+        sTb->loginRow = (y - 145) / 35;
+        activate = 1;
     }
-    if (!activate || (busy && sTb->loginRow != 2)) return;
+    if (!activate) return;
     Snd_PlaySe(1, 1);
-    if (sTb->loginRow == 2) {
-        Bt4OnlineLogin_Cancel();
-        Tb_LoginDone();
-    } else if (sTb->loginRow == 3) {
-        Bt4OnlineLogin_Cancel();
-        sTb->loginRecover = 1;
-        sTb->loginRow = 1;
-    } else if (!Bt4OnlineLogin_Start(2, sTb->loginRecover)) {
-        Tb_Note("Account sign-in is unavailable.");
+    if (sTb->loginRow < 2) {
+        Tb_LoginEdit(sTb->loginRow + 1);
+        return;
     }
+    if (sTb->loginRow == 4) {
+        Tb_LoginErase(sTb->loginPassword, sizeof(sTb->loginPassword));
+        Bt4OnlineLogin_Start(BT4_ACCOUNT_GUEST, "", "");
+        return;
+    }
+    if (sTb->loginRow == 5) {
+        PortTbo_OpenCommunity();
+        return;
+    }
+    if (!*sTb->loginName) { sTb->loginRow = 0; Tb_LoginEdit(1); return; }
+    if (Ps_Len(sTb->loginPassword) < 8) { sTb->loginRow = 1; Tb_LoginEdit(2); return; }
+    Bt4OnlineLogin_Start(sTb->loginRow == 2 ? BT4_ACCOUNT_SIGN_IN : BT4_ACCOUNT_REGISTER,
+                         sTb->loginName, sTb->loginPassword);
+    Tb_LoginErase(sTb->loginPassword, sizeof(sTb->loginPassword));
 }
 
 static void Tb_HubUpdate(s32 live) {
@@ -2185,6 +2314,49 @@ static void Tb_HubUpdate(s32 live) {
 
 /* Ranked uses one scored battle per individual match. */
 static char *sTbRankedActions[3] = {"Find Ranked Match", "Global Top", "How Ranked Works"};
+static s32 Tb_RankedFighterName(s32 id, char name[48]) {
+    extern int Port_CachedFighterName(int id, char *out, int cap);
+    if (id >= 161 && id <= 164) return 0;
+    if (Port_CachedFighterName(id, name, 48) && name[0] && strcmp(name, "-")) return 1;
+    if (id >= 0 && id < TB_FIGHTERS) { Ps_Copy(name, Tb_Fighter(id), 48); return 1; }
+    return 0;
+}
+static s32 Tb_RankedCycleFighter(s32 id, s32 step) {
+    if (!sRankedRosterCount) return -1;
+    for (s32 i = 0; i < sRankedRosterCount; ++i) {
+        if (sRankedRoster[i] == id)
+            return sRankedRoster[Ps_Wrap(i + step, 0, sRankedRosterCount - 1)];
+    }
+    return sRankedRoster[0];
+}
+
+static void Tb_RankedLoadRoster(const void *raw) {
+    const MChrCell *cells = (const MChrCell *)((const u8 *)raw + 16);
+    const s32 count = *(const s32 *)raw;
+    u8 used[250] = {0};
+    sRankedRosterCount = 0;
+    if (count < 1 || count > 250) return;
+    for (s32 i = 0; i < count; ++i) {
+        const MChrCell *cell = &cells[i];
+        const s32 forms = cell->formCount;
+        if (forms < 0 || forms > 7) continue;
+        for (s32 form = 0; form < (forms ? forms : 1); ++form) {
+            const s32 id = forms ? cell->form[form] : cell->id;
+            char name[48];
+            if (id >= 0 && id < 250 && !used[id] && Tb_RankedFighterName(id, name) &&
+                strcmp(name, "Apioman") && strcmp(name, "Apio Man")) {
+                used[id] = 1;
+                sRankedRoster[sRankedRosterCount++] = id;
+            }
+        }
+    }
+}
+
+static void Tb_RankedClosePreview(void) {
+    if (!sRankedPreviewOpen) return;
+    Mm_ViewClose();
+    sRankedPreviewOpen = 0;
+}
 static void Tb_RankedStart(void){
     Bt4RankedView view={0};s32 state;
     Port_RankedView(&view);
@@ -2196,7 +2368,7 @@ static void Tb_RankedStart(void){
     Port_NetRulesSet(0,0,3); // 240-second individual matches
     Port_NetAutomaticOptions();
     Port_RankedSearchFilter(sRankedPointsFilter,sRankedRegionFilter);
-    Port_LobbyQuickArea("any");Port_RankedSearch(1);
+    Port_LobbyQuickArea("any");Port_RankedSetFighter(sRankedQueueFighter);Port_RankedSearch(1);
     state=Port_LobbyStartQuick(0);
     if(state<0){Port_RankedSearch(0);Tb_Note("THE NETWORK COULD NOT BE OPENED ON THIS PC");return;}
     sTb->host=2;sTb->waitFrom=sTb->frames;sTb->found=0;sTb->waitBack=TB_RANKED;
@@ -2209,13 +2381,38 @@ static void Tb_RankedUpdate(s32 live) {
     if (!live) return;
     if (pad->gamePressed & (PADG_TRIANGLE | PADG_CIRCLE)) {
         Snd_PlaySe(1, 2);
-        if (sTb->rankedPage) sTb->rankedPage = 0;
+        if (sTb->rankedPage) {
+            Tb_RankedClosePreview();
+            sTb->rankedPage = 0;
+            sRankedTopFighter = -1;
+            Port_RankedTopFighter(-1);
+        }
         else Tb_SetMode(TB_HUB);
         return;
     }
     if (sTb->rankedPage) {
+        if (sTb->rankedPage == 3) {
+            if (!sRankedRosterCount) return;
+            Ps_Move(&sRankedPick, sRankedRosterCount);
+            sRankedQueueFighter = sRankedRoster[sRankedPick];
+            if (pad->gamePressed & PADG_CROSS) {
+                Tb_RankedClosePreview();
+                sTb->rankedPage = 0;
+                Tb_RankedStart();
+            }
+            return;
+        }
         if(sTb->rankedPage==1){
             Ps_Prompt(3,"Change");
+            if (Port_RankedMasteryAvailable()) {
+                Ps_Prompt(1, sRankedTopFighter < 0 ? "Fighter rankings" : "Global Top");
+                const s32 step = (pad->gamePressed & PADG_R1) ? 1 : (pad->gamePressed & PADG_L1) ? -1 : 0;
+                if (pad->gamePressed & PADG_SQUARE)
+                    sRankedTopFighter = sRankedTopFighter < 0 && sRankedRosterCount ? sRankedRoster[0] : -1;
+                else if (step && sRankedTopFighter >= 0) sRankedTopFighter = Tb_RankedCycleFighter(sRankedTopFighter, step);
+                Port_RankedTopFighter(sRankedTopFighter);
+                Port_RankedRefresh(0);
+            }
             if(Ps_Side()) {Port_RankedPage(Ps_Side());Snd_PlaySe(1,0);}
         }
         return;
@@ -2232,7 +2429,14 @@ static void Tb_RankedUpdate(s32 live) {
     if (pad->gamePressed & PADG_CROSS) {
         if (!sTb->rankedCur) {
             Snd_PlaySe(1, 1);
-            Tb_RankedStart();
+            if (Port_RankedMasteryAvailable() && sRankedRosterCount) {
+                sRankedPick = Ps_Wrap(sRankedPick, 0, sRankedRosterCount - 1);
+                sRankedQueueFighter = sRankedRoster[sRankedPick];
+                sTb->rankedPage = 3;
+            } else {
+                sRankedQueueFighter = -1;
+                Tb_RankedStart();
+            }
         } else {
             Snd_PlaySe(1, 1);
             sTb->rankedPage = sTb->rankedCur;
@@ -2278,7 +2482,11 @@ static void Tb_CreateUpdate(s32 live) {
         Snd_PlaySe(1,0);
     }
     if (pad->gamePressed & (PADG_CROSS | PADG_START)) {
-        if(sTb->crCur==CR_OPEN || (pad->gamePressed&PADG_START)){
+        if(sTb->crCur==CR_HP&&!(pad->gamePressed&PADG_START)){
+            sHp35Editor=sTb->battle>1?2:sTb->battle;sTagConfigRoom=0;sTagFighterPage=0;
+            sTb->tagLeft=sTb->tagRight=sTb->battle?5:1;sTagHealthSlot=sTagHealthRow=0;sTagHealthStep=3;
+            sTagDetailReturn=TB_CREATE;Tb_TagHealthSettings(0);Tb_SetMode(TB_TAG_HEALTH);
+        }else if(sTb->crCur==CR_OPEN || (pad->gamePressed&PADG_START)){
             sTb->lbTournamentRequest=0;
             if(sTb->createAddress)Tb_LobbyCreate(0,0);
             else Tb_OpenPrivacy(TB_CREATE,0);
@@ -2535,7 +2743,9 @@ static s32 Tb_NameKey(s32 c) {
 }
 
 static void Tb_NameAdd(s32 c) {
-    if (Tb_NameKey(c) && sTb->typedLen < 19) {
+    const s32 password = sTb->loginField == 2;
+    if ((password ? c >= 32 && c < 127 : Tb_NameKey(c)) &&
+        sTb->typedLen < (password ? 128 : 19)) {
         sTb->typed[sTb->typedLen++] = (char)c;
         sTb->typed[sTb->typedLen] = 0;
         Snd_PlaySe(1, 0);
@@ -2544,6 +2754,10 @@ static void Tb_NameAdd(s32 c) {
 
 static void Tb_NameBack(void) {
     if (sTb->typedLen > 0) {
+        if (sTb->loginField) {
+            while (sTb->typedLen > 1 && ((unsigned char)sTb->typed[sTb->typedLen - 1] & 0xc0) == 0x80)
+                sTb->typed[--sTb->typedLen] = 0;
+        }
         sTb->typed[--sTb->typedLen] = 0;
         Snd_PlaySe(1, 2);
     }
@@ -2590,6 +2804,22 @@ static void Tb_NameUpdate(s32 live) {
             done = -1;
         }
     }
+    if (done && sTb->loginField) {
+        if (done == 1 && sTb->loginField == 2 && sTb->typedLen && sTb->typedLen < 8) {
+            Tb_Note("Use at least 8 characters.");
+            return;
+        }
+        if (done == 1) {
+            char *target = sTb->loginField == 1 ? sTb->loginName : sTb->loginPassword;
+            memcpy(target, sTb->typed, sTb->typedLen + 1);
+            sTb->loginRow = sTb->loginField;
+        }
+        Tb_LoginErase(sTb->typed, sizeof(sTb->typed));
+        sTb->typedLen = 0;
+        sTb->loginField = 0;
+        Tb_SetMode(TB_HUB);
+        return;
+    }
     if (done == 1) {
         while (sTb->typedLen > 0 && sTb->typed[sTb->typedLen - 1] == ' ') {
             sTb->typed[--sTb->typedLen] = 0;
@@ -2632,10 +2862,10 @@ static void Tb_NicknameUpdate(s32 live) {
                     sTb->nicknameState==BT4_NICKNAME_INVALID?"Choose a valid nickname.":"Could not verify your nickname. Try again.");
         }
     }else if(sTb->nicknameState==BT4_NICKNAME_READY&&previous!=BT4_NICKNAME_READY){
-        Port_NetNameSet(name);
+        if (strcmp(Port_NetNameGet(), name)) Port_NetNameSave(name);
     }
     if(sTb->mode==TB_NAME&&sTb->nicknameRequired&&
-       (sTb->nicknameState==BT4_NICKNAME_OPTIONAL||sTb->nicknameState==BT4_NICKNAME_DISABLED)){
+       (sTb->nicknameState==BT4_NICKNAME_READY||sTb->nicknameState==BT4_NICKNAME_OPTIONAL||sTb->nicknameState==BT4_NICKNAME_DISABLED)){
         sTb->nicknameRequired=0;Tb_SetMode(sTagHomeEntry?TB_TAG:TB_HUB);
     }
     if(live&&sTb->nicknameState==BT4_NICKNAME_REQUIRED&&
@@ -2808,49 +3038,35 @@ static void Tb_DrawMostWanted(void){
 }
 
 static void Tb_DrawLogin(void) {
-    s32 i;
+    static char *const labels[] = {"Name", "Password", "Sign in", "Create or protect account", "Play as guest", "Forgot your account?"};
     const s32 status = Bt4OnlineLogin_Status();
-    const u32 dark = Ps_Rgba(8, 15, 24, 0x64);
-    const u32 white = Ps_Rgba(255, 255, 255, 0x80);
-    const u32 light = Ps_Rgba(235, 246, 255, 0x80);
-    const u32 ink = Ps_Rgba(31, 31, 31, 0x80);
-    const u32 disabled = Ps_Rgba(68, 74, 82, 0x80);
-    const u32 focus = Ps_Rgba(255, 215, 112, 0x80);
-    const char *feedback = status == BT4_ONLINE_LOGIN_BROWSER ? "Finish signing in in your browser."
-        : status == BT4_ONLINE_LOGIN_PENDING ? "Opening sign-in..."
-        : status == BT4_ONLINE_LOGIN_NOT_FOUND ? "This account has not been linked."
-        : status == BT4_ONLINE_LOGIN_ALREADY_LINKED ? "This account is already linked."
+    const char *feedback = status == BT4_ONLINE_LOGIN_PENDING ? "Contacting the Online server..."
+        : status == BT4_ONLINE_LOGIN_CHECKING ? "Checking your saved account..."
+        : status == BT4_ONLINE_LOGIN_NAME_TAKEN ? "This name is already registered."
+        : status == BT4_ONLINE_LOGIN_NAME_MISMATCH ? "Use the name already registered to this account."
+        : status == BT4_ONLINE_LOGIN_REGISTERED ? "This account already has a password."
         : status == BT4_ONLINE_LOGIN_UNAVAILABLE ? "Account sign-in is unavailable."
-        : status == BT4_ONLINE_LOGIN_FAILED ? "Could not complete sign-in. Try again."
-        : sTb->loginRecover ? "Choose the provider you linked to your account." : "";
+        : status == BT4_ONLINE_LOGIN_FAILED ? "Check the name and password and try again."
+        : "";
+    const u32 dark = Ps_Rgba(8, 15, 24, 0x64);
     Ps_SetShift(0.0f);
     Ps_Align(1);
     Ps_Rect(0, 0, 512.0f, 448.0f, dark, dark);
-    Ps_Panel(TBO_KIT_WINDOW, 82.0f, 89.0f, 430.0f, 358.0f, 0x80);
-    Ps_Text(256.0f, 108.0f, sTb->loginRecover ? "Recover your account" : "BT4 Online account", 0.94f, 312.0f, 0);
-    if (!sTb->loginRecover) {
-        Ps_Text(256.0f, 141.0f, "Sign in to save your progress and recover your account.", 0.60f, 302.0f, 0);
-    }
-    for (i = 0; i < 2; i++) {
-        f32 y = 168.0f + 42.0f * i;
-        u32 fill = i ? white : disabled;
-        u32 rim = sTb->loginRow == i ? focus : Ps_Rgba(116, 119, 117, 0x80);
-        Ps_Rect(105.0f, y, 407.0f, y + 34.0f, rim, rim);
-        Ps_Rect(106.0f, y + 1.0f, 406.0f, y + 33.0f, fill, fill);
-        Ps_Icon(i ? TBO_GOOGLE_SIGN_IN : TBO_DISCORD, 126.0f, y + 17.0f, 15.0f, i ? 0x80 : 0x45);
-        Ps_TextEx(256.0f, y + 8.0f, i ? "Sign in with Google" : "Discord (Soon)",
-                  0.72f, 252.0f, i ? ink : light, i ? ink : light, 0);
-    }
-    if (!sTb->loginRecover) {
-        Ps_Pill(sTb->loginRow == 2 ? TBO_KIT_SEL : TBO_KIT_BAR, 105, 252, 407, 291, 0x80);
-        Ps_Text(256.0f, 256.0f, "Play as Guest", 0.72f, 270.0f, sTb->loginRow == 2 ? 1 : 0);
-        Ps_Text(256.0f, 274.0f, "Keep your progress with the existing account system.", 0.53f, 276.0f, sTb->loginRow == 2 ? 1 : 0);
-        Ps_Text(256.0f, 303.0f, "Forgot your account?", 0.68f, 250.0f, sTb->loginRow == 3 ? 3 : 0);
-        if (sTb->loginRow == 3) {
-            Ps_Rect(192, 320, 320, 321, focus, focus);
+    Ps_Panel(TBO_KIT_WINDOW, 82, 89, 430, 393, 0x80);
+    Ps_Text(256, 108, "BT4 Online account", 0.94f, 312, 0);
+    for (s32 i = 0; i < 6; ++i) {
+        const f32 y = 145.0f + 35.0f * i;
+        const s32 selected = sTb->loginRow == i;
+        Ps_Pill(selected ? TBO_KIT_SEL : TBO_KIT_BAR, 105, y, 407, y + 30, 0x80);
+        if (i < 2) {
+            Ps_Text(160, y + 6, labels[i], 0.66f, 92, selected);
+            if (i == 0) Ps_TextRaw(300, y + 6, sTb->loginName, 0.66f, 190, selected);
+            else if (*sTb->loginPassword) Ps_TextRaw(300, y + 6, "********", 0.66f, 190, selected);
+        } else {
+            Ps_Text(256, y + 6, labels[i], 0.72f, 270, selected);
         }
     }
-    if (*feedback) Ps_Text(256.0f, 332.0f, (char *)feedback, 0.56f, 306.0f, 0);
+    if (*feedback) Ps_Text(256, 368, (char *)feedback, 0.55f, 305, 0);
     Ps_Align(0);
 }
 
@@ -2907,7 +3123,8 @@ static void Tb_DrawRows(s32 count, s32 cur, f32 y0) {
 }
 
 static void Tb_DrawRanked(void) {
-    Tb_Hosts(TBO_HOSTS_ARMS_CROSSED, 408.0f, 350.0f, 250.0f);
+    if (sTb->rankedPage != 3)
+        Tb_Hosts(TBO_HOSTS_ARMS_CROSSED, 408.0f, 350.0f, 250.0f);
     if (!sTb->rankedPage) {
         s32 i;
         Ps_Panel(TBO_KIT_WINDOW, 14, 62, 300, 174, 0x80);
@@ -2916,6 +3133,31 @@ static void Tb_DrawRanked(void) {
             f32 y=196.0f+34.0f*i;
             Ps_Pill(i==sTb->rankedCur?TBO_KIT_SEL:TBO_KIT_BAR,24,y,290,y+26.0f,0x80);
         }
+    } else if (sTb->rankedPage == 3) {
+        Ps_Panel(TBO_KIT_WINDOW, 14, 62, 279, 318, 0x80);
+        Ps_Panel(TBO_KIT_WINDOW, 287, 62, 498, 318, 0x80);
+        Mx_Begin();
+        for (s32 row = 0; row < 5 && row < sRankedRosterCount; ++row) {
+            const s32 top = (sRankedPick / 5) * 5;
+            const s32 at = top + row;
+            if (at >= sRankedRosterCount) break;
+            const f32 y = 109.0f + 34.0f * row;
+            const s32 id = sRankedRoster[at];
+            const f32 u = (f32)(id % 8) / 8.0f;
+            const f32 v = (f32)((id / 8) % 8) / 8.0f;
+            Ps_Pill(at == sRankedPick ? TBO_KIT_SEL : TBO_KIT_BAR, 22, y, 270, y + 30, 0x80);
+            Ps_Sprite(ZW_PORTRAITS_0 + id / 64, 30, y + 2, 54, y + 28,
+                      u, v, u + 0.125f, v + 0.125f, PS_PLAIN, 0x80);
+        }
+        if (!sRankedPreviewOpen) {
+            Mm_ViewOpen();
+            sRankedPreviewOpen = 1;
+        }
+        Mm_ViewWant(0x61000 + sRankedQueueFighter, sRankedQueueFighter, 0, -1, 1);
+        Mm_ViewCamera(2.90f, 0.0f, 0);
+        Mm_ViewDrawClipped(Ps_X(394) * MX_W / 512, Ps_Y(271) * MX_H / 448, 270,
+                           Ps_X(297) * MX_W / 512, Ps_Y(83) * MX_H / 448,
+                           Ps_X(488) * MX_W / 512, Ps_Y(279) * MX_H / 448);
     } else {
         Ps_Panel(TBO_KIT_WINDOW, 14, 62, 300, 318, 0x80);
     }
@@ -2935,11 +3177,15 @@ static f32 Tb_RankedRuleBlock(s32 slot,const char *heading,const char *original,
         PortOnline_Raw(1);
         while(*cursor&&count[slot]<7){
             s32 n=0,lastSpace=-1;char *part=lines[slot][count[slot]];
-            while(cursor[n]&&n<158){
+            while(n<158&&cursor[n]){
                 part[n]=cursor[n];part[n+1]=0;
                 if(lastSpace>0&&(n>=68||((cursor[n]==' '||!cursor[n+1])&&Ps_TextWidth(part,.56f)>244.0f))){n=lastSpace;break;}
                 if(cursor[n]==' ')lastSpace=n;
                 n++;
+            }
+            /* Do not hand the font decoder a split UTF-8 sequence. */
+            if (n == 158) {
+                while (n > 0 && ((unsigned char)cursor[n] & 0xc0) == 0x80) --n;
             }
             part[n]=0;cursor+=n;while(*cursor==' ')cursor++;count[slot]++;
         }
@@ -2953,7 +3199,8 @@ static void Tb_DrawOnlinePolicyText(void){
     char label[72];
     if(sTb->mode==TB_ONLINE_RULES){
         Ps_Text(28,77,"ONLINE GAME RULES",.76f,420,2);
-        snprintf(label,sizeof(label),"%d / 8",sOnlineRule+1);
+        sOnlineRule = Ps_Wrap(sOnlineRule, 0, ONLINE_RULE_COUNT - 1);
+        snprintf(label,sizeof(label),"%d / %d",sOnlineRule+1,ONLINE_RULE_COUNT);
         Ps_TextRaw(29,108,label,.6f,420,3);
         Tb_RankedRuleBlock(0,sOnlineRules[sOnlineRule][0],sOnlineRules[sOnlineRule][1],133);
         Tb_RankedRuleBlock(1,"Enforcement.","Reports and questions: open a ticket or contact a staff member.",245);
@@ -2981,6 +3228,23 @@ static const char *Tb_RankedGuideText(const Bt4RankedView *v,s32 section){
     return "If you leave a match early, your opponent gets the win. If it's unclear who left, neither player loses points.";
 }
 
+static void Tb_DrawRankTier(const Bt4RankedView *ranked) {
+    static const char *tiers[] = {"Bronze", "Silver", "Gold", "Diamond", "Kacchin Steel"};
+    const s32 tier = Bt4RankArt_Tier(ranked->rating, ranked->streakScoring);
+    const f32 u = (f32)Bt4RankArt_Frame(tier, sTb->frames * 1000u / 60u) / BT4_RANK_ART_COLUMNS;
+    const f32 v = (f32)tier / BT4_RANK_ART_ROWS;
+    char result[72];
+    Ps_Sprite(TBO_RANK_CARDS, 344, 88, 456, 162, u, v,
+              u + 1.0f / BT4_RANK_ART_COLUMNS, v + 1.0f / BT4_RANK_ART_ROWS, PS_PLAIN, 0x80);
+    Ps_Align(1);
+    Ps_Text(400, 163, (char *)tiers[tier], .69f, 164, 2);
+    snprintf(result, sizeof(result), Tb_Fmt("Rating: %d"), ranked->rating);
+    Ps_TextRaw(400, 184, result, .55f, 164, 0);
+    snprintf(result, sizeof(result), Tb_Fmt("%d wins / %d losses"), ranked->wins, ranked->losses);
+    Ps_TextRaw(400, 200, result, .49f, 164, 0);
+    Ps_Align(0);
+}
+
 static void Tb_DrawRankedText(void) {
     s32 i;
     Bt4RankedView ranked={0};char line[96];
@@ -2998,8 +3262,7 @@ static void Tb_DrawRankedText(void) {
             Ps_Align(2);Ps_Text(282,Ps_TextTop(132.0f, .62f),"One on One",.62f,160,3);Ps_Align(0);
         }
         if(ranked.state==1){
-            sprintf(line,Tb_Fmt("Rating: %d"),ranked.rating);
-            Ps_Text(28,105,line,.62f,258,3);
+            Tb_DrawRankTier(&ranked);
             if(ranked.streakScoring){
                 sprintf(line,Tb_Fmt("Streak: %d wins (+%d pts)"),ranked.streakWins,ranked.streakPoints);
                 Ps_Text(28,Ps_TextTop(153.0f, .56f),line,.56f,258,3);
@@ -3009,8 +3272,45 @@ static void Tb_DrawRankedText(void) {
             Ps_Text(36, Ps_TextTop(209.0f+34.0f*i, .72f),
                     sTbRankedActions[i], .72f, 228, i==sTb->rankedCur?1:0);
         }
+    } else if (sTb->rankedPage==3) {
+        char name[48] = "";
+        Tb_RankedFighterName(sRankedQueueFighter, name);
+        Ps_Text(28, 77, "Choose your Ranked fighter", .69f, 233, 2);
+        for (s32 row = 0; row < 5; ++row) {
+            const s32 at = (sRankedPick / 5) * 5 + row;
+            char label[48];
+            char mastery[24];
+            if (at >= sRankedRosterCount) break;
+            if (Tb_RankedFighterName(sRankedRoster[at], label)) {
+                if (at == sRankedPick) {
+                    const u32 ink = Ps_Rgba(51, 30, 10, 0x80), edge = Ps_Rgba(255, 229, 143, 0x80);
+                    Ps_TextEx(63, 118 + row * 34, label, .60f, 143, ink, ink, edge);
+                } else {
+                    Ps_TextRaw(63, 118 + row * 34, label, .60f, 143, 0);
+                }
+            }
+            const s32 rating = Port_RankedMasteryRating(sRankedRoster[at]);
+            if (rating >= 0) {
+                snprintf(mastery, sizeof(mastery), "%d", rating);
+                Ps_Align(2);
+                Ps_TextRaw(260, 118 + row * 34, mastery, .46f, 41, at == sRankedPick ? 1 : 3);
+                Ps_Align(0);
+            }
+        }
+        Ps_Align(1);
+        Ps_TextRaw(394, 292, name, .71f, 187, 2);
+        Ps_Align(0);
+        Ps_Align(2);
+        Ps_Text(260, 95, "Mastery", .45f, 90, 3);
+        Ps_Align(0);
+        Ps_Text(28, 294, "Forms share mastery with their base fighter.", .51f, 231, 3);
     } else if (sTb->rankedPage==1) {
-        Ps_Text(28, 78, "Global Top", .92f, 258, 2);
+        Ps_Text(28, 78, sRankedTopFighter < 0 ? "Global Top" : "Fighter rankings", .92f, 258, 2);
+        if (sRankedTopFighter >= 0) {
+            char name[48] = "";
+            Tb_RankedFighterName(sRankedTopFighter, name);
+            Ps_TextRaw(28, 98, name, .49f, 258, 3);
+        }
         if(ranked.count){
             for(i=0;i<ranked.count;++i){
                 sprintf(line,"%d. %s",ranked.page*5+i+1,ranked.top[i].name);
@@ -3041,7 +3341,7 @@ static void Tb_DrawCreate(void) {
     Tb_DrawRowsAt(CR_COUNT, sTb->crCur, CR_Y, CR_STEP);
 }
 
-static char *sTbCreateLabel[CR_COUNT]={"Connection","Battle","Time Limit","Game Speed","Rollback","Input Delay","Port","Create Room"};
+static char *sTbCreateLabel[CR_COUNT]={"Connection","Battle","Time Limit","Game Speed","Rollback","Input Delay","Port","HP Editing","Create Room"};
 static void Tb_CreateValue(char *out, s32 i) {
     out[0] = 0;
     switch(i){
@@ -3190,27 +3490,69 @@ static void Tb_DrawTagHealthText(void) {
         Tb_TagOptionText(row, row == sTagHealthRow, sTagHealthLabels[row], value);
     }
 }
+enum { TAG_REC_VISIBLE = 9 };
+static s32 Tb_TagRecoveryFirst(void){
+    return sTagRecoveryRow >= TAG_REC_VISIBLE ? sTagRecoveryRow-TAG_REC_VISIBLE+1 : 0;
+}
 static void Tb_DrawTagRecoveryText(void){
     s32 row;char value[48];
-    for(row=0;row<TAG_REC_ROWS;++row){
+    s32 first=Tb_TagRecoveryFirst();
+    for(row=first;row<first+TAG_REC_VISIBLE&&row<TAG_REC_ROWS;++row){
         s32 v=Tb_TagOptionValue(sTagRecoveryKeys[row],sTagRecoveryDefault[row]);
         switch(row){
-        case TAG_REC_TEAM1:case TAG_REC_TEAM2:case TAG_REC_CPU:Ps_Copy(value,v?"Enabled":"Disabled",sizeof(value));break;
+        case TAG_REC_TEAM1:case TAG_REC_TEAM2:Ps_Copy(value,v?"Enabled":"Disabled",sizeof(value));break;
+        case TAG_REC_CPU:Ps_Copy(value,(v&1)?"Enabled":"Disabled",sizeof(value));break;
+        case TAG_REC_FUSED_CPU:Ps_Copy(value,(v&2)?"Enabled":"Disabled",sizeof(value));break;
         case TAG_REC_METHOD:Ps_Copy(value,v?"Charge ki":"Stand still",sizeof(value));break;
         case TAG_REC_TIME:snprintf(value,sizeof(value),"%d s",v);break;
         case TAG_REC_HP:case TAG_REC_OPACITY:snprintf(value,sizeof(value),"%d%%",v);break;
         default:snprintf(value,sizeof(value),"%d",v);break;
         }
-        Tb_TagOptionText(row,row==sTagRecoveryRow,sTagRecoveryLabels[row],value);
+        Tb_TagOptionText(row-first,row==sTagRecoveryRow,sTagRecoveryLabels[row],value);
     }
 }
 
 static void Tb_DrawTagFusionText(void){
-    char value[48];
-    Ps_Copy(value,Tb_TagOptionValue("tag_off_fusion",1)?"Enabled":"Disabled",sizeof(value));
-    Tb_TagOptionText(0,sTagFusionRow==0,sTagFusionLabels[0],value);
-    snprintf(value,sizeof(value),"%d s",Tb_TagOptionValue("tag_fusion_seconds",150));
-    Tb_TagOptionText(1,sTagFusionRow==1,sTagFusionLabels[1],value);
+    char value[48];s32 row,time,first=Tb_TagFusionFirst();
+    for(row=first;row<first+F35_VISIBLE;++row){
+        switch(row){
+        case F35_ENABLE:Ps_Copy(value,Tb_TagOptionValue("tag_off_fusion",1)?"Enabled":"Disabled",sizeof(value));break;
+        case F35_DANCE_ETERNAL:case F35_POT_ETERNAL:Ps_Copy(value,(Tb_TagEternalFlags()&(row==F35_DANCE_ETERNAL?1:2))?"On":"Off",sizeof(value));break;
+        case F35_CONTROL:Ps_Copy(value,Tb_TagOptionValue("tag_fusion_control",0)?"Alternate control":"Requester + hold R3 to ask",sizeof(value));break;
+        case F35_POTARA_SOURCE:{
+            static char *values[]={"Requester","Fusion Custom 1","Fusion Custom 2","Fusion Custom 3"};
+            Ps_Copy(value,values[Tb_TagFusionPotaraSource()],sizeof(value));break;
+        }
+        case F35_HANDOFF_COOLDOWN:{
+            static const char *values[]={"1/8","1/4","1/3","1/2","3/4","1 (full duration)"};
+            Ps_Copy(value,(char*)values[TtHandoff_Index(Tb_TagFusionRule(),Port_TagNetwork()!=0)],sizeof(value));
+            break;
+        }
+        case F35_PREP_ON:Ps_Copy(value,Tb_TagOptionValue("tag_fusion_prep_enabled",0)?"Enabled":"Disabled",sizeof(value));break;
+        case F35_RADIUS:snprintf(value,sizeof(value),"%d",Tb_TagOptionValue("tag_fusion_radius",40));break;
+        case F35_POTARA_PREP:
+            time=Tb_TagOptionValue("tag_potara_prep",0);
+            snprintf(value,sizeof(value),"%d s",time>=1?time:Tb_TagOptionValue("tag_fusion_prep",4));break;
+        case F35_PREP:snprintf(value,sizeof(value),"%d s",Tb_TagOptionValue("tag_fusion_prep",4));break;
+        default:
+            time=Tb_TagFusionTime(row);
+            if((row==F35_DANCE_TIME&&(Tb_TagEternalFlags()&1))||(row==F35_POT_TIME&&(Tb_TagEternalFlags()&2))){
+                Ps_Copy(value,"--",sizeof(value));break;
+            }
+            if(sTagFusionTimeEdit&&row==sTagFusionRow)
+                snprintf(value,sizeof(value),sTagFusionTimeField?"%02d:[%02d]":"[%02d]:%02d",time/60,time%60);
+            else snprintf(value,sizeof(value),"%02d:%02d",time/60,time%60);
+            break;
+        }
+        Tb_TagOptionText(row-first,row==sTagFusionRow,sTagFusionLabels[row],value);
+    }
+    {
+        f32 x=Tb_TagDetailRight()-6,y=Tb_TagOptionsY(0),end=Tb_TagOptionsY(F35_VISIBLE-1)+22;
+        s32 rows=Tb_TagFusionRows();
+        f32 top=y+(end-y)*first/rows,bottom=y+(end-y)*(first+F35_VISIBLE)/rows;
+        u32 track=Ps_Rgba(11,32,46,0x68),thumb=Ps_Rgba(254,207,86,0x80);
+        Ps_Rect(x,y,x+3,end,track,track);Ps_Rect(x,top,x+3,bottom,thumb,thumb);
+    }
 }
 static void Tb_DrawTagSettingsText(void){
     s32 i;
@@ -3223,7 +3565,6 @@ static void Tb_DrawTagSettingsText(void){
         case TAG_OPT_TARGET:sprintf(value,"%d",PortSpectator_Target()+1);break;
         case TAG_OPT_SPEED:sprintf(value,"%d%%",PortSpectator_Speed());break;
         case TAG_OPT_ZOOM:sprintf(value,"%d%%",PortSpectator_Zoom());break;
-        case TAG_OPT_LOCKON:{static char *methods[]={"L3","L3 / Right stick","L3 / D-pad"};Ps_Copy(value,methods[PortInput_TagTargetMethod(0,-1)],48);break;}
         case TAG_OPT_JOINT:Ps_Copy(value,Tb_TagOptionValue("tag_off_joint",1)?"Enabled":"Disabled",48);break;
         default:break;
         }
@@ -3248,7 +3589,7 @@ static void Tb_TagSharedUpdate(s32 live){
     case 0:sTagBattleRuleRow=0;sTagBattleRuleReturn=sTagConfigRoom?TB_TAG_ROOM:TB_TAG;Tb_SetMode(TB_TAG_BATTLE_RULES);break;
     case 2:sTagHealthRow=sTagHealthSlot=sTagFighterPage=0;Tb_TagHealthSettings(0);Tb_SetMode(TB_TAG_HEALTH);break;
     case 3:sTagRecoveryRow=0;Tb_SetMode(TB_TAG_RECOVERY);break;
-    case 5:sTagFusionRow=0;Tb_SetMode(TB_TAG_FUSION);break;
+    case 5:sTagFusionRow=sTagFusionTimeEdit=0;Tb_SetMode(TB_TAG_FUSION);break;
     case 6:sTagSettingsRow=0;Tb_SetMode(TB_TAG_OPTIONS);break;
     }
     Snd_PlaySe(1,1);
@@ -3592,9 +3933,13 @@ static void Tb_DrawName(void) {
     static char line[40];
 
     Ps_Panel(TBO_KIT_WINDOW, 64.0f, 62.0f, 448.0f, 340.0f, 0x80);
-    Ps_Text(84.0f, 70.0f, "TYPE YOUR NAME", 0.6f, 0.0f, 2);
+    Ps_Text(84.0f, 70.0f, sTb->loginField == 2 ? "Type your password" : "TYPE YOUR NAME", 0.6f, 0.0f, 2);
     Ps_Pill(TBO_KIT_BAR, 84.0f, 94.0f, 428.0f, 124.0f, 0x80);
-    Ps_Copy(line, sTb->typed, 40);
+    if (sTb->loginField == 2) {
+        const s32 count = sTb->typedLen > 32 ? 32 : sTb->typedLen;
+        memset(line, '*', count);
+        line[count] = 0;
+    } else Ps_Copy(line, sTb->typed, 40);
     Ps_Cat(line, (sTb->frames / 16) & 1 ? "_" : " ", 40);
     Ps_TextRaw(100.0f, 97.0f, line, 0.86f, 310.0f, 1);
     Tb_Keypad(94.0f, 134.0f, NAME_ROWS, sTbNameKeys[sTb->lower], sTbNameBtn, 4, 34.0f);
@@ -3946,7 +4291,7 @@ static void Tb_LobbyOpen(void) {
     sTb->lbHostT = 0;
     sTb->lbSeenState = sTbLv.state;
     sTb->lbTourSeen = sTbLv.tourGen;
-    sTb->lbCol = 0;
+    sTb->lbCol = 1;
     sTb->lbPlace = 0;
     sTb->lbRight = LB_BTN;
     sTb->lbPicked = -1;
@@ -4512,8 +4857,9 @@ static void Tb_LobbyUpdate(s32 live) {
                                                 public address, which this game does not know) */
         Snd_PlaySe(1, 1);
         Tb_Note("COPIED: PASTE THE ADDRESS TO THE OTHERS");
-    } else if ((pad->gamePressed & PADG_START) && v->owner && sTb->lbPicked < 0) {
-        Tb_LobbyStart();
+    } else if ((pad->gamePressed & PADG_START) && sTb->lbPicked < 0) {
+        if (v->owner) Tb_LobbyStart();
+        else if (!v->mode && v->me >= 0 && v->me < 2 && !v->phase) Tb_LobbyAction(LB_ACT_READY);
     } else if (pad->gamePressed & PADG_TRIANGLE) {
         if (sTb->lbPicked >= 0) {
             Snd_PlaySe(1, 2);
@@ -5650,7 +5996,8 @@ static char *Tb_Help(void) {
         if (sTagHealthRow == TAG_HP_APPLY) return "Copy this fighter's health settings to the active slots on the same team.";
         return "Choose a fighter slot to edit. Each slot has its own health settings.";
     case TB_TAG_FUSION:
-        return "Use R3 + direction near a compatible ally; R3 accepts. Control is random and both players help in clashes. The spectator follows only the fusion. L3 + R3 separates temporary fusions; the timer also ends them.";
+        if(sTagFusionTimeEdit)return "Left/Right selects minutes or seconds. Up/Down changes the selected value. X or Triangle finishes editing.";
+        return "Modern: tap R3 for Transformations or hold R3 for Fusions. Press R3 again to close. Press a D-pad direction to select, then press it again to confirm. Circle closes the wheel. Hold L3 + R3 to request separation. Once accepted, it starts automatically at the required whole Blast Stocks. Choose Accept or Decline with D-pad Left/Right and confirm with R3. Preparation ON: approach your partner and stay still. An interruption resets the countdown. OFF: fuse after acceptance. Requester control or timed alternation follows these settings.";
     case TB_TAG_RECOVERY:
         if(sTagRecoveryRow==TAG_REC_TEAM1||sTagRecoveryRow==TAG_REC_TEAM2)
             return "Enable revival independently for each team. A fully defeated team cannot revive itself.";
@@ -5725,7 +6072,7 @@ static char *Tb_Help(void) {
 }
 
 /* Each page's title (by TB_ mode), as its heading shows it and the screen reader says it. */
-static char *sTbTitle[] = {"Tenkaichi Budokai Online","New Lobby","Join","Searching","Profile","Profile","Quick Match","Train While Waiting","Tenkaichi Budokai Online","Tag Team","Tag Team Room","Lobby","Join by Address","Tournament","Ranked","Tag Team Settings", [TB_TAG_HEALTH] = "Fighter settings", [TB_TAG_RECOVERY] = "Recovery settings", [TB_TAG_FUSION] = "Cooperative fusion", [TB_TAG_BATTLE_RULES] = "Battle rules", [TB_TAG_SHARED] = "Tag Team Settings", [TB_TRAINING] = "Training", [TB_TUTORIAL] = "Tag Team Tutorial", [TB_OPEN_ROOMS] = "Public Rooms", [TB_ROOM_PRIVACY] = "Room Access", [TB_ROOM_MENU] = "Public Rooms", [TB_DIOS_TUBE] = "Dios Tube"};
+static char *sTbTitle[] = {"Tenkaichi Budokai Online","New Lobby","Join","Searching","Profile","Profile","Quick Match","Train While Waiting","Tenkaichi Budokai Online","Tag Team","Tag Team Room","Lobby","Join by Address","Tournament","Ranked","Tag Team Settings", [TB_TAG_HEALTH] = "Fighter settings", [TB_TAG_RECOVERY] = "Recovery settings", [TB_TAG_FUSION] = "Cooperative fusion", [TB_TAG_BATTLE_RULES] = "Battle rules", [TB_TAG_SHARED] = "Tag Team Settings", [TB_TRAINING] = "Training", [TB_TUTORIAL] = "Tag Team Tutorial", [TB_OPEN_ROOMS] = "Public Rooms", [TB_ROOM_PRIVACY] = "Room Access", [TB_ROOM_MENU] = "Public Rooms", [TB_DIOS_TUBE] = "Dios Tube", [TB_ONLINE_RULES] = "Online Game Rules", [TB_BANNED] = "Online Access Suspended"};
 
 /* ---- the screen reader (port/src/gs/a11y.c; silent unless the player has it on). The game's own screens are read
    from their state by port/src/a11y_game.c; these pages say what they show themselves: the page's title as it opens,
@@ -5789,7 +6136,7 @@ static void Tb_Speak(void) {
         }
         break;
     case TB_RANKED:
-        Ps_Copy(focus, sTbRankedActions[sTb->rankedPage ? sTb->rankedPage : sTb->rankedCur], 160);
+        Ps_Copy(focus, sTb->rankedPage == 3 ? "Choose your Ranked fighter" : sTbRankedActions[sTb->rankedPage ? sTb->rankedPage : sTb->rankedCur], 160);
         break;
     case TB_TRAINING:
         Ps_Copy(focus,sPracticeActions[sPracticeRow],160);break;
@@ -5885,7 +6232,8 @@ static void Tb_Speak(void) {
         static char line[224];
 
         mode = sTb->mode;
-        Ps_Copy(line, sTbTitle[mode], 224);
+        const char *title = (u32)mode < sizeof(sTbTitle) / sizeof(sTbTitle[0]) ? sTbTitle[mode] : NULL;
+        Ps_Copy(line, title ? title : sTbTitle[TB_HUB], sizeof(line));
         Ps_Cat(line, ". ", 224);
         Ps_Cat(line, focus, 224);
         PortA11y_Say(line, TB_SAY_INTERRUPT);
@@ -6200,9 +6548,9 @@ static void Tb_Draw(void) {
     case TB_TAG_HEALTH:
         Tb_TagOptionsPlate(sTagHealthRow,sTagFighterPage?TAG_COMBAT_ROWS:TAG_HP_ROWS); break;
     case TB_TAG_FUSION:
-        Tb_TagOptionsPlate(sTagFusionRow,2);break;
+        Tb_TagOptionsPlate(sTagFusionRow-Tb_TagFusionFirst(),F35_VISIBLE);break;
     case TB_TAG_RECOVERY:
-        Tb_TagOptionsPlate(sTagRecoveryRow,TAG_REC_ROWS);break;
+        Tb_TagOptionsPlate(sTagRecoveryRow-Tb_TagRecoveryFirst(),TAG_REC_VISIBLE);break;
     case TB_TAG_BATTLE_RULES:
         Tb_TagOptionsPlate(sTagBattleRuleRow, Tb_TagBattleRuleCount()); break;
     case TB_TAG_ROOM:
@@ -6485,6 +6833,7 @@ s32 PortTbo_Run(void) {
     sTb->hubCur = HUB_CREATE;
     sTb->hubY = Tb_HubRowY(HUB_CREATE);
     Tb_LoadChoices();
+    if(sTagHomeEntry)sTb->time=Tb_TagSetting("tag_team_time",sTb->time,0,4);
     sTb->tagDelay=0;sTb->tagPreset=(sTb->tagLeft==2&&sTb->tagRight==2)?0:(sTb->tagLeft==5&&sTb->tagRight==5)?1:3;
     if(sTagHomeEntry) {
         extern void Port_TagMenuMovieBegin(void);
@@ -6513,9 +6862,7 @@ s32 PortTbo_Run(void) {
         Port_NetNameGet();
         if (!sTagHomeEntry && !fromDiosViewer && !Port_LobbyWantsScreen() && !Port_LobbyInBackground() &&
             (getenv("BT4_RENDER_TEST") == NULL || getenv("BT4_TBO_LOGIN_PREVIEW"))) {
-            Bt4OnlineLogin_Cancel();
-            sTb->loginOpen = 1;
-            sTb->loginRow = 1;
+            Tb_OpenLogin(TB_HUB);
         } else if (!sTagHomeEntry && !getenv("BT4_RENDER_TEST")) Port_OnlineNicknameBegin();
     }
     gPortTboSpar = 0;
@@ -6530,13 +6877,14 @@ s32 PortTbo_Run(void) {
         sTb->waitBack = TB_HUB;
         Tb_SetMode(TB_WAIT);
     }
-    Port_EscQuit(0);
+    Tb_EscQuit(0);
     Tb_WinInit();
     if(!sTagHomeEntry&&gMenuArc5){
         extern void Port_CacheFighterNames(void *,void *);
         void *roster=Sprite_Unpack(MPACK_AT(gMenuArc5,2),NULL,NULL);
         if(roster){
             Port_CacheFighterNames(MPACK_AT(roster,43),MPACK_AT(roster,44));
+            Tb_RankedLoadRoster(MPACK_AT(roster,42));
             Heap_Free(roster);
             if(getenv("BT4_RENDER_TEST")&&getenv("BT4_PROFILE_ROSTER_AUDIT")){
                 extern int Port_CachedFighterName(int,char *,int);
@@ -6555,7 +6903,12 @@ s32 PortTbo_Run(void) {
         }
         else if (!strncmp(which,"ranked",6) && getenv("BT4_RENDER_TEST")) {
             sTb->rankedCur=0;
-            sTb->rankedPage=!strcmp(which,"ranked-top")?1:!strcmp(which,"ranked-rules")?2:0;
+            sTb->rankedPage=!strcmp(which,"ranked-top")?1:!strcmp(which,"ranked-rules")?2:
+                !strcmp(which,"ranked-pick") && sRankedRosterCount ? 3 : 0;
+            if (sTb->rankedPage==3) {
+                sRankedPick=0;
+                sRankedQueueFighter=sRankedRoster[0];
+            }
             Tb_SetMode(TB_RANKED);
         }
         else if (which[0] == 't') Tb_SetMode(TB_TAG);
@@ -6574,6 +6927,9 @@ s32 PortTbo_Run(void) {
         for(i=0;code[i]&&i<CODE_LEN;++i)sTb->code[i]=code[i];
         sTb->code[i]=0;sTb->codeLen=i;
     }
+    /* Isolated room-profile fixture: ordinary Tag startup does not consume
+     * the general-versus BT3_NET_NAME restart option. Use the real profile setter. */
+    if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_TEST_NAME"))Port_NetNameSet(getenv("BT4_TAG_TEST_NAME"));
     if (!returnedTest && getenv("BT4_TAG_CREATE_TEST") && !getenv("BT4_TAG_VIDEO_TEST")) {
         sTb->tagCPU=1; sTb->tagCur=6;sTb->tagSetup=1;
         sTb->tagSize=getenv("BT4_TAG_TEST_SIZE")?atoi(getenv("BT4_TAG_TEST_SIZE")):5;
@@ -6582,7 +6938,7 @@ s32 PortTbo_Run(void) {
         sTb->tagDifficulty=getenv("BT4_TAG_TEST_DIFFICULTY")?atoi(getenv("BT4_TAG_TEST_DIFFICULTY")):2;
         Tb_SetMode(TB_TAG);
     }
-    if (getenv("BT4_TAG_DRAFT_TEST") != NULL && !getenv("BT4_TAG_CREATE_TEST") && !getenv("BT4_TAG_VIDEO_TEST") && !getenv("BT4_TAG_JOIN_UI_TEST")) {
+    if (getenv("BT4_TAG_DRAFT_TEST") != NULL && !getenv("BT4_NATIVE_TAG_OFFLINE_TEST") && !getenv("BT4_TAG_CREATE_TEST") && !getenv("BT4_TAG_VIDEO_TEST") && !getenv("BT4_TAG_JOIN_UI_TEST")) {
         Port_TagCPUOptions(getenv("BT4_TAG_CPU_TEST") != NULL, getenv("BT4_TAG_TEST_DIFFICULTY")?atoi(getenv("BT4_TAG_TEST_DIFFICULTY")):2);
         if (Port_TagConnect(getenv("BT4_TAG_SERVER"))) {
             const char *size = getenv("BT4_TAG_TEST_SIZE");
@@ -6624,13 +6980,18 @@ s32 PortTbo_Run(void) {
         Job_Run();
         Gfx_BeginFrame();
         Pad_Update();
-        if (Port_EscTake() && !sTb->typing) {
+        if (Tb_EscTake() && !sTb->typing) {
             gPad[0].gamePressed |= PADG_TRIANGLE;
         }
         Snd_Update();
         ColorFade_Update();
         if(!Tb_TagPrivate()&&!getenv("BT4_RENDER_TEST"))Port_OnlinePresence(1);
         live = !sTb->leaving && ColorFade_IsInDone();
+        if(getenv("BT4_RENDER_TEST")&&getenv("BT4_NATIVE_TAG_OFFLINE_TEST")&&(sTb->frames==30||sTb->frames==90)){
+            fprintf(stderr,"hp37 menu probe frames=%d live=%d mode=%d section=%d left=%d right=%d time=%d cpu=%d private=%d\n",sTb->frames,live,sTb->mode,sTb->tagSection,sTb->tagLeft,sTb->tagRight,sTb->time,sTb->tagDifficulty,Tb_TagPrivate());
+            extern void Port_TagUiCapture(int);Port_TagUiCapture(70+sTb->frames/30);
+        }
+
         if(sTagHomeEntry&&getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_MENU_CAPTURE")&&live){
             const char *action=getenv("BT4_TAG_HOME_ACTION");
             s32 section=action?atoi(action):0;
@@ -6698,6 +7059,7 @@ s32 PortTbo_Run(void) {
             fprintf(stderr,"tag typography preview: page=%d menu-ready=1\n",sTb->mode);
         }
         if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_OFFLINE_TEST")&&Tb_TagOffline()&&live){
+            if(getenv("BT4_TAG_SPLIT_HUD_CAPTURE"))sTagOfflineMode=4;
             gPad[0].gamePressed=PADG_START;
         }
         if (getenv("BT4_TAG_CREATE_TEST") && (sTb->mode==TB_TAG||sTb->mode==TB_ROOM_PRIVACY) && live) {
@@ -6735,6 +7097,25 @@ s32 PortTbo_Run(void) {
         if(sTagHomeEntry&&live&&sTb->mode==TB_TAG_HEALTH&&sTb->frames>=65&&!sTagFighterPage&&
             getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_MENU_CAPTURE")&&getenv("BT4_TAG_CAPTURE_COMBAT"))
             gPad[0].gamePressed=PADG_SQUARE;
+        if (live && getenv("BT4_RENDER_TEST") && getenv("BT4_ONLINE_RULES_AUDIT")) {
+            static s32 step, tick;
+            if (step == 0) {
+                Tb_SetMode(TB_HUB);
+                sTb->hubCur = HUB_ONLINE_RULES;
+                sTb->loginOpen = 0;
+                gPad[0].gamePressed = PADG_CROSS;
+                step = 1;
+            } else if (step == 1 && sTb->mode == TB_ONLINE_RULES) {
+                if (++tick % 10 == 0) gPad[0].gameRepeat = PADG_DOWN;
+                if (tick == ONLINE_RULE_COUNT * 20 + 15) {
+                    gPad[0].gamePressed = PADG_TRIANGLE;
+                    step = 2;
+                }
+            } else if (step == 2 && sTb->mode == TB_HUB) {
+                fprintf(stderr, "Online Rules audit: opened, paged and returned\n");
+                exit(0);
+            }
+        }
         Ps_PromptsClear();
         Port_LobbyView(&sTbLv);
         const s32 diosSmoke=getenv("BT4_RENDER_TEST")&&getenv("BT4_DIOS_TUBE_NATIVE_SMOKE")&&sTb->mode==TB_DIOS_TUBE;
@@ -6920,8 +7301,9 @@ s32 PortTbo_Run(void) {
     }
     PortTbo_CommunityBounds(0, 0, 0, 0, 0);
     sceGsSyncPath(0, 0);
-    Port_EscQuit(1);
+    Tb_EscQuit(1);
     Port_TextMode(0);
+    Tb_RankedClosePreview();
     Tb_WinTerm();
     Port_UiProfileHeader(NULL,0,0,0,0,0);
     if(!Tb_TagPrivate()&&!getenv("BT4_RENDER_TEST"))Port_OnlinePresence(0);
@@ -7030,5 +7412,28 @@ void PortTbo_SpecDraw(s32 vsyncs) {
     Ps_SetShift(0.0f);
     Ps_Align(0);
     Tb_SpecLine();
+}
+#endif
+
+#ifdef PORT
+static TboScreen sHp35Context;
+static s32 sHp35Open;
+s32 PortHealth35_Editor(s32 mode,s32 left,s32 right,s32 action){
+    TboScreen *saved=sTb; s32 done=0,entry=sTagHomeEntry;
+    if(action==0){
+        if(mode<0||mode>2||left<1||left>5||right<1||right>5)return 0;
+        memset(&sHp35Context,0,sizeof(sHp35Context));sHp35Context.mode=TB_TAG_HEALTH;
+        sHp35Context.tagLeft=left;sHp35Context.tagRight=right;
+        sHp35Editor=mode;sTagHealthSlot=sTagHealthRow=sTagFighterPage=0;sTagHealthStep=3;
+        sTagConfigRoom=0;sTagDetailReturn=TB_CREATE;sTb=&sHp35Context;Tb_TagHealthSettings(0);sHp35Open=1;
+    }else if(sHp35Open){
+        sTb=&sHp35Context;sTagHomeEntry=0;
+        if(action==1){Tb_TagHealthUpdate(1);done=sTb->mode!=TB_TAG_HEALTH;if(done)sHp35Open=0;}
+        if(action==2){Ps_PageSet();Ps_SetShift(0);Ps_Align(0);
+            Ps_Panel(TBO_KIT_WINDOW,Ps_Left()+12,48,500-Ps_Left(),317,0x80);
+            Ps_Text(Ps_Left()+32,56,"HP Editing",.7f,300,2);Tb_DrawTagHealthText();}
+        if(action==3){Tb_TagHealthSettings(1);Port_SettingsWrite();sHp35Open=0;sHp35Editor=-1;}
+    }
+    sTb=saved;sTagHomeEntry=entry;return done;
 }
 #endif

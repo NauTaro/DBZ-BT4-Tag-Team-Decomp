@@ -94,14 +94,15 @@ static void picture(ImDrawList *dl, SDL_GPUTexture *tex, ImVec2 a, ImVec2 b, flo
 static float sTextL, sTextR;
 
 static void text(ImDrawList *dl, ImFont *font, const ModsCmd &c, float k, float ox, ImVec2 a) {
-    if (c.at + c.n > sDraw.chars) {
+    if (font == nullptr || c.n == 0 || c.at > sDraw.chars || c.n > sDraw.chars - c.at) {
         return;
     }
     const char *s = sDraw.text + c.at, *e = s + c.n;
     float size = c.f[2] * k;
+    if (!isfinite(size) || size < 1.0f) return;
     ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.0f, s, e);
     if (c.f[6] > 0.0f && ts.x > c.f[6] * k && ts.x > 0.0f) { // fit: smaller, to the width given
-        size *= c.f[6] * k / ts.x;
+        size = fmaxf(1.0f, size * (c.f[6] * k / ts.x));
         ts = font->CalcTextSizeA(size, FLT_MAX, 0.0f, s, e);
     }
     if (c.flags & MODS_F_AFTER) {

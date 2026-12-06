@@ -905,6 +905,29 @@ s32 BtlStage_GetStartPlace(s32 side, Vec4 *pos, Vec4 *rot, s32 alt) {
     return zone;
 }
 
+#ifdef PORT
+s32 BtlStage_NearSpawn(const Vec4 *position, f32 radius) {
+    s32 side;
+    if (!BtlStage_IsReady() || gBtlStage->data->starts == NULL) return 0;
+    for (side = 0; side < 2; ++side) {
+        const StgPlace *start = &gBtlStage->data->starts[side];
+        const f32 dx = position->x - start->pos.x, dz = position->z - start->pos.z;
+        if (dx * dx + dz * dz <= radius * radius) return 1;
+    }
+    return 0;
+}
+
+s32 BtlStage_NextGroundZone(const Vec4 *position, s32 previous) {
+    for (s32 i = previous + 1; (u32)i < gBtlStage->zoneCount; ++i) {
+        const StgZone *zone = &gBtlStage->zones[i];
+        if (__builtin_fabsf(position->x - zone->center.x) <= zone->half.x + 4.0f &&
+            __builtin_fabsf(position->z - zone->center.z) <= zone->half.z + 4.0f)
+            return i;
+    }
+    return -1;
+}
+#endif
+
 /* The stage's third placement (StgDataA +0x3C, first entry), dropped onto the ground like a start placement;
  * returns its zone. The fighter uses it for the placement requests 0xF4 / 0xF6 / 0xF7. */
 s32 BtlStage_GetPlace(Vec4 *pos, Vec4 *rot) {

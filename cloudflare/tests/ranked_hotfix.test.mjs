@@ -71,3 +71,43 @@ test('a third queued opponent can play while a just-finished pairing is cooling 
  const m=f.c.one('SELECT * FROM ranked_matches WHERE id<>?',old.id);
  assert.ok([m.a,m.b].includes(c));
 });
+test('confirmed Ranked results credit the base fighter once and a defeat deducts mastery',()=>{
+ const f=fixture(),a=f.user('Alpha'),b=f.user('Beta'),m=f.pair(a,b);
+ const result={match:m.id,outcome:m.a===a?0:1,digest:'f'.repeat(64),char_a:59,char_b:122};
+ f.call(m.a,'ranked_report',result);
+ assert.equal(f.call(a,'ranked_top',{fighter:3}).entries.length,0);
+ f.call(m.b,'ranked_report',result);
+ assert.equal(f.call(m.b,'ranked_report',result).state,'already_applied');
+ const top=f.call(a,'ranked_top',{fighter:122});
+ assert.equal(top.base,3);
+ assert.deepEqual(top.entries.map(({name,rating,wins,losses})=>[name,rating,wins,losses]),[
+  ['Alpha',1016,1,0],['Beta',984,0,1]
+ ]);
+ const alpha=f.call(a,'ranked_status',{}).fighter_mastery;
+ const beta=f.call(b,'ranked_status',{}).fighter_mastery;
+ assert.deepEqual([alpha[3],alpha[59],alpha[122]],[1016,1016,1016]);
+ assert.deepEqual([beta[3],beta[59],beta[122]],[984,984,984]);
+ assert.equal(alpha[102],undefined);
+ assert.deepEqual(f.call(f.user('Charlie'),'ranked_status',{}).fighter_mastery,{});
+});
+test('disputed fighter selections leave mastery untouched while the global match still settles',()=>{
+ const f=fixture(),a=f.user('Alpha'),b=f.user('Beta'),m=f.pair(a,b);
+ const result={match:m.id,outcome:0,digest:'a'.repeat(64),char_a:59,char_b:122};
+ f.call(m.a,'ranked_report',result);
+ assert.equal(f.call(m.b,'ranked_report',{...result,char_a:0}).state,'applied');
+ assert.equal(f.call(a,'ranked_top',{fighter:3}).entries.length,0);
+});
+test('both clients receive the same queued fighters and that match uses Elo',()=>{
+ const f=fixture(),a=f.user('Alpha'),b=f.user('Beta');
+ f.call(a,'ranked_queue',{...profile,fighter:59});
+ const room=f.call(b,'ranked_queue',{...profile,fighter:102});
+ assert.ok(room.generation);
+ const m=f.c.one('SELECT * FROM ranked_matches WHERE id=?',room.generation);
+ const expected=m.a===a?[59,102]:[102,59];
+ assert.deepEqual(room.ranked_picks,expected);
+ assert.deepEqual(f.call(a,'ranked_queue',{...profile,fighter:59}).ranked_picks,expected);
+ for(const u of [a,b])f.call(u,'ranked_heartbeat',{match:m.id});
+ f.finish(m,a);
+ assert.equal(f.call(a,'ranked_heartbeat',{match:m.id}).delta,16);
+ assert.equal(f.call(b,'ranked_heartbeat',{match:m.id}).delta,-16);
+});

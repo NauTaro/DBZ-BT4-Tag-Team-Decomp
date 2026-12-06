@@ -1,6 +1,9 @@
 #include "../include/tag_team_wire.h"
 #include <string.h>
 
+_Static_assert(28 + 4 * TT_OPTION_WORDS + TT_MAX_PLAYERS * 16 <= TT_WIRE_BYTES,
+               "Tag Team options snapshot exceeds its packet");
+
 void Ttw_PutOptions(unsigned char *p,const TtOptions *o){
     int i,words=o->version==TT_OPTION_COMBAT_VERSION?TT_OPTION_WORDS:TT_OPTION_LEGACY_WORDS;Ttw_Write(p,o->version);for(i=0;i<words;++i)Ttw_Write(p+4+i*4,(uint32_t)o->value[i]);
 }
@@ -13,16 +16,77 @@ int Ttw_GetOptions(const unsigned char *p,TtOptions *o){
 void Ttw_OptionsSnapshot(unsigned char *p,const TtRoom *r){
     int i,j;Ttw_Request(p,TTW_OPTIONS_STATE,r->epoch);Ttw_Write(p+12,r->options_hash);Ttw_Write(p+16,r->revision);
     Ttw_PutOptions(p+24,&r->options);
-    for(i=0;i<10;++i)for(j=0;j<8;++j){unsigned v=r->players[i].items[j];int at=(r->options.version==TT_OPTION_COMBAT_VERSION?320:280)+i*16+j*2;p[at]=(unsigned char)v;p[at+1]=(unsigned char)(v>>8);}
+    for(i=0;i<10;++i)for(j=0;j<8;++j){unsigned v=r->players[i].items[j];int at=(28+4*(r->options.version==TT_OPTION_COMBAT_VERSION?TT_OPTION_WORDS:TT_OPTION_LEGACY_WORDS))+i*16+j*2;p[at]=(unsigned char)v;p[at+1]=(unsigned char)(v>>8);}
 }
 int Ttw_ApplyOptions(const unsigned char *p,TtRoom *r){
     TtRoom next=*r;int i,j;
     if(Ttw_Read(p)!=TT_PROTOCOL||Ttw_Read(p+4)!=TTW_OPTIONS_STATE||Ttw_Read(p+8)!=r->epoch||Ttw_Read(p+12)!=r->options_hash||Ttw_Read(p+16)!=r->revision)return 0;
     if(!Ttw_GetOptions(p+24,&next.options))return 0;
-    for(i=0;i<10;++i)for(j=0;j<8;++j){int at=(next.options.version==TT_OPTION_COMBAT_VERSION?320:280)+i*16+j*2;unsigned v=p[at]|(unsigned)p[at+1]<<8;
+    for(i=0;i<10;++i)for(j=0;j<8;++j){int at=(28+4*(next.options.version==TT_OPTION_COMBAT_VERSION?TT_OPTION_WORDS:TT_OPTION_LEGACY_WORDS))+i*16+j*2;unsigned v=p[at]|(unsigned)p[at+1]<<8;
         if(v>350||(!next.options.value[TT_OPT_PRESETS]&&v))return 0;next.players[i].items[j]=(uint16_t)v;}
     if(Tt_OptionsHash(&next)!=r->options_hash)return 0;
     *r=next;return 1;
+}
+
+static unsigned fusion_packet_words(unsigned part) {
+    if (part >= TT_FUSION_PACKET_COUNT) return 0;
+    unsigned remaining = TT_FUSION_FIGHTERS - part * TT_FUSION_FIGHTERS_PER_PACKET;
+    unsigned count = remaining < TT_FUSION_FIGHTERS_PER_PACKET ?
+        remaining : TT_FUSION_FIGHTERS_PER_PACKET;
+    return count * TT_FUSION_ITEMS_PER_FIGHTER;
+}
+
+void Ttw_FusionItemsPacket(unsigned char *packet, uint32_t epoch, unsigned part,
+                           const TtFusionItems items) {
+    Ttw_Request(packet, TTW_FUSION_ITEMS, epoch);
+    Ttw_Write(packet + 12, part);
+    unsigned words = fusion_packet_words(part);
+    if (!words) return;
+    unsigned first = part * TT_FUSION_FIGHTERS_PER_PACKET;
+    for (unsigned i = 0; i < words; ++i) {
+        uint16_t value = items[first + i / 8][i % 8];
+        packet[16 + 2 * i] = (unsigned char)value;
+        packet[17 + 2 * i] = (unsigned char)(value >> 8);
+    }
+}
+
+int Ttw_ReadFusionItemsPacket(const unsigned char *packet, uint32_t epoch,
+                              unsigned expected_part, TtFusionItems items) {
+    unsigned words = fusion_packet_words(expected_part);
+    if (!words || Ttw_Read(packet) != TT_PROTOCOL ||
+        Ttw_Read(packet + 4) != TTW_FUSION_ITEMS || Ttw_Read(packet + 8) != epoch ||
+        Ttw_Read(packet + 12) != expected_part) return 0;
+    for (unsigned i = 0; i < words; ++i)
+        if ((packet[16 + 2 * i] | (unsigned)packet[17 + 2 * i] << 8) > 350) return 0;
+    unsigned first = expected_part * TT_FUSION_FIGHTERS_PER_PACKET;
+    for (unsigned i = 0; i < words; ++i)
+        items[first + i / 8][i % 8] = packet[16 + 2 * i] | (uint16_t)packet[17 + 2 * i] << 8;
+    return 1;
+}
+
+int Ttw_AcceptFusionItems(TtRoom *room, TtFusionItems items, unsigned *parts,
+                          uint32_t sender, const unsigned char *packet) {
+    if (sender != room->host || !sender) return TT_NOT_OWNER;
+    if (Ttw_Read(packet + 8) != room->epoch) return TT_STALE;
+    if (room->phase != TT_SELECT) return TT_BAD_PHASE;
+    if (!room->options.value[TT_OPT_FUSION_POTARA_SOURCE]) return TT_BAD_CHOICE;
+    unsigned part = Ttw_Read(packet + 12);
+    if (part != 0 && part != *parts) return TT_NOT_READY;
+    if (!Ttw_ReadFusionItemsPacket(packet, room->epoch, part, items)) return TT_BAD_CHOICE;
+    *parts = part + 1;
+    room->fusion_items_digest = 0;
+    if (*parts == TT_FUSION_PACKET_COUNT) {
+        uint64_t hash = 0xcbf29ce484222325ULL;
+        for (unsigned fighter = 0; fighter < TT_FUSION_FIGHTERS; ++fighter) {
+            for (unsigned i = 0; i < TT_FUSION_ITEMS_PER_FIGHTER; ++i) {
+                uint16_t value = items[fighter][i];
+                hash = (hash ^ (value & 255)) * 0x100000001b3ULL;
+                hash = (hash ^ (value >> 8)) * 0x100000001b3ULL;
+            }
+        }
+        room->fusion_items_digest = hash ? hash : 1;
+    }
+    return TT_OK;
 }
 
 uint32_t Ttw_Read(const unsigned char *p) {

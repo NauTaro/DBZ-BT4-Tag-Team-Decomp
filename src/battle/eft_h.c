@@ -314,6 +314,24 @@ void EftShot_CreateSlotTask(s32 chr, s32 slot) {
     }
 }
 
+/* Rebuild just the requested group using the fighter's current move resources. */
+s32 EftShot_RebindSlot(s32 actor, s32 slot) {
+    EftHSlot *s = EftShot_GetSlot(actor, slot);
+    if (s == NULL || gEftShot->chars[actor].list == NULL)
+        return 0;
+    extern s32 EftShot_InitSlot(s32, s32, void *);
+    extern void EftShot_SetCharPool(s32), BtlPool_SetCurrent(s32);
+    const s32 previousPool = BtlPool_GetCurrent();
+    EftShot_SetCharPool(actor);
+    if (s->task != NULL)
+        BtlTask_Kill(s->task);
+    void *pack = (void *)(u32)BtlCharApi_GetPlayerObjUnk9C(actor, slot);
+    if (EftShot_InitSlot(actor, slot, pack))
+        EftShot_CreateSlotTask(actor, slot);
+    BtlPool_SetCurrent(previousPool);
+    return s->task != NULL;
+}
+
 /* Starts the effect of a technique: stores the request in the slot, overrides the life and shot parameters
    with the request's and adds an instance task under the slot's group task. */
 void EftShot_Start(EftHStartArg *arg) {

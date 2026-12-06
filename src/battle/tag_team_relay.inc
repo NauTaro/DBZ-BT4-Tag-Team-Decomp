@@ -16,7 +16,13 @@ static void TagRelay_Clear(s32 victim){
     sTagRelay[victim].last=sTagRelay[victim].partner=-1;
     sTagRelay[victim].hitTick=-1;
 }
+/* Solo air follow-up. Each step belongs to the same locked opponent. */
+enum { AIR_CONTACT=1,AIR_REQUESTED,AIR_CHASE,AIR_PUNCH,AIR_BUFFERED };
+typedef struct TagAirCombo { s32 phase,target,ticks,punch,source,assault; } TagAirCombo;
+static TagAirCombo sTagAirCombo[10];
+
 static void TagRelay_Reset(void){
+    memset(sTagAirCombo,0,sizeof(sTagAirCombo));
     sTagRelayTick=0;
     for(s32 i=0;i<10;++i){TagRelay_Clear(i);sTagRelayAction[i]=-1;sTagRelayPress[i]=0;sTagRelayTravel[i]=0;sTagRelayTarget[i]=-1;sTagRelaySeen[i]=-1;sTagRelayStrike[i]=-1;}
 }
@@ -29,6 +35,105 @@ s32 TagRelay_Engaged(s32 actor){
     for(s32 t=0;t<TagBattle_Count();++t)if(sTagRelay[t].state&&
         (sTagRelay[t].last==actor||sTagRelay[t].partner==actor))return 1;
     return 0;
+}
+static s32 TagAirCombo_CanFollow(s32 action){
+    return TagRelay_Airborne(action)||(action>=0xC0&&action<=0xCA);
+}
+void TagAirCombo_RejectAtLimit(s32 actor){
+    if(actor>=0&&actor<10)sTagAirCombo[actor].phase=AIR_CONTACT;
+}
+s32 TagAirCombo_HoldsPursuit(s32 actor){
+    return actor>=0&&actor<10&&sTagAirCombo[actor].phase!=0;
+}
+s32 TagAirCombo_CanVanish(s32 actor){
+    if(actor<0||actor>=TagBattle_Count())return 0;
+    const TagAirCombo *combo=&sTagAirCombo[actor];
+    const s32 action=BtlAct_GetCurrent(BtlChar_Get(actor));
+    return combo->phase==AIR_CONTACT&&combo->source==action&&action>=0x60&&action<=0x66;
+}
+s32 TagAirCombo_CanFinishAssault(s32 actor) {
+    return TagAirCombo_CanVanish(actor) && sTagAirCombo[actor].assault;
+}
+s32 TagAirCombo_PunchApproach(s32 actor){
+    if(actor<0||actor>=TagBattle_Count())return 0;
+    const TagAirCombo *combo=&sTagAirCombo[actor];
+    if(combo->phase!=AIR_PUNCH||TagBattle_Target(actor)!=combo->target)return 0;
+    const f32 reach=BtlCharApi_GetRadius(BattleSide_GetObjId(actor))+
+        BtlCharApi_GetRadius(BattleSide_GetObjId(combo->target));
+    return TagAssist_Distance(actor,combo->target)>reach*reach;
+}
+s32 TagAirCombo_IsChasing(s32 actor){
+    return actor>=0&&actor<10&&sTagAirCombo[actor].phase==AIR_CHASE;
+}
+static s32 TagAirCombo_TargetValid(s32 actor,s32 target){
+    if(TagBattle_Active())return TagAssist_TargetValid(actor,target);
+    return target==(actor^1)&&BtlCharApi_GetHp(target)>0;
+}
+s32 TagAirCombo_Next(s32 actor,s32 chord){
+    if(actor<0||actor>=TagBattle_Count())return -1;
+    TagAirCombo *combo=&sTagAirCombo[actor];
+    void *fighter=BtlChar_Get(actor);
+    s32 action=BtlAct_GetCurrent(fighter),target=TagBattle_Target(actor);
+    extern s32 BtlAtk_IsFollowupSmash(void *);
+    const s32 smash=BtlAtk_IsFollowupSmash(fighter);
+    if(chord&&smash&&!combo->phase&&TagAirCombo_TargetValid(actor,target)&&
+       BattleSide_GetControl(TagFusion_Controller(actor))==BTL_CONTROL_PAD)
+        *combo=(TagAirCombo){AIR_BUFFERED,target,30};
+    if(!combo->phase)return -1;
+    if(chord&&combo->phase==AIR_CONTACT)combo->phase=AIR_REQUESTED;
+    if(BtlChar_IsFrozen(fighter))return combo->phase==AIR_REQUESTED&&chord?-2:-1;
+    if(--combo->ticks<=0||target!=combo->target||!TagAirCombo_TargetValid(actor,target)||
+       BtlCharApi_GetHp(actor)<=0||TagBattle_Pair(actor)>=0||
+       TagFusion_Absent(actor)||TagFusion_Absent(target)){
+        *combo=(TagAirCombo){0};return -1;
+    }
+    switch(combo->phase){
+    case AIR_BUFFERED:
+        if(smash)return -1;
+        break;
+    case AIR_CONTACT:
+    case AIR_REQUESTED:
+        if(action!=combo->source&&(action<0xB||action>0x18))break;
+        if(combo->phase==AIR_CONTACT)return -1;
+        if(!BtlChar_IsFree(fighter)||!TagAirCombo_CanFollow(BtlAct_GetCurrent(BtlChar_Get(target))))
+            return chord?-2:-1;
+        if(BtlSide_GetKi(actor)<5000)break;
+        combo->phase=AIR_CHASE;combo->ticks=45;
+        return 0x19;
+    case AIR_CHASE:{
+        if(action!=0x19||!TagAirCombo_CanFollow(BtlAct_GetCurrent(BtlChar_Get(target))))break;
+        f32 reach=BtlCharApi_GetRadius(BattleSide_GetObjId(actor))+BtlCharApi_GetRadius(BattleSide_GetObjId(target))+10;
+        if(TagAssist_Distance(actor,target)>=reach*reach)return -1;
+        combo->phase=AIR_PUNCH;combo->ticks=30;
+        extern s32 BtlDecide_RushHeavyFinish(void);
+        combo->punch=BtlDecide_RushHeavyFinish();
+        if(combo->punch)return combo->punch;
+        break;}
+    case AIR_PUNCH:
+        if(action==combo->punch)return -1;
+        break;
+    }
+    *combo=(TagAirCombo){0};
+    return -1;
+}
+s32 TagAirCombo_StopsLaunch(s32 actor,s32 target,s32 previous){
+    if(actor<0||actor>=10)return 0;
+    TagAirCombo *combo=&sTagAirCombo[actor];
+    if(combo->phase!=AIR_PUNCH||combo->target!=target||!TagAirCombo_CanFollow(previous)||
+       BtlAct_GetCurrent(BtlChar_Get(actor))!=combo->punch)return 0;
+    return 1;
+}
+u32 TagAirCombo_Hash(u32 hash){
+    for(s32 i=0;i<TagBattle_Count()&&i<10;++i){
+        const TagAirCombo *combo=&sTagAirCombo[i];
+        hash=(hash^combo->phase)*16777619u;
+        hash=(hash^combo->target)*16777619u;
+        hash=(hash^combo->ticks)*16777619u;
+        hash=(hash^combo->punch)*16777619u;
+        hash=(hash^combo->source)*16777619u;
+        hash=(hash^combo->assault)*16777619u;
+    }
+    return hash;
 }
 static s32 TagRelay_Free(s32 actor){
     if(TagAssist_Idle(actor))return 1;
@@ -70,6 +175,23 @@ static void TagRelay_ReadPads(void){
     }
 }
 void TagRelay_Hit(s32 attacker,s32 defender,s32 reaction,s32 previousAction){
+    const s32 launched=reaction==10||(reaction>=17&&reaction<=22)||reaction==37||reaction==49;
+    if((launched||(reaction>=3&&reaction<=9))&&attacker>=0&&attacker<TagBattle_Count()&&attacker<10&&
+       BattleSide_GetControl(TagFusion_Controller(attacker))==BTL_CONTROL_PAD&&
+       TagAirCombo_TargetValid(attacker,defender)&&TagBattle_Target(attacker)==defender){
+        const s32 action=BtlAct_GetCurrent(BtlChar_Get(attacker));
+        TagAirCombo *combo=&sTagAirCombo[attacker];
+        extern s32 BtlAtk_IsFollowupSmash(void *);
+        extern s32 BtlAssault_CloseHit(s32,s32,s32);
+        const s32 assault = BtlAssault_CloseHit(attacker,defender,action);
+        if(BtlAtk_IsFollowupSmash(BtlChar_Get(attacker))||
+           assault||(action>=0x5A&&action<=0x5D)||
+           (combo->phase==AIR_PUNCH&&action==combo->punch&&combo->target==defender)){
+            const s32 requested=combo->target==defender&&
+                (combo->phase==AIR_BUFFERED||combo->phase==AIR_REQUESTED);
+            *combo=(TagAirCombo){requested?AIR_REQUESTED:AIR_CONTACT,defender,30,0,action,assault};
+        }
+    }
     if(!TagAssist_Running()||attacker<0||defender<0||attacker>=TagBattle_Count()||defender>=TagBattle_Count()||
        TagBattle_Allied(attacker,defender))return;
     sTagRelayStrike[attacker]=-1;
@@ -84,8 +206,7 @@ void TagRelay_Hit(s32 attacker,s32 defender,s32 reaction,s32 previousAction){
         !TagBattle_IsActorLoading(i)&&BtlCharApi_GetHp(i)>0&&!TagFusion_Absent(i)){hasAlly=1;break;}
     if(!hasAlly)return;
     /* Only actual launch reactions, after guard/dodge/armor resolution. */
-    if(reaction!=10&&reaction!=17&&reaction!=18&&reaction!=19&&reaction!=20&&
-       reaction!=21&&reaction!=22&&reaction!=37&&reaction!=49)return;
+    if(!launched)return;
     TagRelayChain *s=&sTagRelay[defender];
     if(s->hitTick==sTagRelayTick||s->state>=2)return;
     s32 previous=s->last;
@@ -223,7 +344,7 @@ s32 TagRelay_TakeAction(s32 actor){
     return -1;
 }
 f32 TagRelay_RushScale(s32 actor){
-    return TagAssist_Running()&&actor>=0&&actor<TagBattle_Count()&&sTagRelayTravel[actor]>0?2.f:1.f;
+    return TagAirCombo_IsChasing(actor)||(TagAssist_Running()&&actor>=0&&actor<TagBattle_Count()&&sTagRelayTravel[actor]>0)?2.f:1.f;
 }
 s32 TagRelay_IgnoreBodyStop(s32 actor){
     return TagAssist_Running()&&actor>=0&&actor<TagBattle_Count()&&sTagRelay[actor].state&&

@@ -14,5 +14,7 @@ typedef struct TagHealthRule {
 #define TAG_HEALTH_LIMIT 9999999
 void TagBattle_SetLocalHealth(const TagHealthRule rules[2][5]);
 const TagHealthRule *TagBattle_HealthRule(s32 actor);
+void TagBattle_SwapBodyHealth(s32 a,s32 b);
+u32 TagBattle_HealthRuleHash(u32 hash);
 
 #endif

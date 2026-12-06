@@ -12,6 +12,7 @@ static s32 sTeamSkin[2];
 extern s32 PortZw_ListWarriors(s32 *out, s32 max);
 extern s32 Port_SkinIsWarrior(s32 skin);
 extern s32 Port_SkinChara(s32 skin);
+static s32 TeamSel_IsRealChara(s32 id);
 extern s32 Port_SkinForms(s32 skin, s32 *out);
 extern s32 Port_ZwCustomChip(void *out, s32 max);
 extern s32 Port_ModChip(s32 i, void *out, s32 max);
@@ -24,45 +25,27 @@ static s32 sZwForm[PORT_ZW_MAX][5];   /* its forms' skins, its own first */
 static s32 sZwForms[PORT_ZW_MAX];
 static s32 sZwCount;
 static u8 *sZwChip[PORT_ZW_MAX + 1];  /* chips: each warrior's (by its place), the last the tile's */
-static s32 sZwChipOf[PORT_ZW_MAX * 5]; /* (the chip of a skin: its place in sZwChip, -1) */
+static u8 sZwChipTried[PORT_ZW_MAX];
 static s32 sZwRow[2], sZwCol[2], sZwPick[2];
 
-/* The listed warriors and their chips, made again each time the screen opens. */
-static void PortZw_SelLoad(void) {
-    s32 i, k, n = Port_SkinCount();
+static void PortZw_SelFree(void) {
+    s32 i;
 
     for (i = 0; i <= PORT_ZW_MAX; i++) {
-        if (sZwChip[i] != NULL) {
-            Heap_Free(sZwChip[i]);
-            sZwChip[i] = NULL;
-        }
+        if (sZwChip[i] != NULL) Heap_Free(sZwChip[i]);
+        sZwChip[i] = NULL;
     }
-    sZwCount = 0;
+    memset(sZwChipTried, 0, sizeof(sZwChipTried));
+}
+
+static void PortZw_SelLoad(void) {
+    s32 i;
+
+    PortZw_SelFree();
     sZwCount = PortZw_ListWarriors(sZwSkin, PORT_ZW_MAX);
-    for (i = 0; i < PORT_ZW_MAX * 5; i++) sZwChipOf[i] = -1;
     for (i = 0; i < sZwCount; i++) {
         sZwForm[i][0] = sZwSkin[i];
         sZwForms[i] = 1 + Port_SkinForms(sZwSkin[i], &sZwForm[i][1]);
-    }
-    for (i = 0; i < n && i < PORT_ZW_MAX * 5; i++) { /* (a chip for every warrior: the listed and their forms) */
-        u8 *res;
-
-        if (!Port_SkinIsWarrior(i)) {
-            continue;
-        }
-        for (k = 0; k < PORT_ZW_MAX && sZwChip[k] != NULL; k++) {
-        }
-        if (k >= PORT_ZW_MAX) {
-            break;
-        }
-        res = Heap_Alloc(0x1600, 0x40, 0, 2);
-        if (res != NULL && Port_ModChipReel(Port_SkinMod(i), res, 0x1600) > 0) {
-            Res_RelocateOffsets((void *)&res, res, res);
-            sZwChip[k] = res;
-            sZwChipOf[i] = k;
-        } else if (res != NULL) {
-            Heap_Free(res);
-        }
     }
     {
         u8 *res = Heap_Alloc(0x1600, 0x40, 0, 2);
@@ -110,10 +93,20 @@ static s32 PortZw_GridPick(s32 side) {
 
 /* A skin's chip in the reel (NULL: its fighter's). */
 static u8 *PortZw_ChipTex(s32 skin) {
-    if (skin < 0 || skin >= PORT_ZW_MAX * 5 || sZwChipOf[skin] < 0) {
-        return NULL;
+    u8 *res;
+
+    if (skin < 0 || skin >= PORT_ZW_MAX) return NULL;
+    if (!sZwChipTried[skin]) {
+        sZwChipTried[skin] = 1;
+        res = Heap_Alloc(0x1600, 0x40, 0, 2);
+        if (res != NULL && Port_ModChipReel(Port_SkinMod(skin), res, 0x1600) > 0) {
+            Res_RelocateOffsets((void *)&res, res, res);
+            sZwChip[skin] = res;
+        } else if (res != NULL) {
+            Heap_Free(res);
+        }
     }
-    return ((MTexRes *)sZwChip[sZwChipOf[skin]])->tex;
+    return sZwChip[skin] != NULL ? ((MTexRes *)sZwChip[skin])->tex : NULL;
 }
 
 /* The reel's seven chips: a row of the custom characters (forms 0), or the forms of the one under the cursor (1). */
@@ -135,13 +128,16 @@ static void PortZw_SetChips(s32 side, s32 forms) {
         }
         if (skin >= 0) {
             id = Port_SkinChara(skin);
-            id = id >= 0 && id < TS_RANDOM ? id : 0;
+            id = TeamSel_IsRealChara(id) && id < 250 ? id : 0;
         }
         gTeamSel->side[side]->chip[1][i] = gTeamSel->side[side]->chip[0][i];
         gTeamSel->side[side]->chip[0][i] = id;
         res = (MTexRes *)MPACK_AT(gTeamSel->chipPack, id + 1);
         t = skin >= 0 ? PortZw_ChipTex(skin) : NULL;
         gTeamSel->sideTex[side][18 + i] = gTeamSel->sideTex[side][slot[i]];
+        if (skin >= 0 && t == NULL) {
+            res = (MTexRes *)MPACK_AT(gTeamSel->chipPack, TS_CUSTOM + 1);
+        }
         gTeamSel->sideTex[side][slot[i]] = t != NULL ? t : res->tex;
     }
 }
@@ -212,11 +208,7 @@ static s32 PortZw_TeamPreset(s32 side) {
     s32 i, chara=gTeamSel->side[side]->chara;
     for(i=0;i<gTeamSel->cellCount[side] && i<97;i++) {
         TsCell *cell=&gTeamSel->cells[side][i];
-        if(cell->id<TS_RANDOM && ChrTbl_IsRelated(cell->id,chara))return i;
+        if(TeamSel_IsRealChara(cell->id) && cell->id < 250 && ChrTbl_IsRelated(cell->id,chara))return i;
     }
     return 0;
-}
-static void PortZw_TeamFree(void) {
-    s32 i;
-    for(i=0;i<=PORT_ZW_MAX;i++)if(sZwChip[i]){Heap_Free(sZwChip[i]);sZwChip[i]=NULL;}
 }

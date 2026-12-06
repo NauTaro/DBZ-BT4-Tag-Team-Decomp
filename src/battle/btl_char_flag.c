@@ -198,22 +198,38 @@ void BtlChar_UpdateLockOn(BtlFlagChr *chr) {
     }
 }
 
-/* Raises held flag 0xBA on both fighters when the segment between their nodes 0x2F hits the stage. */
-void BtlChars_UpdateSightFlag(void) {
+/* The same native terrain trace is used in Duel and Tag Team. In Tag Team
+ * line of sight is directional because the defender can be targeting someone else. */
+static s32 BtlChar_SightBlocked(BtlFlagChr *from,BtlFlagChr *to){
     u8 seg[0x20];
-    Vec4 a;
-    Vec4 b;
-    BtlFlagChr *chr0 = BtlChar_Get(0);
-    BtlFlagChr *chr1 = BtlChar_Get(1);
-
-    BtlChar_ClearFlag(chr0, 0xBA);
-    BtlChar_ClearFlag(chr1, 0xBA);
-    BtlCharApi_GetNodePos(chr0->objId, 0x2F, &a);
-    BtlCharApi_GetNodePos(chr1->objId, 0x2F, &b);
-    ColSeg_Set(seg, &a, &b);
-    if (StgCol_TraceSegment(seg)) {
-        BtlChar_SetHeldFlag(chr0, 0xBA);
-        BtlChar_SetHeldFlag(chr1, 0xBA);
+    Vec4 a,b;
+    BtlCharApi_GetNodePos(from->objId,0x2F,&a);
+    BtlCharApi_GetNodePos(to->objId,0x2F,&b);
+    ColSeg_Set(seg,&a,&b);
+    return StgCol_TraceSegment(seg);
+}
+void BtlChars_UpdateSightFlag(void){
+    extern s32 TagBattle_Active(void),TagBattle_Target(s32);
+    if(TagBattle_Active()){
+        extern s32 TagBattle_Count(void),TagBattle_IsActorLoading(s32);
+        const s32 count=TagBattle_Count();
+        for(s32 actor=0;actor<count;++actor){
+            BtlFlagChr *fighter=BtlChar_Get(actor);
+            BtlChar_ClearFlag(fighter,0xBA);
+            if(TagBattle_IsActorLoading(actor))continue;
+            const s32 target=TagBattle_Target(actor);
+            if(target>=0&&target<count&&target!=actor&&!TagBattle_IsActorLoading(target)&&
+                BtlChar_SightBlocked(fighter,BtlChar_Get(target)))
+                BtlChar_SetHeldFlag(fighter,0xBA);
+        }
+        return;
+    }
+    BtlFlagChr *a=BtlChar_Get(0),*b=BtlChar_Get(1);
+    BtlChar_ClearFlag(a,0xBA);
+    BtlChar_ClearFlag(b,0xBA);
+    if(BtlChar_SightBlocked(a,b)){
+        BtlChar_SetHeldFlag(a,0xBA);
+        BtlChar_SetHeldFlag(b,0xBA);
     }
 }
 

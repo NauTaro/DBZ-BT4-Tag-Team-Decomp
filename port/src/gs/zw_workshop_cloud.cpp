@@ -77,6 +77,7 @@ std::string decodeBundle(std::string_view text) {
 }
 
 constexpr int pageSize = 24;
+constexpr char workshopOrigin[] = "https://z-warriors-workshop.mellamannau22.workers.dev";
 
 struct Config {
     std::string origin, key;
@@ -130,6 +131,18 @@ Config readConfig() {
 const Config &config() {
     static const Config settings = readConfig();
     return settings;
+}
+
+bool workshopFixture() {
+    return SDL_getenv("BT3_BACKGROUND_TEST") && config().origin.rfind("http://127.0.0.1:", 0) == 0;
+}
+
+std::string workshopEndpoint() {
+    return workshopFixture() ? config().origin : workshopOrigin;
+}
+
+std::string workshopApiKey() {
+    return workshopFixture() ? config().key : "";
 }
 
 std::string token, renewal, userId;
@@ -277,7 +290,7 @@ int loginWorker(void *) {
     if (!code.empty() && SDL_CompareAndSwapAtomicInt(&loginPhase, LoginWaiting, LoginExchanging)) {
         const auto &cfg = config();
         const auto payload = json{{"auth_code", code}, {"code_verifier", login.verifier}}.dump();
-        const auto response = ZwWorkshop_Http(cfg.origin, "/auth/v1/token?grant_type=pkce", cfg.key, "",
+        const auto response = ZwWorkshop_Http(workshopEndpoint(), "/auth/v1/token?grant_type=pkce", workshopApiKey(), "",
                                               &payload, 16384);
         if (response.status == 200) {
             try {
@@ -356,7 +369,7 @@ int run(void *unused) {
         const auto &cfg = config();
         if (!job.renewal.empty()) {
             const auto data = json{{"refresh_token", job.renewal}}.dump();
-            const auto refreshed = ZwWorkshop_Http(cfg.origin, "/auth/v1/token?grant_type=refresh_token", cfg.key, "",
+            const auto refreshed = ZwWorkshop_Http(workshopEndpoint(), "/auth/v1/token?grant_type=refresh_token", workshopApiKey(), "",
                                                    &data, 16384);
             if (refreshed.status == 200) {
                 job.renewed = parseSession(refreshed.body);
@@ -368,14 +381,14 @@ int run(void *unused) {
             }
         }
         const auto limit = job.action == ZW_CLOUD_RECIPE ? ZW_CLOUD_HTTP_MAX : 131072;
-        auto response = ZwWorkshop_Http(cfg.origin, job.path, cfg.key, job.bearer,
+        auto response = ZwWorkshop_Http(workshopEndpoint(), job.path, workshopApiKey(), job.bearer,
                                         job.body.empty() ? nullptr : &job.body, limit);
         if (job.action == ZW_CLOUD_COVER && response.status == 200 && response.body == "null") {
             auto fallback = json::parse(job.body);
             if (fallback.at("p_kind") == "cover_v2") {
                 fallback["p_kind"] = "cover";
                 const auto data = fallback.dump();
-                response = ZwWorkshop_Http(cfg.origin, job.path, cfg.key, job.bearer, &data, limit);
+                response = ZwWorkshop_Http(workshopEndpoint(), job.path, workshopApiKey(), job.bearer, &data, limit);
             }
         }
         if (job.action == ZW_CLOUD_PUBLISH && response.status == 400) {
@@ -387,7 +400,7 @@ int run(void *unused) {
                 if (hex.size() == ZW_CLOUD_COVER_V2_SIZE * 2) {
                     fallback["p_cover_hex"] = hex.substr(0, ZW_CLOUD_COVER_SIZE * 2);
                     const auto data = fallback.dump();
-                    response = ZwWorkshop_Http(cfg.origin, job.path, cfg.key, job.bearer, &data, limit);
+                    response = ZwWorkshop_Http(workshopEndpoint(), job.path, workshopApiKey(), job.bearer, &data, limit);
                 }
             }
         }
@@ -495,7 +508,7 @@ static bool startLogin() {
     login.verifier = base64url(entropy, 32);
     login.callback = "/zw-auth/" + base64url(entropy + 32, 16);
     Sign_Sha256(reinterpret_cast<const unsigned char *>(login.verifier.data()), login.verifier.size(), digest);
-    const auto url = config().origin + "/auth/v1/authorize?provider=discord&code_challenge_method=s256&code_challenge=" +
+    const auto url = workshopEndpoint() + "/auth/v1/authorize?provider=discord&code_challenge_method=s256&code_challenge=" +
                      base64url(digest, sizeof(digest)) + "&redirect_to=http%3A%2F%2F127.0.0.1%3A43819" + login.callback;
     SDL_SetAtomicInt(&loginFinished, 0);
     SDL_SetAtomicInt(&loginPhase, LoginWaiting);

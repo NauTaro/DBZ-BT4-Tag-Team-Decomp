@@ -58,8 +58,7 @@
     X(TBO_FUKKATSU_BEERUS, "fukkatsu_beerus") \
     X(TBO_FUKKATSU_VEGETA, "fukkatsu_vegeta") \
     X(TBO_FUKKATSU_FRIEZA, "fukkatsu_frieza") \
-    X(TBO_FUKKATSU_GOKU, "fukkatsu_goku") \
-    X(TBO_GOOGLE_SIGN_IN, "google_sign_in")
+    X(TBO_FUKKATSU_GOKU, "fukkatsu_goku")
 
 #define TBO_ZW_ART_LIST(X) \
     X(MM_BG, "mm_bg")               /* the Mod Manager's pictures (src/menu/port_mmkit.c), in mm_sizes.h's order */ \
@@ -132,7 +131,15 @@
     X(ZW_KEY_SEL, "zw_key_sel") \
     X(ZW_SECTION, "zw_section") \
     X(ZW_UP, "zw_up") \
-    X(ZW_DOWN, "zw_down")
+    X(ZW_DOWN, "zw_down") \
+    X(ZW_PORTRAITS_0, "zw_portraits_0") \
+    X(ZW_PORTRAITS_1, "zw_portraits_1") \
+    X(ZW_PORTRAITS_2, "zw_portraits_2") \
+    X(ZW_PORTRAITS_3, "zw_portraits_3") \
+    X(ZW_BT3_PORTRAITS_0, "zw_bt3_portraits_0") \
+    X(ZW_BT3_PORTRAITS_1, "zw_bt3_portraits_1") \
+    X(ZW_BT3_PORTRAITS_2, "zw_bt3_portraits_2") \
+    X(TBO_RANK_CARDS, "ranked_cards")
 
 /* The game and renderer exchange these IDs in GS packets. Appending PNGs
    must not renumber the IDs used by existing menu objects. */

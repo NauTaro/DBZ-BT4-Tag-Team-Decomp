@@ -105,7 +105,7 @@ extern s32 EftBlastObj_IsAlive(void *h);
 extern void EftBlastObj_SetTarget(void *h, s32 a1, void *pos);
 extern void EftBlastObj_SetFrozen(void *h, s32 a1);
 extern void EftBlastObj_SetNoHit(void *h, s32 a1);
-extern void EftFlash_Start(EftJFlashArg *arg);
+extern void EftFlash_StartOwned(EftJFlashArg *arg);
 extern void EftDelaySe_Start(s32 objId, s32 *tbl, s32 count);
 extern void *EftStreak_Start(s32 objId, s32 kind, s32 arg, f32 angle);
 extern void EftStreak_Stop(void *sub);
@@ -1852,7 +1852,7 @@ void EftShotTech_UpdateFlash(EftJTask *task) {
         if (src->def->id == 0x27C) {
             arg.unk20 = 1;
         }
-        EftFlash_Start(&arg);
+        EftFlash_StartOwned(&arg);
     }
 }
 

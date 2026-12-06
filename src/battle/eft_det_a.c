@@ -1559,9 +1559,81 @@ void StgGround_Probe(s32 zone, EftDetBox *box, StgGroundOut *out, f32 minY) {
     *(u64 *)&ctx = 0;
     ctx.out = out;
     ctx.minY = minY;
-    z = BtlStage_GetZone(BtlStage_FindZoneNear(zone, &center));
+#ifdef PORT
+    extern s32 Battle_GetStage(void);
+    extern s32 BtlStage_NearSpawn(const EftDetVec *, f32);
+    const s32 ruins = out != NULL && Battle_GetStage() == 76;
+    const s32 ruinsSpawn = ruins && BtlStage_NearSpawn(&center, 105.0f);
+    if (ruins) {
+        /* Recover contact when the feet are already a little below the floor.
+         * The top of the query box must reach that same plane. */
+        ctx.minY -= 4.0f;
+        if (b.min[1] > ctx.minY) b.min[1] = ctx.minY;
+    }
+#endif
+    zone = BtlStage_FindZoneNear(zone, &center);
+    z = BtlStage_GetZone(zone);
     StgCol_SetModeAll();
     StgCol_QueryZone(&gStgGroundResult, z, &b, &ctx, StgGround_Cb);
+#ifdef PORT
+    {
+        extern s32 BtlStage_NextGroundZone(const EftDetVec *, s32);
+        /* Narrow cracks in the ruins' flat spawn floor: require solid static
+         * ground of the same height on both sides of the missing sample. */
+        if (ruins && out->y > minY + 1.0f) {
+            static const s32 axis[] = {0, 2};
+            static const f32 distance[] = {3.0f, 8.0f, 16.0f};
+            s32 a;
+            /* A seam may belong to the adjoining collision zone even when the
+             * broad phase picks this zone. Prefer its real triangles. */
+            if (!gStgGroundResult.hit) {
+                s32 neighbor = -1;
+                while ((neighbor = BtlStage_NextGroundZone(&center, neighbor)) >= 0) {
+                    EftDetResult result;
+                    if (neighbor != zone && StgCol_QueryZone(&result, BtlStage_GetZone(neighbor),
+                                                             &b, &ctx, StgGround_Cb)) {
+                        gStgGroundResult = result;
+                    }
+                }
+                if (gStgGroundResult.hit) return;
+            }
+            if (!ruinsSpawn) return; /* retain actual crater profiles beyond the spawn seams */
+            for (a = 0; a < 6; ++a) {
+                StgGroundOut edge[2];
+                EftDetResult result[2];
+                s32 side;
+                for (side = 0; side < 2; ++side) {
+                    const f32 delta = (side == 0 ? -1.0f : 1.0f) * distance[a / 2];
+                    EftDetBox shifted = b;
+                    EftDetVec sample = center;
+                    const s32 dim = axis[a % 2];
+                    StgGroundCtx ray = ctx;
+                    ray.minY = minY - 3.0f;
+                    shifted.min[dim] += delta;
+                    shifted.max[dim] += delta;
+                    if (dim == 0) sample.x += delta; else sample.z += delta;
+                    edge[side] = *out;
+                    edge[side].y = D_002FEAFC[0];
+                    edge[side].x = sample.x;
+                    edge[side].z = sample.z;
+                    ray.out = &edge[side];
+                    StgCol_QueryZone(&result[side], BtlStage_GetZone(BtlStage_FindZoneNear(zone, &sample)),
+                                     &shifted, &ray, StgGround_Cb);
+                }
+                if (result[0].ground && result[1].ground && !result[0].rec && !result[1].rec &&
+                    __builtin_fabsf(edge[0].y - edge[1].y) <= 0.4f &&
+                    (edge[0].y < out->y - 1.0f || !gStgGroundResult.hit) &&
+                    (edge[0].y <= minY + 12.0f || !gStgGroundResult.hit)) {
+                    out->y = (edge[0].y + edge[1].y) * 0.5f;
+                    out->flags = edge[0].flags;
+                    out->nrm = edge[0].nrm;
+                    gStgGroundResult = result[0];
+                    break;
+                }
+            }
+        }
+    }
+#endif
 }
 
 /* Per-frame ground query of a fighter object: probes below the body sphere's height at the object's position and

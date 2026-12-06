@@ -11,6 +11,8 @@ typedef struct {
     int hasNameRgb;
     unsigned bannerRgb;
     int hasBannerRgb;
+    char country[3];
+    int countryChanged;
 } Bt4ProfileCard;
 #define BT4_PROFILE_AVATAR_MAX 768
 #define BT4_PROFILE_ANIMATION_FRAMES 120

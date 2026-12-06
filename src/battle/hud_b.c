@@ -956,6 +956,11 @@ void HudGauge_DrawAura(HudBGroup *node) {
     u32 i;
 
 #ifdef PORT
+    /* The status frames are drawn by the main panel. Their extra mask pass
+       is only needed while the power-up glow or low-health pulse is visible. */
+    const s32 side = gHudGauge->side;
+    if (gHudGauge->auraAlpha[side] == 0 && gHudGauge->lowHpPulse[side].value <= 0.0f)
+        return;
     HudGauge_DrawWideFrame(spr, 1);
 #else
     HudSprite_DrawAlphaClear(spr);

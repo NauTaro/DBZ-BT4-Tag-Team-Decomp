@@ -19,6 +19,7 @@ enum {
 };
 
 s32 Bt4Balance_UsesOnlineRules(void);
+s32 Bt4Balance_UsesWheeloThrowFix(void);
 static inline const Bt4BalanceRule *Bt4Balance_Rule(s32 id) {
     static const Bt4BalanceRule rules[256] = {
         [1] = {.blast={1, 0}},

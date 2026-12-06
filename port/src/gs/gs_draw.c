@@ -488,7 +488,6 @@ static uint32_t clut_hash(uint32_t cbp, uint32_t cpsm, uint32_t count) {
    next to the program the first time and kept, at the PNG's own size, so it is drawn at full resolution and in the
    game's own order. */
 #include "../../../include/menu/tbo_art.h"
-#include "google_sign_in_png.h"
 #define TBO_NAME(id, name) [id] = name,
 static const char *const kTboNames[TBO_ART_COUNT] = {TBO_ART_LIST(TBO_NAME)};
 #undef TBO_NAME
@@ -764,11 +763,7 @@ static GsTex tbo_texture(uint32_t id) {
     if (sBackend->texSlotsLeft() <= 0) {
         return gsWhite; /* (no room this frame: the next one tries again) */
     }
-    if (id == TBO_GOOGLE_SIGN_IN) {
-        SDL_IOStream *logo = SDL_IOFromConstMem(kGoogleSignInPng, sizeof(kGoogleSignInPng));
-        if (logo != NULL) png = SDL_LoadPNG_IO(logo, true);
-        snprintf(path, sizeof(path), "built-in Google sign-in logo");
-    } else if (languageArt) {
+    if (languageArt) {
         if (MenuLabels_LanguageArtPixels((int)id, &native, &nativeW, &nativeH)) {
             w = (uint32_t)nativeW;
             h = (uint32_t)nativeH;
@@ -2171,6 +2166,7 @@ void GsGpu_Draw(int type, int ctx, const GsVertex *v) {
     }
     int battleText = !d.tex_is_target && sLast != NULL && sLast->tex == d.tex && sLast->battleText;
     int tbo = (prim >> 4) & 1 && ((t0 >> 20) & 0x3F) == TBO_PSM; /* a Tenkaichi Budokai Online picture */
+    const int nativeXboxGlyph = tbo && (t0 & 2u);
     if (type == 6 || fst) {
         d.sampler &= 7; /* 2D art: never the smaller copies of a replacement */
     }
@@ -2179,6 +2175,7 @@ void GsGpu_Draw(int type, int ctx, const GsVertex *v) {
         if((gGs.tex1[ctx]&1)&&((t0>>37)&0x3FFF)<TBO_TEXT_BASE)d.sampler&=~8;
         if (((t0 >> 37) & 0x3FFF) >= TBO_TEXT_BASE && getenv("BT4_TEXT_MIPS") != NULL && atoi(getenv("BT4_TEXT_MIPS"))==0) d.sampler &= ~8;
     }
+    if (nativeXboxGlyph) d.sampler |= 2 | 4;
     if ((type == 6 || fst) && !d.tex_is_target && !tbo) {
         /* 2D art: sprites, and triangles with whole-texel coordinates (the logo, HUD pieces drawn as quads):
            texture coordinates per GS pixel (gs.frag). Not for a texture pack's replacement: that has several
@@ -2409,7 +2406,8 @@ void GsGpu_Draw(int type, int ctx, const GsVertex *v) {
     int hudPanel = presentation_hud() && gsAnchor >= 1 && gsAnchor <= 6;
     if (gsAnchor != 20 && Port_IsWide() && (!gPortMenuMode || ((gsAnchor == 9 || (gsAnchor >= 11 && gsAnchor <= 19) || gsAnchor == 23) && Port_MenusWide()) || (gsAnchor == 7 && Port_PageAspectMilli() > 1340) ||
                           (battleText && Port_PageAspectMilli() > 1340)) &&
-        !sWholeFrame && (!d.tex_is_target || hudPanel) && !tbo && (hudPanel || type == 6 || fst || battleText || gsAnchor == 8 || (gPortMenuMode && gsAnchor >= 9)) &&
+        !sWholeFrame && (!d.tex_is_target || hudPanel) && (!tbo || nativeXboxGlyph) &&
+        (hudPanel || type == 6 || fst || battleText || gsAnchor == 8 || (gPortMenuMode && gsAnchor >= 9)) &&
         gsTargets[d.target].fbp == (uint32_t)gGsMainFbp) {
         /* HUD quads keep their layout even when their sheet comes from a render target
            or an animated mask spans most of the page. World effects keep their own rules. */

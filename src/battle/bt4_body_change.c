@@ -3,6 +3,7 @@
 #include "common.h"
 #include "battle/btl_char_mgr.h"
 #include "battle/bt4_body_change.h"
+#include "battle/tag_health_rule.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -162,6 +163,7 @@ void Bt4BodyChange_Update(void){
             if(p->state!=BODY_DONE||sBody[b].state!=BODY_DONE)continue;
             /* Both model and move banks are loaded before either player sees
                a new identity or has control restored. */
+            TagBattle_SwapBodyHealth(a,b);
             body_apply(BtlChar_Get(a),p);
             body_apply(BtlChar_Get(b),&sBody[b]);
             body_finish(BtlChar_Get(a));

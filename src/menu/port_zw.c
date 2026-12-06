@@ -3,7 +3,9 @@
 #include "sys/pad.h"
 
 #ifdef PORT
+#include <stdlib.h>
 #include "zw_workshop_cloud.h"
+#include "zw_crash.h"
 extern int PortZw_Format(char *out, u32 capacity, const char *format, ...);
 extern void PortZw_TranslateCopy(const char *text, char *out, s32 size);
 /*
@@ -1090,11 +1092,39 @@ static MmTex *Zw_RefChip(s32 chara) {
 
 static s32 sZwChipTag; /* (the picker's faces: a mod fighter's is tagged) */
 static s32 Pk_Side(void);
+static s32 Pk_CosOf(const PortWarrior *w, s32 kind, s32 layer);
 
 static void Zw_Chip(s32 chara, f32 cx, f32 cy, f32 size, s32 lit) {
     f32 s = lit ? size * (1.08f + 0.04f * Zw_Beat(40)) : size;
     s32 legacy = Port_Bt3AppearancePortrait(chara);
 
+    if (sZwChipTag && chara >= 0) {
+        s32 imported = Port_Bt3AppearanceIndex(chara);
+        s32 portrait = imported >= 0 ? imported : chara;
+        f32 h = s * 0.46f, w = Mx_SameX(h);
+        if (w > 29.0f) {
+            h *= 29.0f / w;
+            w = 29.0f;
+        }
+        Mx_Rect(cx-w, cy-h, cx+w, cy+h, Mx_Rgba(46,35,80,128), Mx_Rgba(20,17,47,128));
+        if (portrait < MM_CHARA_LIMIT && portrait != 162) {
+            /* The full selection illustrations, padded inside 128px atlas cells. */
+            f32 x = (f32)(portrait % 8) / 8.0f, y = (f32)((portrait / 8) % 8) / 8.0f;
+            Mx_PicEx((imported >= 0 ? ZW_BT3_PORTRAITS_0 : ZW_PORTRAITS_0) + portrait / 64, cx-w, cy-h, cx+w, cy+h,
+                     x, y, x+0.125f, y+0.125f, PS_PLAIN, 128);
+        } else {
+            MmTex *custom = chara >= ZW_MODREF ? Zw_RefChip(chara) : NULL;
+            if (custom) Mx_Tex(custom, cx-w, cy-h, cx+w, cy+h, 0, 0, 64, 64, 128, 128);
+            else Mx_Face(chara >= ZW_MODREF ? Port_ModRefChara(chara) : portrait, cx-w, cy-h, cx+w, cy+h, 128);
+        }
+        Mx_Frame(cx-w, cy-h, cx+w, cy+h, lit ? 2.5f : 1.0f,
+                 lit ? Mx_Rgba(255,214,103,128) : Mx_Rgba(114,95,153,110));
+        if (chara >= ZW_MODREF) {
+            Mx_Rect(cx-w, cy+h-11.0f, cx+w, cy+h, Mx_Rgba(24,18,53,125), Mx_Rgba(24,18,53,125));
+            Mx_Text(cx, cy+h-5.5f, legacy >= 0 ? "BT3" : "MOD", 9.0f, 2*w, MX_WHITE, 1);
+        }
+        return;
+    }
     if (legacy >= 0) {
         Mx_FaceRound(legacy, cx, cy, s * 0.8f, 0x80);
     } else if (chara >= ZW_MODREF) {
@@ -1196,6 +1226,11 @@ static void Zw_Stage(s32 key, s32 chara, s32 mod, f32 cx, f32 feet, f32 height, 
         static char *labels[4] = {"Turn / look", "Zoom", "Reset", "T-pose"};
         s32 i;
 
+        if (sZw->mode == ZW_PICK && Pk_Side()) {
+            x = 706.0f;
+            y = 143.0f;
+            Mx_Box(ZW_DIALOG, 692.0f, 126.0f, 1344.0f, 160.0f, 12.0f, 116);
+        }
         if (library) Mx_Box(ZW_DIALOG, 651.0f, 111.0f, 1344.0f, 147.0f, 12.0f, 110);
         for (i = 0; i < 4; i++) {
             Mx_Button(kinds[i], x, y, buttonSize);
@@ -1318,12 +1353,14 @@ static void Zw_PreviewTick(void) {
         }
         sZw->previewing = 0;
         sZw->previewMod = Port_WarriorPreview(&sZw->w);
+        sZw->glowOn = 0;
+        sZw->glowState = -1;
         sZw->viewGen++;
         {
             extern s32 Port_WarriorRampShort(void);
 
             if (Port_WarriorRampShort() > 0) {
-                Zw_Note("Too many fighters' shading (16 at most): some parts borrow another's and look off. Fewer hair layers fix it.");
+                Zw_Note("Some parts share shading because the texture space is full.");
             }
         }
         return;
@@ -1940,6 +1977,7 @@ static void Wk_Wrap(char *s, f32 x, f32 y, f32 pitch, s32 per, s32 maxLines, f32
             while (cut > per / 2 && s[cut] != ' ') {
                 cut--;
             }
+            while (cut > 0 && ((unsigned char)s[cut] & 0xC0) == 0x80) cut--;
         }
         for (i = 0; i < cut && i < 79; i++) {
             line[i] = s[i];
@@ -2418,21 +2456,21 @@ static void Wk_UploadDraw(void) {
     if (sZw->wkUpCur == 0) {
         Zw_SelBar(330.0f, 252.0f, 890.0f, 330.0f);
     }
-    Mx_Text(340.0f, 270.0f, "Bio:", 18.0f, 0.0f, sZw->wkUpCur == 0 ? MX_DARK : MX_GOLD, 0);
+    Mx_Text(340.0f, 270.0f, "Bio:", 18.0f, 112.0f, sZw->wkUpCur == 0 ? MX_DARK : MX_GOLD, 0);
     if (sZw->wkBio[0]) {
-        Wk_Wrap(sZw->wkBio, 400.0f, 272.0f, 24.0f, 54, 2, 15.0f);
+        Wk_Wrap(sZw->wkBio, 470.0f, 272.0f, 24.0f, 43, 2, 15.0f);
     } else {
-        Mx_Text(400.0f, 272.0f, "(Cross to write one)", 15.0f, 0.0f, sZw->wkUpCur == 0 ? MX_DARK : MX_LAV, 0);
+        Mx_Text(470.0f, 272.0f, "(Cross to write one)", 15.0f, 410.0f, sZw->wkUpCur == 0 ? MX_DARK : MX_LAV, 0);
     }
-    Mx_Text(340.0f, 360.0f, "Tags:", 18.0f, 0.0f, MX_GOLD, 0);
+    Mx_Text(340.0f, 344.0f, "Tags:", 18.0f, 540.0f, MX_GOLD, 0);
     for (i = 0; i < 6; i++) {
-        f32 x0 = 410.0f + (f32)(i % 3) * 160.0f, y0 = 344.0f + (f32)(i / 3) * 44.0f;
+        f32 x0 = 340.0f + (f32)(i % 3) * 182.0f, y0 = 365.0f + (f32)(i / 3) * 44.0f;
         s32 on = (sZw->wkUpTags >> i) & 1;
 
-        Mx_Bar(on ? ZW_PILL : ZW_PILL_STEEL, x0, y0, x0 + 150.0f, y0 + 34.0f, 0x80);
-        Mx_Text(x0 + 75.0f, y0 + 17.0f, kWkTag[i], 15.0f, 140.0f, on ? MX_DARK : MX_WHITE, 1);
+        Mx_Bar(on ? ZW_PILL : ZW_PILL_STEEL, x0, y0, x0 + 170.0f, y0 + 34.0f, 0x80);
+        Mx_Text(x0 + 85.0f, y0 + 17.0f, kWkTag[i], 15.0f, 154.0f, on ? MX_DARK : MX_WHITE, 1);
         if (sZw->wkUpCur == 1 + i) {
-            Mx_Frame(x0 - 3.0f, y0 - 3.0f, x0 + 153.0f, y0 + 37.0f, 3.0f, Mx_Rgba(255, 210, 80, 0x80));
+            Mx_Frame(x0 - 3.0f, y0 - 3.0f, x0 + 173.0f, y0 + 37.0f, 3.0f, Mx_Rgba(255, 210, 80, 0x80));
         }
     }
     Mx_Box(ZW_WINDOW, 312.0f, 480.0f, 900.0f, 626.0f, 18.0f, 0x80);
@@ -2482,12 +2520,19 @@ static void Wk_UploadGo(void) {
         if (!ZwCloud_SignedIn()) {
             Zw_Note(ZwCloud_StartLogin() ? "Complete the Discord sign-in in your browser." :
                                            "The Workshop sign-in is unavailable.");
-        } else if (!w ? Port_WsCloudEdit(sZw->wkCur, sZw->wkBio, tags, sZw->wkCover) :
-                   (sWkCloudUploadId[0] || ZwCloud_NewId(sWkCloudUploadId)) &&
-                   Port_WsCloudPublish(w->folder, sZw->wkBio, tags, sZw->wkCover, sWkCloudUploadId)) {
-            Zw_Note("Publishing to the online Workshop...");
         } else {
-            Zw_Note("Could not publish. Check the cover, linked warriors, and package size.");
+            s32 result = 0;
+            if (!w) result = Port_WsCloudEdit(sZw->wkCur, sZw->wkBio, tags, sZw->wkCover);
+            else if (sWkCloudUploadId[0] || ZwCloud_NewId(sWkCloudUploadId))
+                result = Port_WsCloudPublish(w->folder, sZw->wkBio, tags, sZw->wkCover, sWkCloudUploadId);
+            if (result > 0) Zw_Note("Publishing to the online Workshop...");
+            else {
+                if (result == -1) Zw_Note("Open the editor and check the fighter used for the body or moves.");
+                else if (result == -2) Zw_Note("This cover could not be read. Choose a different PNG or BMP.");
+                else if (result == -3) Zw_Note("Check the linked warriors and package size before publishing.");
+                else Zw_Note("Could not publish. Try again in a moment.");
+                Snd_PlaySe(1, 2);
+            }
         }
         return;
     }
@@ -3039,6 +3084,11 @@ static void Ed_Draw(void) {
     Zw_EditStage(940.0f, 530.0f, 390.0f);
     Co_PaintTick(); /* (the colours, painted straight into it; the pieces' edits made on it) */
     Ws_ShapeTick();
+    if (sZwEdBehind) {
+        Mx_Fit(ZW_EMBLEM, 66.0f, 51.0f, 68.0f, 128);
+        Mx_Heading(112.0f, 52.0f, w->name[0] ? w->name : "EDIT WARRIOR", 35.0f, 545.0f, 0);
+        return;
+    }
     Zw_Title(w->name[0] ? w->name : "EDIT WARRIOR");
     /* the four tabs */
     for (k = 0; k < 4; k++) {
@@ -3865,8 +3915,10 @@ static void Ed_Update(s32 live) {
     if ((kind == ROW_WHOLEHEAD || kind == ROW_OUTFIT) &&
         (pad->gamePressed & (PADG_LEFT | PADG_LEFT2 | PADG_RIGHT | PADG_RIGHT2)) && Zw_RosterCount() > 0) {
         s32 first, count, i;
-        const s32 donor = (s32)(Zw_Rand() % Zw_RosterCount());
+        const s32 roster = Zw_RosterCount();
+        s32 donor = (s32)(Zw_Rand() % roster);
         Zw_Slots(kind, &first, &count);
+        if (roster > 1 && (donor == sZw->w.body || donor == sZw->w.part[first])) donor = (donor + 1) % roster;
         for (i = first; i < first + count; i++) {
             if (sZw->lockMask & (1 << i)) continue;
             sZw->w.part[i] = donor == sZw->w.body ? -1 : donor;
@@ -4188,7 +4240,7 @@ static void Pk_Draw(void) {
             Mx_Bar(lit ? ZW_PILL : ZW_PILL_STEEL, 60.0f, 158.0f, 260.0f, 186.0f, a);
             Mx_TextA(160.0f, 172.0f, "None", 17.0f, 180.0f, lit ? MX_DARK : MX_WHITE, 1, a);
         }
-        Mx_TextA(355.0f, 586.0f, sZw->pickCur == -2 ? "None: taken away" : Zw_Name(Pk_Chara(sZw->pickCur)), 22.0f, 600.0f, MX_GOLD, 1, a);
+        Mx_TextA(345.0f, 585.0f, sZw->pickCur == -2 ? "None: taken away" : Zw_Name(Pk_Chara(sZw->pickCur)), 22.0f, 530.0f, MX_GOLD, 1, a);
         if ((kind == ROW_BODY || IS_LOOKPART(kind)) && sZw->pickCur >= 0) { /* (which of its costumes) */
             if (sZw->pickCos > 0) {
                 PortZw_Format(line, sizeof(line), "Costume %d", (int)sZw->pickCos);
@@ -4223,10 +4275,10 @@ static void Pk_Draw(void) {
         }
     }
     if (sZw->pickTop > 0) {
-        Mx_Fit(ZW_UP, px + PK_CELL * 4.0f, PK_Y - 44.0f + 3.0f * Zw_Beat(36), 26.0f, a);
+        Mx_Fit(ZW_UP, px + PK_CELL * 8.0f + 26.0f, PK_Y - 43.0f + 3.0f * Zw_Beat(36), 26.0f, a);
     }
     if ((sZw->pickTop + PK_ROWS) * PK_COLS < Pk_Count()) {
-        Mx_Fit(ZW_DOWN, px + PK_CELL * 4.0f, PK_Y + PK_CELL * PK_ROWS - 22.0f - 3.0f * Zw_Beat(36), 26.0f, a);
+        Mx_Fit(ZW_DOWN, px + PK_CELL * 8.0f + 26.0f, PK_Y + PK_CELL * PK_ROWS - 22.0f - 3.0f * Zw_Beat(36), 26.0f, a);
     }
     if (side) {
         Zw_Prompt(15, "Fighter");
@@ -4281,6 +4333,7 @@ static void Pk_TakeInto(PortWarrior *w, s32 quiet) {
 
     switch (kind) {
     case ROW_BODY:
+        if (w->body != c || w->bodyCostume != sZw->pickCos) w->colours = 0;
         w->body = c;
         w->bodyCostume = sZw->pickCos;
         break;
@@ -4291,7 +4344,7 @@ static void Pk_TakeInto(PortWarrior *w, s32 quiet) {
         w->fusionPartner[kind - ROW_FUSIONPARTNER] = c >= 0 ? c + 1 : 0;
         w->fusionEdit = 1;
         break;
-    case ROW_STANCE: w->stance = c == w->body ? -1 : c; break;
+    case ROW_STANCE: w->stance = c >= 0 ? c : -1; break;
     case ROW_SFX0: case ROW_SFX1:
         w->skillFx[kind - ROW_SFX0] = c;
         w->skillFxFrom[kind - ROW_SFX0] = sZw->pickSlot;
@@ -4337,6 +4390,7 @@ static void Pk_TakeInto(PortWarrior *w, s32 quiet) {
     }
     case ROW_SHADEFROM:
         w->shadeFrom = c == -2 || c == w->body ? -1 : c;
+        Port_CrashWarrior(ZW_CRASH_SHADE, w->body, w->shadeFrom);
         if (!quiet) {
             Zw_Note(w->shadeFrom < 0 ? "Its own shading again." : "Shaded like that fighter! Give the hair its colour and it is a real transformation.");
         }
@@ -7532,6 +7586,7 @@ static void Po_LiveSet(void) {
     s32 b;
 
     gPortLivePoseObj = NULL;
+    sPoLive = 0;
     if (sZw->tpose || Mm_ViewLoading() || !Mm_ViewObjPtr()) return;
     for (b = 0; b < ZW_POSE_BONES; b++) {
         f32 now[4], was[4];
@@ -7798,6 +7853,7 @@ static void Po_SimpleDraw(s32 a) {
     }
 }
 
+
 static void Po_Open(void) {
     sPoBone = sPoBone >= 0 && sPoBone < ZW_POSE_BONES ? sPoBone : 0;
     sPoAxis = 0;
@@ -7809,6 +7865,7 @@ static void Po_Open(void) {
 static void Po_Leave(void) { /* (the live pose off; the model made again with the pose, if it changed) */
     gPortLivePoseObj = NULL;
     sPoLive = 0;
+    sZw->tpose = 0;
     if (memcmp(sPoBaked, sZw->w.pose, sizeof(sPoBaked)) != 0) {
         Zw_Changed();
     }
@@ -7827,6 +7884,15 @@ static void Po_Update(s32 live) {
     }
     Po_LiveSet();
     if (!live) {
+        return;
+    }
+    if (pad->gamePressed & PADG_L3) {
+        pad->gamePressed &= ~PADG_L3;
+        gPortLivePoseObj = NULL;
+        sPoLive = 0;
+        sZw->tpose ^= 1;
+        Port_CrashWarrior(ZW_CRASH_TPOSE, sZw->w.body, sZw->tpose);
+        Snd_PlaySe(1, 1);
         return;
     }
     if (pad->gamePressed & PADG_SELECT) { /* simple (dots on the model) / advanced (the numbers) */
@@ -7892,6 +7958,7 @@ static void Po_Draw(void) {
 
     Zw_EditStage(980.0f, 700.0f, 520.0f);
     Zw_Title("STANCE MAKER");
+    Mx_Text(720.0f, 123.0f, sZw->tpose ? "L3: Stance" : "L3: T-pose", 15.0f, 560.0f, MX_LAV, 0);
     Mx_Box(ZW_WINDOW, 30.0f, 118.0f, 600.0f, 690.0f, 20.0f, 0x80);
     if (sPoSimple) {
         Po_SimpleDraw(a);
@@ -8108,10 +8175,13 @@ static void Tx_Wand(void) {
 static void Tx_NewColourOf(s32 wand) {
     s32 cnt[16], i, j, best = -1, near = -1, nd = 0, from = -1;
 
-    if (sTxN <= 0 || sZw->picW <= 0 || sZw->picH <= 0) {
+    if (sTxCur < 0 || sTxCur >= sTxN || sZw->pic == NULL || sZw->picW <= 0 ||
+        sZw->picH <= 0 || sZw->picW > sZw->picCapacity / sZw->picH) {
         return;
     }
+    Port_CrashWarrior(ZW_CRASH_PAINT_COLOUR, sZw->w.body, sTxCur);
     if (wand) {
+        if (sZw->picX < 0 || sZw->picX >= sZw->picW || sZw->picY < 0 || sZw->picY >= sZw->picH) return;
         from = sZw->pic[sZw->picY * sZw->picW + sZw->picX] & 15;
     }
     for (i = 0; i < 16; i++) {
@@ -9774,6 +9844,201 @@ static void Zw_Auto(void) {
     }
 }
 
+/* Exercise the live editor and its real save path in an isolated test run. */
+static void Zw_EditorAuditRow(s32 tab, s32 kind, s32 pressed, s32 repeat) {
+    s32 i, count;
+    const ZwRow *rows = Zw_Rows(tab, &count);
+    for (i = 0; i < count && rows[i].kind != kind; ++i) {}
+    if (i == count) exit(4);
+    sZw->tab = tab;
+    sZw->row[tab] = i;
+    gPad[0].gamePressed |= pressed;
+    gPad[0].gameRepeat |= repeat;
+}
+
+static void Zw_EditorAudit(void) {
+    extern s32 printf(const char *fmt, ...);
+    static s32 start, at;
+    static s32 aura;
+    if (start == 0) start = sZw->frames;
+    if (getenv("BT4_ZW_STANCE_AUDIT")) {
+        static u32 before;
+        static s32 step;
+        const s32 frame = sZw->frames - start;
+        if (frame > 800) {
+            printf("ZW stance audit timed out: step=%d mode=%d\n", step, sZw->mode);
+            exit(4);
+        }
+        if (frame == 20) {
+            Zw_Edit(-1);
+        } else if ((step == 0 && frame >= 180) || (step == 2 && frame >= 500)) {
+            const u8 *obj = Mm_ViewObjPtr();
+            const u8 *motion;
+            u32 hash = 2166136261u, i;
+            if (!obj || !Mm_ViewReady() || Mm_ViewLoading()) return;
+            motion = *(const u8 **)(obj + 0x754);
+            if (!motion) exit(4);
+            for (i = 0; i < 0x94; ++i) hash = (hash ^ motion[i]) * 16777619u;
+            if (step == 0) {
+                before = hash;
+                step = 1;
+                Zw_EditorAuditRow(0, ROW_STANCE, PADG_CROSS, 0);
+            } else {
+                if (sZw->w.stance != 183 || hash == before) exit(5);
+                printf("ZW stance PASS: picker and model-viewer motion changed\n");
+                exit(0);
+            }
+        } else if (step == 1 && sZw->mode == ZW_PICK) {
+            s32 i;
+            for (i = 0; i < Pk_Count() && Pk_Chara(i) != 183; ++i) {}
+            if (i == Pk_Count()) {
+                printf("ZW stance audit: donor absent from picker\n");
+                exit(4);
+            }
+            sZw->pickCur = i;
+            gPad[0].gamePressed |= PADG_CROSS;
+            step = 2;
+        }
+        return;
+    }
+    if (getenv("BT4_ZW_PAINT_AUDIT")) {
+        const s32 beerusAudit = getenv("BT4_ZW_BEERUS_AUDIT") != NULL;
+        switch (sZw->frames - start) {
+        case 20:
+            Zw_Edit(-1);
+            if (beerusAudit) {
+                s32 body;
+                for (body = 0; body < 250; ++body) {
+                    const char *name = Zw_Name(body);
+                    if (strcmp(name, "Bills") == 0 || strcmp(name, "Beerus") == 0) break;
+                }
+                if (body == 250) exit(7);
+                sZw->w.body = body;
+                sZw->previewDue = ZW_PREVIEW_REST;
+                printf("ZW editor: Beerus body %d\n", body);
+            }
+            break;
+        case 85:
+            Zw_EditorAuditRow(1, beerusAudit ? ROW_COLOURS : ROW_TEXTURES, PADG_CROSS, 0);
+            break;
+        case 110:
+            if (beerusAudit) {
+                s32 row = Co_Region();
+                if (sZw->mode != ZW_COLOUR || row < 0) exit(8);
+                Co_Set(row, 0x81A0DC);
+                gPad[0].gamePressed |= PADG_TRIANGLE;
+                printf("ZW editor: recoloured Beerus, %d editable regions\n", sZw->regs);
+            }
+            break;
+        case 130:
+            if (beerusAudit) Zw_EditorAuditRow(1, ROW_TEXTURES, PADG_CROSS, 0);
+            break;
+        case 150:
+            if (sZw->mode != ZW_TEXTURE || sTxN < 1 || sZw->picW < 1) exit(4);
+            printf("ZW paint: L3 on texture (%d x %d)\n", sZw->picW, sZw->picH);
+            gPad[0].gamePressed |= PADG_L3;
+            break;
+        case 180:
+            if (sZw->mode != ZW_FXCOL || sZw->fxTarget != 8) exit(5);
+            gPad[0].gameHeld |= PADG_RIGHT;
+            break;
+        case 205: gPad[0].gamePressed |= PADG_CROSS; break;
+        case 240:
+            if (sZw->mode != ZW_TEXTURE || !sZw->dirty) exit(6);
+            printf("ZW paint PASS: opened with L3, adjusted hue and returned to textures\n");
+            exit(0);
+        }
+        return;
+    }
+    if (getenv("BT4_ZW_PICKER_AUDIT")) {
+        switch (sZw->frames - start) {
+        case 20: Zw_Edit(-1); break;
+        case 65: Zw_EditorAuditRow(0, ROW_BODY, PADG_CROSS, 0); break;
+        case 130:
+            if (sZw->mode != ZW_PICK || !Pk_Side()) exit(4);
+            printf("ZW picker PASS: appearance grid active\n");
+            break;
+        case 520: exit(0);
+        }
+        return;
+    }
+    switch (sZw->frames - start) {
+    case 20:
+        if (getenv("BT4_ZW_GAUGE_AUDIT")) {
+            s32 item;
+            for (item = 0; item < sZw->count; ++item)
+                if (strcmp(sZw->list[item].name, "Zaiko") == 0) break;
+            if (item == sZw->count) exit(4);
+            Zw_Edit(item);
+            Mx_ChipsClose();
+            Mx_FreeFaces();
+            Mx_Face(51, 0, 0, 64, 64, 0x80);
+            Mx_FreeFaces();
+            Mx_Face(51, 0, 0, 64, 64, 0x80);
+            printf("ZW portrait PASS: opened Zaiko and reloaded the gauge face twice\n");
+            exit(0);
+        }
+        Zw_Edit(-1);
+        Ps_Copy(sZw->text, "Editor Created QA", sizeof(sZw->text));
+        sZw->nameWhich = 0;
+        Ps_Copy(sZw->w.name, sZw->text, sizeof(sZw->w.name));
+        Zw_HistStart();
+        break;
+    case 65: Zw_EditorAuditRow(1, ROW_COLOURS, PADG_CROSS, 0); break;
+    case 100:
+        if (sZw->mode != ZW_COLOUR || Co_Region() < 0) exit(4);
+        Co_Set(Co_Region(), 0x81A0DC);
+        printf("ZW editor colours: %d editable regions\n", sZw->regs);
+        gPad[0].gamePressed |= PADG_TRIANGLE;
+        break;
+    case 145: Zw_EditorAuditRow(1, ROW_SHADING, PADG_CROSS, 0); break;
+    case 180:
+        if (sZw->mode != ZW_SHADEPK) exit(4);
+        gPad[0].gamePressed |= PADG_R1;
+        break;
+    case 220:
+        if (!sZw->shByTex || sZw->coRows < 1) exit(4);
+        printf("ZW editor shading: %d texture rows\n", sZw->coRows);
+        gPad[0].gamePressed |= PADG_TRIANGLE;
+        break;
+    case 260: Zw_EditorAuditRow(0, ROW_POSE, PADG_CROSS, 0); break;
+    case 300:
+        if (sZw->mode != ZW_POSE) exit(4);
+        gPad[0].gamePressed |= PADG_L3;
+        break;
+    case 340:
+        if (!sZw->tpose || gPortLivePoseObj != NULL) exit(4);
+        printf("ZW editor T-pose: enabled\n");
+        gPad[0].gamePressed |= PADG_TRIANGLE;
+        break;
+    case 380:
+        if (sZw->mode != ZW_EDIT || sZw->tpose) exit(4);
+        Ps_Copy(sZw->w.formTo[0], "Warrior - 12 Forge Form QA", sizeof(sZw->w.formTo[0]));
+        Zw_EditorAuditRow(3, ROW_FORMCOST, 0, PADG_RIGHT);
+        break;
+    case 410: Zw_EditorAuditRow(3, ROW_FORMAURA, 0, PADG_RIGHT); break;
+    case 440:
+        aura = sZw->w.formAura[0];
+        if (sZw->w.formCost[0] != 1 || aura == 0) exit(4);
+        Zw_EditorAuditRow(3, ROW_FORMKEY, PADG_RIGHT, 0);
+        break;
+    case 470:
+        if (sZw->w.formTo[0][0] || sZw->w.formAura[1] != aura || sZw->w.formCost[1] != 1) exit(4);
+        Zw_EditorAuditRow(1, ROW_DYNSHADE, PADG_CROSS, 0);
+        break;
+    case 510: gPad[0].gamePressed |= PADG_START; break;
+    case 600:
+        if (sZw->at < 0 || sZw->w.problem || sZw->dirty) exit(4);
+        at = sZw->at;
+        Zw_Edit(at);
+        if (strcmp(sZw->w.name, "Editor Created QA") || sZw->w.colours < 1 || sZw->w.dynShade == 0 ||
+            strcmp(sZw->w.formTo[1], "Warrior - 12 Forge Form QA") ||
+            sZw->w.formAura[1] != aura || sZw->w.formCost[1] != 1) exit(4);
+        printf("ZW editor PASS: created, saved, reopened with colours, glow and form settings\n");
+        exit(0);
+    }
+}
+
 s32 PortZw_Run(void) {
     PortZw_LanguageBegin(1);
     sZwLanguageOpen=0;
@@ -9792,6 +10057,7 @@ s32 PortZw_Run(void) {
         Snd_Update();
         ColorFade_Update();
         live = sZw->leaving != 1 && ColorFade_IsInDone();
+        if (live && getenv("BT3_BACKGROUND_TEST") && getenv("BT4_ZW_EDITOR_AUDIT")) Zw_EditorAudit();
         if (getenv("BT3_BACKGROUND_TEST") && getenv("BT3_ZW_PHOTO_TEST")) {
             if(sZw->frames==90)Zw_Edit(0);
             if(sZw->frames==300)Ph_Open(1);
@@ -9813,7 +10079,7 @@ s32 PortZw_Run(void) {
                 if (sZw->frames == 240 && getenv("BT4_ZW_TEST_CATALOG_BT3")) gPad[0].gamePressed |= PADG_L1;
                 if (sZw->frames == 500 && sZw->wkN > 0) gPad[0].gamePressed |= PADG_CROSS;
             }
-        } else if (getenv("BT3_BACKGROUND_TEST") && getenv("BT3_ZW_TEST") && !getenv("BT3_ZW_PHOTO_TEST") && sZw->frames == 60) {
+        } else if (getenv("BT3_BACKGROUND_TEST") && getenv("BT3_ZW_TEST") && !getenv("BT3_ZW_PHOTO_TEST") && !getenv("BT4_ZW_EDITOR_AUDIT") && sZw->frames == 60) {
             gPad[0].gamePressed |= PADG_L3;
         }
         Mm_PromptReset();

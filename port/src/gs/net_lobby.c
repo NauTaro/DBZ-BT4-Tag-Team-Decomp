@@ -220,6 +220,7 @@ static struct {
     int battle, time, speed, roll, delay, longBeamClash;
     int zwBalanceOff;
     int matchTournamentResult;
+    int matchStockFallback;
     int mode;                  /* 0 versus, 1 tournament */
     int entrants;              /* a tournament's player places (the Entrants rule, 2..8): places 0..entrants-1 */
     Tour t;
@@ -1015,6 +1016,7 @@ static void go_for(int k, int *role, struct sockaddr_in *t, struct sockaddr_in *
     }
 }
 
+#define LOBBY_GO_STOCK (1u << 30)
 static void go_send(int k) {
     uint8_t p[64];
     int role;
@@ -1024,7 +1026,7 @@ static void go_send(int k) {
     put(p, 1, T_L_GO);
     put(p, 2, sL.gen);
     put(p, 3, (uint32_t)role);
-    put(p, 4, match_rules());
+    put(p, 4, match_rules() | (sL.matchStockFallback ? LOBBY_GO_STOCK : 0));
     put(p, 5, (uint32_t)opt_roll());
     put(p, 6, (uint32_t)opt_delay());
     addr_put(p, 7, &t);
@@ -1080,6 +1082,7 @@ static int match_begin(void) {
     if (sL.phase != 0 || sL.slot[0] < 0 || sL.slot[1] < 0 || NetIo_SessionMode() != 0 || NetIo_SessionStarting()) {
         return 0;
     }
+    if (!sZwRelease) sL.matchStockFallback = 0;
     if (!zw_begin()) return 1;
     sL.gen++;
     sL.matchLongBeamClash = long_beam_clash();
@@ -1106,6 +1109,11 @@ static int match_begin(void) {
     go_for(0, &role, &t, &alt, &kn, &kn2);
     NetIo_Go(role, &t, &alt, &kn, &kn2, match_rules(), opt_roll(), opt_delay());
     return 1;
+}
+
+static void match_if_ready(void) {
+    if (!sL.mode && sL.phase == 0 && sL.slot[0] >= 0 && sL.slot[1] >= 0 &&
+        sL.ready[0] && sL.ready[1]) match_begin();
 }
 
 /* The owner's match is over (its session has ended): everyone back to the lobby window. */
@@ -1924,6 +1932,7 @@ static void owner_packet(const uint8_t *pkt, int n, const struct sockaddr_in *fr
                 sL.ready[s] = ready;
             }
             sL.dirty = 1;
+            if (ready && s >= 0 && s < 2) match_if_ready();
         }
     } else if (type == T_L_LEAVE) {
         member_drop(k, "left the lobby", 0);
@@ -1979,9 +1988,7 @@ static void owner_do(int what, int a, int b) {
     if (what == LOBBY_START) {
         if (sL.mode == 1) {
             t_start(); /* (the tournament's next match) */
-        } else if (sL.phase == 0 && sL.slot[0] >= 0 && sL.slot[1] >= 0) {
-            match_begin();
-        }
+        } else if (!match_begin()) note_set("Could not start the match. Check both player places and try again.");
     } else if (what == LOBBY_TOUR_CHOOSE) {
         int m = sL.t.choose, w = m >= 0 && (a == 0 || a == 1) ? t_part(m, a) : -1;
         if (sL.phase == 0 && sL.t.state == 1 && w >= 0 && sL.t.win[m] < 0) {
@@ -2091,6 +2098,7 @@ static void owner_do(int what, int a, int b) {
         else {
             sL.m[0].ready = a != 0;
             table_make();
+            if (a) match_if_ready();
         }
     }
 }
@@ -2406,7 +2414,6 @@ static void member_packet(const uint8_t *pkt, int n, const struct sockaddr_in *f
     } else if (type == T_L_BRACKET && n >= BRACKET_BYTES_FOR(LOBBY_TOUR_LEGACY)) {
         bracket_get(pkt, n);
     } else if (type == T_L_GO && n >= 64) {
-        if (sZwPrepared) zw_sync_drop(0);
         uint32_t gen = get(pkt, 2);
         struct sockaddr_in t, alt, kn, kn2;
         int role = (int)get(pkt, 3);
@@ -2414,6 +2421,9 @@ static void member_packet(const uint8_t *pkt, int n, const struct sockaddr_in *f
             sL.leaving || role < 1 || role > 3 || (role == 3 && gen == sL.goGen)) {
             return;
         }
+        const uint32_t rules = get(pkt, 4);
+        if (rules & LOBBY_GO_STOCK) zw_sync_drop(1);
+        else if (sZwPrepared) zw_sync_drop(0);
         addr_get(pkt, 7, &t);
         addr_get(pkt, 9, &alt);
         addr_get(pkt, 11, &kn);
@@ -2427,7 +2437,7 @@ static void member_packet(const uint8_t *pkt, int n, const struct sockaddr_in *f
         sL.goGen = gen;
         sL.inGen = gen;
         fprintf(stderr, "bt3: lobby: match %u: %s\n", (unsigned)gen, role == 1 ? "hosting it (player 1)" : role == 2 ? "joining it (player 2)" : "watching it");
-        NetIo_Go(role, &t, &alt, &kn, &kn2, get(pkt, 4), (int)get(pkt, 5), (int)get(pkt, 6));
+        NetIo_Go(role, &t, &alt, &kn, &kn2, rules & ~LOBBY_GO_STOCK, (int)get(pkt, 5), (int)get(pkt, 6));
         alive_send();
     } else if (type == T_L_BACK && n >= 12 + NOTE) {
         uint32_t gen = get(pkt, 2);

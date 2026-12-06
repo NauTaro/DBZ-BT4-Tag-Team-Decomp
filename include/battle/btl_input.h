@@ -259,4 +259,7 @@ void BtlInput_SetFrameBit(BtlInputChr *chr, s32 bit, s32 set);
 s32 BtlInput_TestFrameBit(BtlInputChr *chr, s32 bit, s32 set);
 void BtlInput_ClearFrameBits(BtlInputChr *chr);
 
+#ifdef PORT
+s32 BtlModern36_Human(s32 actor);
+#endif
 #endif

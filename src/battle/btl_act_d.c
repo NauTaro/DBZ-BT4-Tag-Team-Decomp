@@ -1413,6 +1413,12 @@ s32 BtlAct_HomingDashHandler(BtlActDChr *chr, s32 phase) {
     if (phase == PHASE_ENTER) {
         voice = -1;
         prev = BtlAct_GetPrev(chr);
+#ifdef BT4_TAG_TEAM_EXPANDED
+        extern s32 TagAirCombo_IsChasing(s32);
+        if(TagAirCombo_IsChasing(chr->player)){
+            motion=0x19;
+        }else
+#endif
         if (BtlAct_IsAttackId(prev)) {
             motion = 0x19;
             chr->unkD68++;

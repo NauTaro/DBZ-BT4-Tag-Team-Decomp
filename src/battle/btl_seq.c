@@ -1333,6 +1333,10 @@ s32 BtlSeq_CheckBattleEnd(void) {
         if(timeUp){result->reason=BTL_REASON_TIME_UP;
             result->winner=result->health[0]>result->health[1]?BTL_RESULT_WIN_P1:result->health[1]>result->health[0]?BTL_RESULT_WIN_P2:BTL_RESULT_DRAW;return 1;}
         if(!alive[0]||!alive[1]){
+#ifdef BT4_TAG_TEAM_EXPANDED
+            extern s32 TagFusion_KoSplitPending(void);
+            if(TagFusion_KoSplitPending())return 0;
+#endif
             result->reason=BTL_REASON_KO;
             result->winner=alive[0]?BTL_RESULT_WIN_P1:alive[1]?BTL_RESULT_WIN_P2:BTL_RESULT_DRAW;
             return 1;

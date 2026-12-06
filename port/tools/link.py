@@ -116,6 +116,9 @@ def main():
     r = link(objs, [])  # first pass: ask the linker what nobody provides (the host C library included)
     need = sorted(set(re.findall(r'^\s+"_(\w+)", referenced from', r.stderr, re.M) if MAC else  # (ld64; GNU ld)
                       re.findall(r"undefined reference to `(\w+)'", r.stderr)))
+    missing_softfloat = [name for name in need if name.startswith(("__float", "__fix", "__extend", "__trunc"))]
+    if missing_softfloat:
+        raise SystemExit("Missing software-float conversions: " + ", ".join(missing_softfloat))
     missing_menu = [name for name in need if name.startswith("Tb_")]
     if missing_menu:
         raise SystemExit("Incomplete online menu integration: " + ", ".join(missing_menu))

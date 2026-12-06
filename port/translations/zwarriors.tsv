@@ -1035,6 +1035,26 @@ R3 + Up	R3 + Arriba	R3 + Cima
 R3 redo	R3 rehacer	R3 refazer
 READOUT	RESUMEN	RESUMO
 READY CHECK	COMPROBAR ESTADO	VERIFICAR ESTADO
+PUBLISH CREATION	PUBLICAR CREACIÓN	PUBLICAR CRIAÇÃO
+EDIT PUBLICATION	EDITAR PUBLICACIÓN	EDITAR PUBLICAÇÃO
+PUBLISH	PUBLICAR	PUBLICAR
+Choose cover	Elegir portada	Escolher capa
+Reset cover	Restablecer portada	Restaurar capa
+Cover: keep current	Portada: conservar la actual	Capa: manter a atual
++ Recipe ready	+ Creación lista	+ Criação pronta
+- It does not build yet: fix it first	- Corrige la creación en el editor	- Corrija a criação no editor
+Uploads the BT4 recipe and cover	Publica la creación de BT4 y su portada	Publica a criação de BT4 e sua capa
++ Drawings, photos and costumes included	+ Incluye dibujos, fotos y trajes	+ Inclui desenhos, fotos e trajes
+Choose a PNG or BMP for your creation's cover.	Elige un PNG o BMP para la portada de tu creación.	Escolha um PNG ou BMP para a capa da sua criação.
+Open the editor and check the fighter used for the body or moves.	Abre el editor y revisa el luchador del cuerpo o las técnicas.	Abra o editor e verifique o lutador do corpo ou dos golpes.
+This cover could not be read. Choose a different PNG or BMP.	No se pudo leer la portada. Elige otro PNG o BMP.	Não foi possível ler a capa. Escolha outro PNG ou BMP.
+Check the linked warriors and package size before publishing.	Revisa los luchadores vinculados y el tamaño del paquete antes de publicar.	Verifique os guerreiros vinculados e o tamanho do pacote antes de publicar.
+Could not publish. Try again in a moment.	No se pudo publicar. Inténtalo de nuevo en un momento.	Não foi possível publicar. Tente novamente em instantes.
+The combined effects exceed 4 MiB. Choose a smaller effect for one technique.	Los efectos combinados superan 4 MiB. Elige un efecto más pequeño para una técnica.	Os efeitos combinados ultrapassam 4 MiB. Escolha um efeito menor para um golpe.
+The effects could not be built from the game files.	No se pudieron generar los efectos con los archivos del juego.	Não foi possível gerar os efeitos com os arquivos do jogo.
+The shading does not fit in this model's texture memory.	El sombreado no cabe en la memoria de texturas del modelo.	O sombreamento não cabe na memória de texturas do modelo.
+Some parts share shading because the texture space is full.	Algunas piezas comparten sombreado porque se llenó el espacio de texturas.	Algumas peças compartilham o sombreamento porque a memória de texturas está cheia.
+The effects file could not be saved. Check that the mods folder is writable.	No se pudo guardar el archivo de efectos. Revisa los permisos de la carpeta mods.	Não foi possível salvar o arquivo de efeitos. Verifique as permissões da pasta mods.
 RELOAD THE MODS FOLDER	RECARGAR LA CARPETA DE MODS	RECARREGAR A PASTA DE MODS
 REMOVE THIS MOD?	¿RETIRAR ESTE MOD?	REMOVER ESTE MOD?
 REMOVE...	RETIRAR...	REMOVER...

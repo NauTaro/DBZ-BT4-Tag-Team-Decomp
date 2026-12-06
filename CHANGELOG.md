@@ -1,17 +1,54 @@
-# BT4decomp 0.1.39.6 R3 1.6
+# BT4decomp 0.1.40.0 R4 1.0
 
-- Added Z Warriors and its Workshop. The in-game updater also installs the original BT3 appearances used by imported warriors.
-- Existing installations convert eligible local data into an indexed asset bank and verify it before removing loose copies.
-- Restored the Fukkatsu title screen and integrated Ranked 2.0.
-- Ranked wins and losses now appear in Match Found and Profile.
-- Google sign-in is available. Discord is marked as coming soon.
+## Ranked, Duel and Tag Team
 
-Existing installations receive the release through the in-game updater. For a fresh installation, extract the ZIP for Windows x64, Linux x64, or macOS Apple Silicon and run BT4decomp Setup. Setup downloads and verifies the compact Spanish base data automatically when no ISO is selected. Other language profiles can still be installed through the existing ISO workflow.
+- Ranked uses Elo for matches with two advance picks. Choose a fighter before searching, view a 3D preview, and check character mastery. Alternate forms share their base fighter's mastery.
+- The five Ranked cards appear in the Ranked menu, in Match Found and in combat. Gold, Diamond and Kacchin Steel have animated artwork. Combat profile cards sit below the health gauges and display player flags.
+- Ranked matches on World Tournament variants continue after a ring-out. Other modes retain their stage rules.
+- Adaptive Duel opponents use recent guard, charge and attack patterns to choose counters. Tag Team radial controls and HUD stay in Tag Team.
+
+## Z Warriors
+
+- Create a warrior in the editor, save it and reopen its colours, glow and transformation settings.
+- Import BT3 warriors through the Workshop. BT3 appearances and native BT4 bodies can coexist.
+- The appearance picker uses larger portraits drawn from the character selection artwork. The name, costume and preview controls have dedicated space.
+- Fixed the editor crash when opening Zaiko and other fighters that need a fallback portrait. The renderer now checks the texture table and uses BT4's portrait bank.
+- Fixed borrowed shading rejecting a fighter whose original textures already fit. Changing the shading alone preserves the body's texture layout.
+- Borrowed Dragon Fist techniques load the original dragon model and finish their cinematics. Soul Punisher clears any unrelated cinematic actor inherited from the base fighter.
+- Imported recipes retain the technique's own effects if a replacement uses an incompatible effect type.
+- Configure transformation costs, auras and directional inputs. Custom teams support Fusion Dance and Potara with a living partner.
+- Share custom fighters between compatible clients. Tag Team uses the original roster. Regular Team Battle keeps custom fighters.
+
+## Character balance
+
+These changes apply in Online and Training.
+
+- Saibaman uses Kid Trunks' ki-blast firing animation.
+- Doore's False Courage lasts 20 seconds.
+- Super Saiyan 3 Gotenks regenerates up to three ki bars passively.
+- Orange Piccolo's two Blast 2 attacks cost three ki bars each.
+
+Pending in the next tester build
+
+- Dr. Wheelo's throw deals double damage in Training and in casual matches between builds that support the correction. Mixed builds use the same legacy throw rule.
+
+## Menus, online and installation
+
+- Includes the Fukkatsu title screen and Ranked 2.0 from the previous build.
+- Ranked wins and losses have fields on both the Match Found card and the Profile screen.
+- Select a country flag in the profile editor. Search by country name or code, or clear the flag at any time.
+- Sign in with a name and password or play as a guest with your existing local identity. The account recovery link opens Discord support.
+- Windows lets SDL detect DirectInput controllers.
+- The updater installs the BT3 appearance bank. Existing installations verify indexed asset packages before removing eligible loose copies.
 
 <!-- bt4-update:en
-- Added Z Warriors and its Workshop. The updater installs the original BT3 appearances used by imported warriors.
-- Restored the Fukkatsu title screen and integrated Ranked 2.0.
-- Ranked wins and losses now appear in Match Found and Profile.
+- Create, save and reopen custom fighters with colours, glow and transformation settings.
+- Browse full selection artwork for BT3 and BT4 fighters in the appearance picker.
+- Fixed Zaiko's fallback portrait crash and a texture allocation failure with borrowed shading.
+- Custom transformations, Fusion Dance and Potara are supported. Tag Team uses the original roster.
+- Includes the Fukkatsu title screen, Ranked 2.0 and win/loss fields in Match Found and Profile.
+- Play as a guest or sign in with a password. Recovery opens Discord support.
+- The updater installs the BT3 appearance bank and verifies compact game packages.
 -->
 
 # BT4decomp 0.1.39.6 R3 1.7

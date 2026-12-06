@@ -51,7 +51,8 @@ extern s32 BtlSuper_IsThrow(BtlFlagChr *chr, s32 cls);
 extern s32 BtlSuper_GetFlags(BtlFlagChr *chr, s32 cls);                   /* attribute word of the technique */
 extern s32 BtlSuper_GetDamage(BtlFlagChr *chr, s32 cls, s32 arg2, s32 arg3); /* damage of the technique */
 extern void BtlColl_StartThrow(BtlFlagChr *chr, BtlFlagChr *target, s32 cls, s32 attr);
-extern void BtlMember_Damage(BtlFlagChr *chr, s32 damage, s32 flags);    /* applies damage */
+extern void BtlMember_Damage(BtlFlagChr *chr, s32 damage, s32 flags);
+extern s32 BtlMember_CombatDamage(BtlFlagChr *chr, s32 damage, s32 flags);    /* applies damage */
 
 extern BtlFlagRoster *gBtlChars;
 extern s32 TagBattle_Count(void),TagBattle_Target(s32 actor);
@@ -457,7 +458,7 @@ s32 BtlClash_UpdateA(s32 state) {
                     damage=TagBattle_CombatDamage(winner->player,loser->player,damage);
                 }
 #endif
-                BtlMember_Damage(loser, damage, flags);
+                BtlMember_CombatDamage(loser, damage, flags);
 #ifdef BT4_TAG_TEAM_EXPANDED
                 {
                     extern void Bt4_MarkBeamClashLoss(s32 side);

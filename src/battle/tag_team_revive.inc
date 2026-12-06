@@ -13,6 +13,13 @@ typedef struct TagReviveSlot {
 static TagReviveSlot sTagRevive[10];
 static s32 sTagReviveTeam[2],sTagReviveTicks,sTagReviveCharge,sTagRevivePercent;
 static s32 sTagReviveAlpha,sTagReviveCpu,sTagReviveClock;
+static s32 TagRevive_HumanController(s32 actor){
+    return BattleSide_GetControl(TagFusion_Controller(actor))==BTL_CONTROL_PAD;
+}
+static s32 TagRevive_CpuAllowed(s32 actor){
+    extern s32 TagFusion_IsFusedBody(s32);
+    return (sTagReviveCpu&1)&&(!TagFusion_IsFusedBody(actor)||(sTagReviveCpu&2));
+}
 static f32 sTagReviveRange;
 
 static s32 TagRevive_Setting(const char *key,s32 fallback,s32 low,s32 high){
@@ -36,7 +43,7 @@ void TagRevive_Reset(void){
     sTagRevivePercent=TagRevive_Setting("tag_revive_health",25,1,100);
     sTagReviveRange=(f32)TagRevive_Setting("tag_revive_radius",40,20,100);
     sTagReviveAlpha=TagRevive_Setting("tag_revive_opacity",30,10,80);
-    sTagReviveCpu=TagRevive_Setting("tag_revive_cpu",1,0,1);
+    sTagReviveCpu=TagRevive_Setting("tag_revive_cpu",1,0,3);
     sTagReviveClock=0;
 }
 /* A corpse first completes its fall. Queued reactions, model loads and paired
@@ -82,8 +89,20 @@ void TagRevive_PrepareInput(void){
     for(actor=0;actor<TagBattle_Count();++actor){
         TagReviveSlot *s=&sTagRevive[actor];s32 best=-1;f32 distance=1.0e20f,goal[4];
         s->busy=0;
+        if(TagFusion_Absent(actor)||TagRevive_HumanController(actor)){
+            if(s->target>=0){s->target=-1;s->retry=0;BtlAi_TagRescueInput(actor,NULL,0,0);}
+            continue;
+        }
+#ifdef BT4_TAG_TEAM_EXPANDED
+        {extern s32 TagFusion_PrepareCpuInput(s32);
+         if(TagFusion_PrepareCpuInput(actor))continue;}
+#endif
         if(s->retry>0){--s->retry;continue;}
-        if(!sTagReviveCpu||BattleSide_GetControl(actor)==BTL_CONTROL_PAD||!TagRevive_Idle(actor))continue;
+        if(!TagRevive_CpuAllowed(actor)){
+            if(s->target>=0){s->target=-1;BtlAi_TagRescueInput(actor,NULL,0,0);}
+            continue;
+        }
+        if(!TagRevive_Idle(actor))continue;
         for(i=0;i<TagBattle_Count();++i){
             f32 d;
             if(i==actor||!TagBattle_Allied(actor,i)||!TagRevive_Downed(i)||!sTagRevive[i].ready||
@@ -115,7 +134,7 @@ void TagRevive_Update(void){
     for(actor=0;actor<TagBattle_Count();++actor){
         TagReviveSlot *s=&sTagRevive[actor];f32 p[4],dx,dy,dz;s32 hp=BtlCharApi_GetHp(actor);
         BtlCharApi_GetBasePos(BattleSide_GetObjId(actor),p);
-        if(s->seen&&s->target>=0&&hp<s->hp&&BattleSide_GetControl(actor)!=BTL_CONTROL_PAD){
+        if(s->seen&&s->target>=0&&hp<s->hp&&!TagRevive_HumanController(actor)){
             s->retry=60;s->busy=0;BtlAi_TagRescueInput(actor,NULL,0,0);
         }
         dx=p[0]-s->last[0];dy=p[1]-s->last[1];dz=p[2]-s->last[2];
@@ -130,21 +149,21 @@ void TagRevive_Update(void){
     for(helper=0;helper<TagBattle_Count();++helper){
         s32 best=-1;f32 distance=1.0e20f;
         if(!TagRevive_Idle(helper)||!sTagRevive[helper].settled)continue;
-        if(BattleSide_GetControl(helper)!=BTL_CONTROL_PAD&&(!sTagReviveCpu||!sTagRevive[helper].busy))continue;
+        if(TagFusion_Absent(helper)||(!TagRevive_HumanController(helper)&&(!TagRevive_CpuAllowed(helper)||!sTagRevive[helper].busy)))continue;
         if(sTagReviveCharge){
             void *fighter=BtlChar_Get(helper);
             /* A full gauge can end the charge animation while the player
              * keeps the charge control held. Revival uses the same input. */
             extern s32 TagBattle_DevCombatActive(void);
             if(BtlAct_GetCurrent(fighter)!=0x37&&
-               (!TagBattle_DevCombatActive()||(BattleSide_GetControl(helper)==BTL_CONTROL_PAD&&
+               (!TagBattle_DevCombatActive()||(TagRevive_HumanController(helper)&&
                !BtlInput_IsHeld(fighter,BTLB_CHARGE))))continue;
         }
         for(actor=0;actor<TagBattle_Count();++actor){
             f32 d;
             if(!sTagRevive[actor].ready||!TagRevive_Downed(actor)||
                !TagBattle_Allied(actor,helper)||!TagRevive_InRange(helper,actor))continue;
-            if(BattleSide_GetControl(helper)!=BTL_CONTROL_PAD&&sTagRevive[helper].target!=actor)continue;
+            if(!TagRevive_HumanController(helper)&&sTagRevive[helper].target!=actor)continue;
             d=TagAssist_Distance(helper,actor);
             if(d<distance){distance=d;best=actor;}
         }

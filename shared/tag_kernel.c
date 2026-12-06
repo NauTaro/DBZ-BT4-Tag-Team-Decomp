@@ -20,6 +20,7 @@ int snprintf(char *dst,unsigned long cap,const char *fmt,...){
 }
 #endif
 static TtRoom room;static TtInputs frames;
+static TtFusionItems fusion_items;static unsigned fusion_parts;
 static unsigned char input[TT_WIRE_BYTES],output[TT_WIRE_BYTES];
 /* A centred quantised stick is 127,127. Zero would steer a late player's fighter. */
 static unsigned char neutral[TT_PAD_BYTES]={0,0,0,0,127,127};
@@ -130,6 +131,7 @@ int Kernel_Command(unsigned member){
         return Tt_ChooseItems(&room,member,epoch,seat,a,b,items);}
     case TTW_OPTIONS:{TtOptions options;if(!Ttw_GetOptions(input+24,&options))return TT_BAD_CHOICE;
         return Tt_SetOptions(&room,member,epoch,&options);}
+    case TTW_FUSION_ITEMS:return Ttw_AcceptFusionItems(&room,fusion_items,&fusion_parts,member,input);
     case TTW_LOAD:
         rc=Tt_BeginLoad(&room,member,epoch,read64(input+24));if(!rc){Tt_InputsReset(&frames,room.epoch,Tt_Count(&room));last_pad_valid=0;sync_reset();}return rc;
     case TTW_LOADED:return Tt_Loaded(&room,member,epoch,read64(input+24));

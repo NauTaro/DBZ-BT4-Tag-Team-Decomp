@@ -1,8 +1,8 @@
 import {ONLINE_SCHEMA} from './online_schema.mjs';
 import {DIOS_TUBE_SCHEMA,diosTubeCommand,diosTubeRecordLimit,diosTubePreviewLimit,pruneDiosTubePreviews} from './dios_tube.mjs';
 import {activateExistingDonors,getProfileMedia,ownProfileCard,profileAnimationRequestLimit,profileCard,saveProfileMedia} from './online_profile_cards.mjs';
-import {migrateCharacters,characterSelection,saveRankedCharacters,mirrorRanked,reportOnlineMatch} from './online_characters.mjs';
-import {rankedV2,searchPreference,acceptsOpponent,scoreRankedWinner,FILTER_TIMEOUT_MS} from './ranked_v2.mjs';
+import {migrateCharacters,characterSelection,saveRankedCharacters,mirrorRanked,reportOnlineMatch,voteRankedFighters,settleRankedMastery,rankedMasteryTop,rankedOwnMastery,queueRankedFighter,pairRankedFighters} from './online_characters.mjs';
+import {rankedV2,searchPreference,acceptsOpponent,opponentDistance,scoreRankedWinner,FILTER_TIMEOUT_MS} from './ranked_v2.mjs';
 import {advanceRankedMonth,rankedCollection,rankedMonthAt,rankedMonthEnd,monthlyRanked} from './ranked_seasons.mjs';
 import {claimRankedRock,claimQuickRock,RANKED_ROCK_WIRE,rollRankedRock,rollQuickRock} from './ranked_rocks.mjs';
 import {admitAbandonment,abandonmentEnabled,abandonmentProof,confirmAbandonment,confirmedAbandonment,eloForfeitReward,ABANDONMENT_PENALTY,ABANDONMENT_GRACE_MS} from './ranked_abandonment.mjs';
@@ -10,6 +10,11 @@ const bytes=s=>new TextEncoder().encode(s).length;
 const error=code=>{throw new Error(code);};
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const ROOM_LEASE_MS=60*60*1000;
+const exclusiveCostumes = Object.freeze([
+    {id:'gohan-black-saiyaman', name:'Traje negro de Saiyaman'},
+    {id:'videl-great-saiyawoman', name:'Gran Saiyamana'},
+]);
+
 export function clientAtLeast(actual,minimum){
     const parse=v=>typeof v==='string'&&v.match(/^(\d+)\.(\d+)(?:\.(\d+)(?:\.(\d+))?)?(?:-R(\d+)(?:\.(\d+))?)?$/);
     const a=parse(actual),b=parse(minimum);if(!a||!b)return false;
@@ -78,9 +83,20 @@ export class OnlineCore {
         return this.rows('SELECT costume FROM online_costume_grants WHERE user_id=? ORDER BY costume', user)
             .map(row => row.costume);
     }
+    costumeAdministration(query) {
+        const search = typeof query === 'string' ? query.normalize('NFKC').trim().toLocaleLowerCase('en-US') : '';
+        if (search.length > 36 || /[\x00-\x1f\x7f]/.test(search)) error('BAD_REQUEST');
+        const users = search ? this.rows(`SELECT u.id AS user,n.name
+            FROM online_users u LEFT JOIN online_names n ON n.user_id=u.id
+            WHERE u.id=? OR instr(n.normalized,?)>0
+            ORDER BY (u.id=? OR n.normalized=?) DESC,n.normalized,u.id LIMIT 25`,
+            search,search,search,search) : [];
+        return {costumes:exclusiveCostumes,
+            users:users.map(entry=>({...entry,costumes:this.costumeAccess(entry.user)}))};
+    }
     setCostumeAccess({user, costume, enabled}) {
         if (typeof user !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(user) ||
-            !['gohan-black-saiyaman', 'videl-great-saiyawoman'].includes(costume) ||
+            !exclusiveCostumes.some(entry=>entry.id===costume) ||
             typeof enabled !== 'boolean' || !this.one('SELECT 1 FROM online_users WHERE id=?', user)) {
             throw new Error('BAD_ACCOUNT');
         }
@@ -97,6 +113,7 @@ export class OnlineCore {
         const ranked=r.wire.startsWith('ranked-v1:');
         const members=this.rows(`SELECT m.peer,m.name,m.role,m.udp,c.name_color,c.background,c.decoration,c.premium_until
             ,p.rating,p.wins,p.losses
+            ,(SELECT country FROM online_profile_countries WHERE user_id=m.user_id) country
             ,(SELECT json_group_array(costume) FROM online_costume_grants WHERE user_id=m.user_id) costumes
             ,(SELECT id FROM online_profile_media WHERE user_id=m.user_id AND kind='avatar') avatar
             ,(SELECT id FROM online_profile_media WHERE user_id=m.user_id AND kind='motion') motion
@@ -107,6 +124,7 @@ export class OnlineCore {
              WHERE m.room=? ORDER BY m.peer`,r.id);
         const now=this.now();
         const matchV2=ranked&&this.one('SELECT 1 FROM ranked_v2_matches WHERE match_id=?',r.generation);
+        const picks=ranked&&this.one('SELECT a,b FROM ranked_match_picks WHERE match_id=?',r.generation);
         const round=matchV2?(this.one('SELECT round FROM ranked_v2_rematches WHERE match_id=?',r.generation)?.round??1):0;
         const event=this.dragonBallEvent();
         const rock=event&&r.wire.startsWith('ranked-v1:')&&r.wire.endsWith(RANKED_ROCK_WIRE)&&m.role==='player'
@@ -114,6 +132,7 @@ export class OnlineCore {
         const quick=event&&m.role==='player'&&r.mode==='duel'&&!r.wire.startsWith('ranked-v1:')
             ? this.one('SELECT seed FROM quick_rock_matches WHERE match_id=? AND (a=? OR b=?)',r.generation,user,user) : null;
         return {version:1,room:r.id,code:r.code,generation:r.generation,mode:r.mode,wire:r.wire,content:r.content,
+            ...(picks?{ranked_picks:[picks.a,picks.b]}:{}),
             ...(rock?{ranked_rock_seed:rock.seed}:{}),...(round?{ranked_round:round}:{}),
             ...(quick?{quick_rock_seed:quick.seed}:{}),
             rules:r.rules,host:1,self:m.peer,capacity:r.capacity,joinable:!!r.joinable,expires_at:new Date(r.expires).toISOString(),
@@ -127,7 +146,7 @@ export class OnlineCore {
                     const costumes = JSON.parse(member.costumes);
                     if (costumes.length) entry.costumes = costumes;
                 }
-                if(member.name_color==null&&!avatar)return entry;
+                if(member.name_color==null&&!avatar&&!member.country)return entry;
                 const card=profileCard(member,now);
                 card.media={...(avatar?{avatar}:{}),...(card.premium&&motion?{motion}:{}),...(card.premium&&banner?{banner}:{}),
                     ...(card.premium&&banner_motion?{banner_motion}:{})};
@@ -146,6 +165,7 @@ export class OnlineCore {
         const now=this.now();for(const r of this.rows('SELECT id FROM online_rooms WHERE expires<=?',now))this.close(r.id);
         pruneDiosTubePreviews(this,now);
         this.run('DELETE FROM ranked_disconnect_claims WHERE last_seen<?',now-300000);
+        this.run('DELETE FROM ranked_skill_reports WHERE EXISTS (SELECT 1 FROM ranked_matches m WHERE m.id=match_id AND (m.admitted<? OR m.completed IS NOT NULL OR m.void=1))',now-5400000);
         for(const [table,column] of [['online_queue','expires'],['online_signals','expires'],['online_presence','expires'],['online_sessions','expires']])this.run(`DELETE FROM ${table} WHERE ${column}<=?`,now);
         // Profiles, registered names, match results and rating history are never pruned.
     }
@@ -203,6 +223,10 @@ export class OnlineCore {
         const wire=ranked?'ranked-v1:'+roomWire:roomWire;
         const desired=a.mode==='tag'?({'ffa6-114':6,'2v2-114':4,'5v5-114':10}[a.rules]||0):2;
         if(!desired)error('BAD_PROFILE');
+        if(ranked){
+            if(!this.one('SELECT 1 FROM online_queue WHERE user_id=? AND expires>?',user,this.now()))queueRankedFighter(this,user,undefined);
+            queueRankedFighter(this,user,a.fighter);
+        }
         this.run('INSERT INTO online_queue VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET expires=excluded.expires',user,a.mode,wire,a.content,a.rules,name,this.now()+60000,this.now());
         // Changing queue requires an explicit cancellation; it cannot mutate an existing match.
         if(ranked&&!event)this.run('UPDATE online_queue SET wire=? WHERE user_id=? AND wire=?',wire,user,wire+RANKED_ROCK_WIRE);
@@ -231,10 +255,13 @@ export class OnlineCore {
                 user,preference.points,region,a.region_filter?1:0);
             const now=this.now(),initial=this.rankedScoring()==='streak'?0:1000;
             const players=this.rows(`SELECT q.user_id,q.made,coalesce(p.rating,?) rating,
+                     coalesce(p.wins,0) wins,coalesce(p.losses,0) losses,
+                     sk.samples skill_samples,sk.counter_rate,sk.combo_avg,
                      coalesce(f.points,'similar') points,coalesce(f.region,'') region,
                      coalesce(f.region_only,0) region_only
                 FROM online_queue q
                 LEFT JOIN ranked_players p ON p.user_id=q.user_id AND p.ruleset='solo'
+                LEFT JOIN ranked_skill sk ON sk.user_id=q.user_id
                 LEFT JOIN ranked_queue_preferences f ON f.user_id=q.user_id
                 WHERE q.mode=? AND q.wire=? AND q.content=? AND q.rules=? AND q.expires>?
                   AND NOT EXISTS (SELECT 1 FROM ranked_queue_rematches rm WHERE rm.user_id=q.user_id)
@@ -245,7 +272,15 @@ export class OnlineCore {
                 ORDER BY q.made,q.user_id`,initial,a.mode,wire,a.content,a.rules,now,user,now-30000,user,user);
             const me=players.find(row=>row.user_id===user);
             const accepts=(x,y)=>acceptsOpponent({...x,region:x.region_only?x.region:''},y,now);
-            const opponent=players.find(row=>row.user_id!==user&&accepts(me,row)&&accepts(row,me));
+            let opponent = null, bestDistance = Infinity;
+            for (const candidate of players) {
+                if (!me || candidate.user_id === user || !accepts(me,candidate) || !accepts(candidate,me)) continue;
+                const distance = opponentDistance(me, candidate);
+                if (distance < bestDistance) {
+                    bestDistance = distance;
+                    opponent = candidate;
+                }
+            }
             waiting=opponent?[me,opponent].sort((a,b)=>a.made-b.made||a.user_id.localeCompare(b.user_id)):[];
         }else if(ranked){
             const now=this.now();
@@ -280,6 +315,7 @@ export class OnlineCore {
             const now=this.now(),season=this.rankedSeason(),b=waiting[1].user_id,streak=this.rankedScoring()==='streak';
             for(const u of [host,b])this.run("INSERT INTO ranked_players(user_id,ruleset,name,rating) VALUES(?,'solo',?,?) ON CONFLICT(user_id,ruleset) DO UPDATE SET name=excluded.name",u,this.name(u),streak?0:1000);
             this.run('INSERT INTO ranked_matches(id,season,a,b,admitted,seen_a,seen_b) VALUES(?,?,?,?,?,?,?)',first.generation,season,host,b,now,now,now);
+            pairRankedFighters(this,first.generation,host,b);
             admitAbandonment(this,first.generation);
             if(rankedV2(this))this.run('INSERT INTO ranked_v2_matches VALUES(?)',first.generation);
             if(rematch)this.run('INSERT INTO ranked_v2_rematches VALUES(?,?,?)',first.generation,rematch.id,rematch.round+1);
@@ -309,6 +345,33 @@ export class OnlineCore {
         this.run('INSERT INTO online_signals(room,generation,recipient,body,expires) VALUES(?,?,?,?,?)',m.room,m.generation,other.user_id,JSON.stringify(body),this.now()+60000);
         this.events.push({user:other.user_id,event:'bt4.signal',body});return {version:1,state:'sent'};
     }
+    recordRankedSkill(match, user, skill) {
+        const maximum = [1000, 128, 100];
+        if (!Array.isArray(skill) || skill.length !== 2 || !skill.every(side =>
+            Array.isArray(side) && side.length === maximum.length &&
+            side.every((n, i) => Number.isInteger(n) && n >= 0 && n <= maximum[i]))) return;
+
+        this.run('INSERT OR IGNORE INTO ranked_skill_reports VALUES(?,?,?)', match.id, user, JSON.stringify(skill));
+    }
+
+    settleRankedSkill(match) {
+        const rows = this.rows('SELECT stats FROM ranked_skill_reports WHERE match_id=?', match.id);
+        this.run('DELETE FROM ranked_skill_reports WHERE match_id=?', match.id);
+        if (rows.length !== 2 || rows[0].stats !== rows[1].stats) return;
+
+        const sides = JSON.parse(rows[0].stats);
+        for (const [side, user] of [match.a, match.b].entries()) {
+            const [hits, counters, combo] = sides[side];
+            const otherHits = sides[1 - side][0];
+            if (hits + otherHits < 8) continue;
+            const rate = Math.min(1, counters / Math.max(12, otherHits));
+            this.run(`INSERT INTO ranked_skill VALUES(?,1,?,?) ON CONFLICT(user_id) DO UPDATE SET
+                counter_rate=ranked_skill.counter_rate+(excluded.counter_rate-ranked_skill.counter_rate)/min(samples+1,24),
+                combo_avg=ranked_skill.combo_avg+(excluded.combo_avg-ranked_skill.combo_avg)/min(samples+1,24),
+                samples=min(samples+1,24)`, user, rate, combo);
+        }
+    }
+
     streakDelta(user,rating,winner,opponentRating){
         if(!winner)return 0;
         const current=this.one('SELECT wins,points FROM ranked_streaks WHERE user_id=?',user)||{wins:0,points:0};
@@ -338,18 +401,19 @@ export class OnlineCore {
         const b=this.one("SELECT rating FROM ranked_players WHERE user_id=? AND ruleset='solo'",m.b).rating;
         const streak=!!this.one('SELECT 1 FROM ranked_streak_matches WHERE match_id=?',m.id);
         const abandonment=confirmedAbandonment(this,m,winner,digest);
-        const v2=!!this.one('SELECT 1 FROM ranked_v2_matches WHERE match_id=?',m.id);
+        const elo=!!this.one('SELECT 1 FROM ranked_match_picks WHERE match_id=?',m.id);
+        const v2=!elo&&!!this.one('SELECT 1 FROM ranked_v2_matches WHERE match_id=?',m.id);
         let deltas=[0,0];
         if(v2)deltas=this.rankedV2Delta(m,winner,a,b,abandonment);
         else if(abandonment){
             const wi=winner===m.a?0:1,li=1-wi,ratings=[a,b];
-            deltas[wi]=streak?this.streakDelta(winner,ratings[wi],winner,ratings[li]):eloForfeitReward(ratings[wi],ratings[li]);
+            deltas[wi]=streak&&!elo?this.streakDelta(winner,ratings[wi],winner,ratings[li]):eloForfeitReward(ratings[wi],ratings[li]);
             deltas[li]=-Math.min(ratings[li],abandonment.penalty);
             // A confirmed departure resets the quitter's streak.
             this.run('INSERT INTO ranked_streaks VALUES(?,0,0) ON CONFLICT(user_id) DO UPDATE SET wins=0,points=0',abandonment.quitter);
             this.run('UPDATE ranked_abandonments SET penalty_applied=?,reward_applied=? WHERE match_id=?',-deltas[li],deltas[wi],m.id);
-        }else if(streak)deltas=[this.streakDelta(m.a,a,winner,b),this.streakDelta(m.b,b,winner,a)];
-        if(!v2&&!streak&&!abandonment){
+        }else if(streak&&!elo)deltas=[this.streakDelta(m.a,a,winner,b),this.streakDelta(m.b,b,winner,a)];
+        if(!v2&&(!streak||elo)&&!abandonment){
             const score=winner===m.a?1:winner===m.b?0:.5;
             const gain=Math.max(-a,b-100000,Math.min(b,100000-a,Math.round(32*(score-1/(1+10**((b-a)/400))))));
             deltas=[gain,-gain];
@@ -362,6 +426,7 @@ export class OnlineCore {
         }
         this.run('DELETE FROM ranked_disconnect_claims WHERE match_id=?',m.id);
         this.run('UPDATE ranked_matches SET completed=?,winner=?,digest=? WHERE id=?',this.now(),winner,digest,m.id);
+        settleRankedMastery(this,m,winner);
         mirrorRanked(this,this.one('SELECT * FROM ranked_matches WHERE id=?',m.id));
     }
     ranked(user,op,a,region){
@@ -380,11 +445,13 @@ export class OnlineCore {
             const scoring=this.rankedScoring();
             const v2=rankedV2(this);
             const streak=v2||scoring==='streak'?this.one('SELECT wins,points FROM ranked_streaks WHERE user_id=?',user):null;
-            return {version:1,enabled:!paused,season,scoring:v2?'ranked_v2':scoring,filter_timeout_seconds:v2?FILTER_TIMEOUT_MS/1000:0,normal_loss_policy:'opponent_rating_v1',forfeit_penalty:abandonmentEnabled(this)?ABANDONMENT_PENALTY:0,forfeit_grace_seconds:ABANDONMENT_GRACE_MS/1000,weekly_reset:false,monthly_reset:monthly,reset_period:monthly?'monthly':null,ranked_rocks:monthly&&this.dragonBallEvent(),next_reset_at:monthly?new Date(rankedMonthEnd(this.now())).toISOString():null,
+            return {version:1,enabled:!paused,season,mastery:true,scoring:v2?'ranked_v2':scoring,filter_timeout_seconds:v2?FILTER_TIMEOUT_MS/1000:0,normal_loss_policy:'opponent_rating_v1',forfeit_penalty:abandonmentEnabled(this)?ABANDONMENT_PENALTY:0,forfeit_grace_seconds:ABANDONMENT_GRACE_MS/1000,weekly_reset:false,monthly_reset:monthly,reset_period:monthly?'monthly':null,ranked_rocks:monthly&&this.dragonBallEvent(),next_reset_at:monthly?new Date(rankedMonthEnd(this.now())).toISOString():null,
+                fighter_mastery:rankedOwnMastery(this,season,user),
                 ...(this.dragonBallEvent()?rankedCollection(this,user):{dragon_balls:0,collection_position:0}),streak_wins:streak?.wins??0,streak_points:streak?.points??0,
                 ...(this.one("SELECT rating,wins,losses FROM ranked_players WHERE user_id=? AND ruleset='solo'",user)||{rating:scoring==='streak'?0:1000,wins:0,losses:0})};
         }
         if(op==='top'){
+            if(Object.hasOwn(a,'fighter'))return rankedMasteryTop(this,season,a.fighter);
             let top=this.one('SELECT * FROM ranked_top WHERE season=?',season);
             if(!top||top.updated<=this.now()-600000){
                 const rows=this.rows(`SELECT p.name,p.rating,w.wins,w.losses,
@@ -430,10 +497,14 @@ export class OnlineCore {
             if(!Number.isInteger(a.outcome)||a.outcome<0||a.outcome>2||typeof a.digest!=='string'||!/^[a-f0-9]{64}$/.test(a.digest))error('BAD_RESULT');
             const old=this.one('SELECT * FROM ranked_reports WHERE match_id=? AND user_id=?',m.id,user);
             if(old&&(old.digest!==a.digest||old.outcome!==a.outcome))error('RESULT_CONFLICT');
+            voteRankedFighters(this,m,user,selection);
             this.run('INSERT OR IGNORE INTO ranked_reports VALUES(?,?,?,?)',m.id,user,a.outcome,a.digest);
+            this.recordRankedSkill(m,user,a.skill);
             const other=this.one('SELECT * FROM ranked_reports WHERE match_id=? AND user_id<>?',m.id,user);if(!other)return result('waiting');
             if(other.digest!==a.digest||other.outcome!==a.outcome)return result('disputed');
-            this.settlement(m,a.outcome===0?m.a:a.outcome===1?m.b:null,a.digest);return result('applied');
+            this.settlement(m,a.outcome===0?m.a:a.outcome===1?m.b:null,a.digest);
+            this.settleRankedSkill(m);
+            return result('applied');
         }
         if(!['heartbeat','forfeit'].includes(op))error('BAD_REQUEST');
         const side=user===m.a?'a':'b',firstStart=m['started_'+side]==null,previousSeen=m['seen_'+side];

@@ -85,6 +85,7 @@ extern s32 BtlColl_StartThrow(HitChr *a, HitChr *b, s32 tech, u32 flags);
 extern HitMember *BtlMember_GetActive(HitChr *chr);
 extern HitGauge *BtlMember_GetActiveGauge(HitChr *chr);
 extern void BtlMember_Damage(HitChr *chr, s32 amount, s32 flags);
+extern s32 BtlMember_CombatDamage(HitChr *chr, s32 amount, s32 flags);
 #ifdef BT4_TAG_TEAM_EXPANDED
 extern s32 TagBattle_Boss(s32),TagBattle_CombatDamage(s32,s32,s32);
 #define TAG_DAMAGE(atk,def,amount) TagBattle_CombatDamage((atk)->player,(def)->player,amount)
@@ -697,6 +698,16 @@ s32 BtlHit_CheckGuard(HitChr *atk, HitChr *def, s32 *full) {
     if (!BtlChar_IsFree(def)) {
         return 0;
     }
+#ifdef BT4_TAG_TEAM_EXPANDED
+    {
+        extern s32 BtlAssault_Guard(s32,s32,s32);
+        const s32 defended=BtlAssault_Guard(atk->player,def->player,BtlAct_GetCurrent(atk));
+        if(defended>=0){
+            if(defended)BtlHit_ApplyGuard(atk,def,2);
+            return defended;
+        }
+    }
+#endif
     guard = BtlColl_GetGuardKind(def);
     if (BtlChar_GetObj(atk)->hitNo == 0 && (BtlAnim_GetFlags(BtlAnim_GetId(def)) & 0x31) && def->unk1070 > 0) {
 #ifdef BT4_TAG_TEAM_EXPANDED
@@ -743,6 +754,15 @@ s32 BtlHit_CheckGuard(HitChr *atk, HitChr *def, s32 *full) {
     if (guard == 0) {
         return 0;
     }
+#ifdef BT4_TAG_TEAM_EXPANDED
+    /* Use the native guard-break reaction for a level-three Smash. The
+     * Assault timing rule above only applies to the actual Assault strike. */
+    extern s32 BtlAtk_GetSmashLevel(void *);
+    if (guard != 6 && BtlAtk_GetSmashLevel(atk) == 3) {
+        BtlHit_ApplyGuard(atk, def, 5);
+        return 1;
+    }
+#endif
     res = 0;
     switch (guard) {
     case 1:
@@ -1100,6 +1120,12 @@ void BtlHit_TestHit(HitChr *chr) {
         s32 oppIdx = BtlOpp_GetPlayer(chr);
         HitChr *opp = BtlChar_Get(oppIdx);
 
+#ifdef BT4_TAG_TEAM_EXPANDED
+        extern s32 BtlAssault_AllowsTarget(s32,s32,s32);
+        extern void BtlAssault_OnMiss(s32,s32);
+        const s32 action=BtlAct_GetCurrent(chr);
+        if(!BtlAssault_AllowsTarget(chr->player,oppIdx,action))return;
+#endif
         if (__builtin_fabsf(BtlOpp_GetYawFromFacing(chr)) < 1.5707963f) {
             ok = 1;
         }
@@ -1110,13 +1136,16 @@ void BtlHit_TestHit(HitChr *chr) {
             BtlChar_SetHeldFlag(chr, 0x60);
             if (BtlHit_IsVoid(chr, opp) || BtlHit_CheckDodge(chr, opp) || BtlHit_CheckArmor(chr, opp) ||
                 BtlHit_CheckRepel(chr, opp)) {
+#ifdef BT4_TAG_TEAM_EXPANDED
+                BtlAssault_OnMiss(chr->player,action);
+#endif
                 /* BT4's low-ki vanish exit does not stun the attacking fighter. */
                 if (!BtlChar_TestFlag(opp, 0x76)) {
                     BtlChar_SetHeldFlag(chr, 0x5C);
                 }
             } else if (BtlHit_CheckGuard(chr, opp, &full)) {
                 if (full) {
-                    BtlMember_Damage(opp,TAG_DAMAGE(chr,opp,BtlAtk_GetGuardDamage(chr)),0xC);
+                    BtlMember_CombatDamage(opp,TAG_DAMAGE(chr,opp,BtlAtk_GetGuardDamage(chr)),0xC);
                 }
             } else if (!BtlHit_CheckThrowBreak(chr, opp)) {
                 st->target = oppIdx;
@@ -1272,12 +1301,35 @@ void BtlHit_ApplyHit(HitChr *atk) {
         BtlChar_SetHeldFlag(atk, 0x5C);
         return;
     }
-    if (react == 0x14) {
-        if (BtlParam_GetFlags(atk) & 0x200) {
-            react = 0x25;
+    if (react == 0x14 || (kind == 0x55 && react == 0x25)) {
+        s32 slam = react == 0x25 || (BtlParam_GetFlags(atk) & 0x200) != 0;
+#ifdef PORT
+        extern s32 PortWarrior_GrabSlam(void *obj, s32 original);
+        if (kind == 0x55) {
+            slam = PortWarrior_GrabSlam(BtlChar_GetObj(atk), slam);
         }
+#endif
+        react = slam ? 0x25 : 0x14;
     }
 #ifdef BT4_TAG_TEAM_EXPANDED
+    extern s32 TagAirCombo_StopsLaunch(s32,s32,s32);
+    extern s32 BtlAssault_CloseHit(s32,s32,s32);
+    const s32 closeAssault=react>2&&def->unkE18<=0&&!TagBattle_Boss(def->player)&&
+        BtlAssault_CloseHit(atk->player,def->player,BtlAct_GetCurrent(atk));
+    if (closeAssault) {
+        const f32 dx = BtlChar_GetPos(def)->pos.x - BtlChar_GetPos(atk)->pos.x;
+        const f32 dz = BtlChar_GetPos(def)->pos.z - BtlChar_GetPos(atk)->pos.z;
+        if (dx * dx + dz * dz > 0.0001f)
+            yaw = atan2f(dx, dz);
+        react = 17;
+    }
+    f32 assaultYaw = yaw, assaultPitch = 0.0f;
+    if (closeAssault) {
+        extern void BtlAssault_ApplyDirection(s32,f32 *,f32 *);
+        BtlAssault_ApplyDirection(atk->player,&assaultYaw,&assaultPitch);
+    }
+    const s32 airComboStop=react>2&&!TagBattle_Boss(def->player)&&
+        TagAirCombo_StopsLaunch(atk->player,def->player,relayPreviousAction);
     {extern s32 TagRelay_Reaction(s32,s32,s32,s32);extern f32 TagRelay_LaunchYaw(s32,s32,f32);
     react=TagRelay_Reaction(atk->player,def->player,react,relayPreviousAction);
     if(react==17)yaw=TagRelay_LaunchYaw(atk->player,def->player,yaw);}
@@ -1299,6 +1351,26 @@ void BtlHit_ApplyHit(HitChr *atk) {
         }
         break;
     }
+#ifdef BT4_TAG_TEAM_EXPANDED
+    extern s32 BtlAct_SmashVanishDirection(void *,f32 *,f32 *);
+    f32 vanishYaw, vanishPitch;
+    s32 vanishDirection = BtlAct_SmashVanishDirection(atk, &vanishYaw, &vanishPitch);
+    if (vanishDirection && react > 2) {
+        /* Any directional variant should launch on clean contact. */
+        if (vanishDirection == 1) {
+            const f32 dx = BtlChar_GetPos(def)->pos.x - BtlChar_GetPos(atk)->pos.x;
+            const f32 dz = BtlChar_GetPos(def)->pos.z - BtlChar_GetPos(atk)->pos.z;
+            if (dx * dx + dz * dz > 0.0001f)
+                vanishYaw = atan2f(dx,dz);
+        }
+        yaw = vanishYaw;
+        react = 17;
+    } else {
+        vanishDirection = 0;
+    }
+    extern void BtlAct_MarkDirectedVanishLaunch(s32,s32);
+    BtlAct_MarkDirectedVanishLaunch(def->player, closeAssault && react == 17 ? 2 : vanishDirection != 0);
+#endif
     def->react.reaction = react;
     if (react != 2) {
         def->react.unk4 = BtlAtk_GetReactionSub(atk);
@@ -1390,7 +1462,11 @@ void BtlHit_ApplyHit(HitChr *atk) {
         } else {
             def->react.back = back;
             def->react.yaw = yaw;
-            BtlMove_SetImpulseYaw(def, def->react.yaw, BtlAtk_GetPushOnHit(atk));
+#ifdef BT4_TAG_TEAM_EXPANDED
+            if(airComboStop)BtlMove_SetImpulseYaw(def,def->react.yaw,0.f);
+            else
+#endif
+                BtlMove_SetImpulseYaw(def, def->react.yaw, BtlAtk_GetPushOnHit(atk));
             if (af & 0x100) {
                 BtlChar_SetFlag(def, 0x94);
                 a = BtlAtk_GetLaunchAngleA(atk);
@@ -1411,6 +1487,18 @@ void BtlHit_ApplyHit(HitChr *atk) {
             def->react.launchB = 0.0f;
         }
     }
+#ifdef BT4_TAG_TEAM_EXPANDED
+    if (vanishDirection || closeAssault) {
+        if (closeAssault) {
+            vanishYaw = assaultYaw;
+            vanishPitch = assaultPitch;
+        }
+        def->react.yaw = vanishYaw;
+        def->react.turnYaw = BtlUtil_WrapAngle(vanishYaw + 3.14159265f);
+        def->react.turnPitch = vanishPitch;
+        BtlChar_SetFlag(def, 0x94);
+    }
+#endif
     if (kind == 0x55) {
         s32 v = (BtlParam_GetFlags(atk) >> 19) & 1;
 
@@ -1456,7 +1544,7 @@ void BtlHit_ApplyHit(HitChr *atk) {
             type = 0x200000 + atk->unkE0C;
             break;
         }
-        BtlMember_Damage(def,TAG_DAMAGE(atk,def,dmg),type);
+        BtlMember_CombatDamage(def,TAG_DAMAGE(atk,def,dmg),type);
         break;
     }
     }
@@ -1478,6 +1566,13 @@ void BtlHit_ApplyHit(HitChr *atk) {
     }
 #endif
 }
+
+#ifdef BT4_TAG_TEAM_EXPANDED
+s32 BtlHit_SmashVanishHeadingMatches(HitChr *def, f32 yaw, f32 pitch) {
+    return def->react.yaw==yaw&&def->react.turnYaw==BtlUtil_WrapAngle(yaw+3.14159265f)&&
+        def->react.turnPitch==pitch?1:-def->react.reaction;
+}
+#endif
 
 /*
  * Tail of the object, 0x1CA520..0x1CA6D0: the per-frame collision step and the guard kind of the current

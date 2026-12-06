@@ -4,6 +4,8 @@
 #include "sys/save.h"
 #ifdef PORT
 #include <stdio.h>
+extern int Port_Setting(const char *, int), Port_GameProfileLanguage(void);
+extern void Port_SettingSave(const char *, int), Port_SettingsWrite(void);
 extern void Port_MenuPage(int screen); /* port/src/gs_marker.c: widescreen menus */
 extern void Port_MenuFill(int on);
 extern int Port_MenuPart(int part);
@@ -570,6 +572,16 @@ void DuelMenu_Draw(void) {
     if(sTagHome){
         Ps_PageSet();Ps_SetShift(0);
         Ps_Sprite(TBO_TAG_LOGO,Ps_Left()+4,4,Ps_Left()+189,76,0,0,1,1,PS_PLAIN,0x80);
+    } else if ((DM->level == DUEL_LEVEL_SETTING || DM->level == DUEL_LEVEL_VALUE) &&
+               DM->sel[DUEL_LEVEL_SETTING] == 1) {
+        static const char *const adaptive[3][2] = {
+            {"Select: IA adaptativa desactivada", "Select: IA adaptativa activada"},
+            {"Select: Adaptive CPU off", "Select: Adaptive CPU on"},
+            {"Select: IA adaptativa desligada", "Select: IA adaptativa ligada"}
+        };
+        s32 lang = Port_GameProfileLanguage();
+        TagMenu_Message(adaptive[lang >= 0 && lang <= 2 ? lang : 1]
+                               [Port_Setting("duel_adaptive_cpu", 0) == 1]);
     } else if(DM->level==DUEL_LEVEL_TYPE&&DM->sel[DUEL_LEVEL_TYPE]==3&&DuelMenu_TagAvailable()){
         TagMenu_Message("Create a local Tag Team battle with CPU fighters.");
     } else
@@ -861,6 +873,14 @@ void DuelMenu_Input(s32 *result) {
         }
         break;
     case DUEL_LEVEL_SETTING:
+#ifdef PORT
+        if (DM_CUR == 1 && (gPad[0].gamePressed & PADG_SELECT)) {
+            Port_SettingSave("duel_adaptive_cpu", Port_Setting("duel_adaptive_cpu", 0) != 1);
+            Port_SettingsWrite();
+            Snd_PlaySe(1, 1);
+            break;
+        }
+#endif
         if (gPad[0].gameRepeat & PADG_UP) {
             DM->idle = 0;
             DM_LEVEL_GOTO("fl_off_start");

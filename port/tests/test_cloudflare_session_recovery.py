@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 class SessionRecoveryTests(unittest.TestCase):
     def test_recovery_and_identity_preservation(self):
         source = (ROOT / 'port/src/gs/cloudflare_signal.inc').read_text(encoding='utf-8')
-        auth = source[source.index('static bool cloudStoreSession('):source.index('#include "online_oauth_client.inc"')]
+        auth = source[source.index('static bool cloudStoreSession('):source.index('#include "online_password_client.inc"')]
         header = (ROOT / 'port/third_party/voice/json.hpp').as_posix()
         fixture = r'''
 #include <array>

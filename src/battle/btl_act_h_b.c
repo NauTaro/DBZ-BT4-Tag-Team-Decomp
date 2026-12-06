@@ -107,23 +107,41 @@ s32 BtlAct_Throw(BtlActHChr *chr, s32 phase) {
  */
 #ifdef PORT
 extern s32 BtlStage_ProbeGround(s32 zone, Vec4 *position, void *hit);
+extern s32 BtlStage_IsReady(void);
 extern s32 BtlChar_GetCount(void);
 
 static void BtlActThrow_RecoverCustomFloor(BtlActHChr *chr) {
     const s32 opponent = BtlOpp_GetPlayer(chr);
-    const BtlActHMember *member = BtlMember_GetActive(chr);
-    const BtlActHMember *other = opponent >= 0 && opponent < BtlChar_GetCount()
-        ? BtlMember_GetActive(BtlChar_Get(opponent)) : NULL;
+    extern s32 PortWarrior_IsBound(const void *obj);
+    const s32 customOpponent = opponent >= 0 && opponent < BtlChar_GetCount() &&
+        PortWarrior_IsBound(BtlChar_GetObj(BtlChar_Get(opponent)));
+    static const f32 depth[] = {2.0f, 8.0f, 24.0f, 64.0f, 160.0f};
     Vec4 *position;
     Vec4 probe;
     Vec4 floor[3];
+    u32 i;
 
-    if ((!member || member->costume < 8) && (!other || other->costume < 8)) return;
+    if (!customOpponent && !PortWarrior_IsBound(BtlChar_GetObj(chr))) return;
+    if (!BtlStage_IsReady()) return;
     position = &BtlChar_GetPos(chr)->pos;
-    probe = *position;
-    probe.y -= 160.0f;
-    if (BtlStage_ProbeGround(-1, &probe, floor) >= 0 && floor[0].y < position->y - 1.0f)
-        position->y = floor[0].y;
+    /* Probe from the nearest height first. An elevated starting point may belong to
+     * a different collision zone or see a platform above the fighters. */
+    for (i = 0; i < sizeof(depth) / sizeof(depth[0]); ++i) {
+        probe = *position;
+        probe.y -= depth[i];
+        if (BtlStage_ProbeGround(-1, &probe, floor) < 0) continue;
+        if (floor[0].y >= position->y - 1.0f && floor[0].y <= position->y + 1.0f) return;
+        if (floor[0].y >= probe.y - 1.0f && floor[0].y < position->y - 1.0f) {
+            position->y = floor[0].y;
+            return;
+        }
+    }
+    /* A throw with an oversized root track may slip past the stage stop during
+     * its held phase. Keep its release position inside the native lower bound. */
+    {
+        const f32 bottom = BtlStage_GetBottom();
+        if (position->y > bottom) position->y = bottom;
+    }
 }
 #endif
 
@@ -373,7 +391,15 @@ s32 BtlAct_SlamThrown(BtlActHChr *chr, s32 phase) {
             }
             if (!BtlChar_TestFlag(chr, 0x23) && BtlChar_TestFlag(chr, 0xF)) {
                 BtlAnim_Request(chr, 0x9B, 0.0f);
+#ifdef PORT
+                {
+                    const s32 opponent = BtlOpp_GetPlayer(chr);
+                    if (opponent >= 0 && opponent < BtlChar_GetCount())
+                        BtlChar_SetFlag(BtlChar_Get(opponent), 0x8C);
+                }
+#else
                 BtlChar_SetFlag(BtlChar_Get(BtlOpp_GetPlayer(chr)), 0x8C);
+#endif
             }
         }
         if (chr->work[1] != 0) {
@@ -2437,6 +2463,64 @@ s32 BtlDecide_Main(BtlActIChr *chr, s32 mask) {
  * The attack input table of a free fighter (rush attacks, ki blasts, charged attacks, throws ...). Same protocol as
  * BtlDecide_Main: groups enabled by `mask`, the first satisfied input queues its action(s); returns the count.
  */
+/* Heavy Finish is a named rush finisher with its own motion set on the
+ * active character. A Triangle step can instead select any rush finisher. */
+enum { BTL_RUSH_HEAVY_FINISH = 0x60 };
+
+/* Use the character's native Triangle follow-up for the selected rush step. */
+s32 BtlDecide_RushBlastFollow(BtlActIChr *chr, s32 step) {
+    s32 act = 0;
+
+    switch (BtlParam_GetUnk84(chr, step)) {
+    case 0:
+        act = BTL_RUSH_HEAVY_FINISH;
+        break;
+    case 1:
+        act = 0x61;
+        break;
+    case 2:
+        act = 0x62;
+        break;
+    case 3:
+        act = 0x63;
+        break;
+    case 4:
+        act = 0x66;
+        break;
+    case 5:
+        act = BtlChar_TestFlag(chr, 0x8F) ? 0x64 : 0x65;
+        break;
+    }
+    return act;
+}
+#ifdef BT4_TAG_TEAM_EXPANDED
+s32 BtlDecide_RushHeavyFinish(void) {
+    return BTL_RUSH_HEAVY_FINISH;
+}
+
+static s32 BtlDecide_AllowsSmashVanish(BtlActIChr *chr) {
+    extern s32 BtlAtk_IsFollowupSmash(void *);
+    const s32 action=BtlAct_GetCurrent(chr);
+    return action<0x47||action>0x52||BtlAtk_IsFollowupSmash(chr);
+}
+s32 BtlDecide_SmashVanish(BtlActIChr *chr) {
+    if (!TagBattle_Active()) return 0;
+    extern s32 BtlInput_IsHeld(void *,u32),BtlInput_IsPressed(void *,u32);
+    if(!BtlChar_IsFree(chr)||!BtlDecide_AllowsSmashVanish(chr)||chr->unkD70>=chr->unkD74||
+       !(BtlParam_GetFlags2(chr)&0x2000)||!BtlInput_IsPressed(chr,4)||
+       BtlInput_IsHeld(chr,0x1A00))return 0;
+    s32 action=0x5D;
+    if(TEST(0x46))action=0x5A;
+    else if(TEST(0x47))action=0x5B;
+    else if(TEST(0x44))action=0x5C;
+    chr->work[8]=action==0x5A?2:action==0x5B?3:action==0x5C?4:
+        BtlInput_IsHeld(chr,0x20)?5:1;
+    BtlColl_AddActionBit(chr,action);
+    BtlAct_SetQueue(chr,0,action);
+    return 1;
+}
+#endif
+
 s32 BtlDecide_Attack(BtlActIChr *chr, s32 mask) {
     if (!BtlChar_IsFree(chr)) {
         return 0;
@@ -2540,10 +2624,32 @@ s32 BtlDecide_Attack(BtlActIChr *chr, s32 mask) {
             return 1;
         }
     }
-    if ((mask & 4) && BtlMember_HasKi(chr, BtlKiBlast_GetKiCostOf(chr, 0)) && chr->unkDE0 < BtlParam_GetCount80(chr)
-        && BtlMove_CanFireBlast(chr, 0, NULL)) {
+#ifdef PORT
+    extern s32 BtlInput_IsPlainBlastTap(BtlActIChr *),BtlKiBlast_GetTypeOf(BtlActIChr *,u32);
+    extern s32 BtlKiBlast_GetHitsOf(BtlActIChr *,u32),BtlTaskList_HasFree(void *,s32);
+    extern void *EftChar_GetList(s32,s32);
+    extern s32 BattleSide_GetObjId(s32);
+    const s32 plainSphere=(mask&4)&&BtlInput_IsPlainBlastTap(chr)&&BtlKiBlast_GetTypeOf(chr,0)==0;
+    const s32 nativeLimit=BtlParam_GetCount80(chr);
+    extern s32 BtlAct_PlainSphereCost(s32,s32,s32,s32);
+    extern void BtlAct_SetPlainSpherePending(s32,s32);
+    const s32 volleyHits=plainSphere?BtlKiBlast_GetHitsOf(chr,0):0;
+    const s32 volley=volleyHits>0?volleyHits:1;
+    const s32 baseCost=(mask&4)?BtlKiBlast_GetKiCostOf(chr,0):0;
+    const s32 cost=plainSphere?BtlAct_PlainSphereCost(baseCost,nativeLimit,chr->unkDE0,volley):baseCost;
+    if ((mask & 4) && BtlMember_HasKi(chr,cost)
+        && (plainSphere ? (nativeLimit>0&&chr->unkDE0<=2*(s64)nativeLimit-volley&&
+            BtlTaskList_HasFree(EftChar_GetList(BattleSide_GetObjId(chr->player),1),volley)) :
+            (chr->unkDE0<nativeLimit&&BtlMove_CanFireBlast(chr,0,NULL)))) {
+#else
+    if ((mask & 4) && BtlMember_HasKi(chr, BtlKiBlast_GetKiCostOf(chr, 0))
+        && chr->unkDE0 < BtlParam_GetCount80(chr)&&BtlMove_CanFireBlast(chr,0,NULL)) {
+#endif
         BtlColl_AddActionBit(chr, 0xAE);
         if (TEST(0x59)) {
+#ifdef PORT
+            BtlAct_SetPlainSpherePending(chr->player,plainSphere);
+#endif
             if (BtlChar_TestFlag(chr, 5)) {
                 if (__builtin_fabsf(BtlOpp_GetYawFromFacing(chr)) > 1.7f) {
                     BtlAct_SetQueue(chr, 0, 0x3A);
@@ -2672,28 +2778,7 @@ s32 BtlDecide_Attack(BtlActIChr *chr, s32 mask) {
         }
     }
     if (mask & 0x200000) {
-        s32 act = 0;
-
-        switch (BtlParam_GetUnk84(chr, (chr->unkD60 + 4) % 5)) {
-        case 0:
-            act = 0x60;
-            break;
-        case 1:
-            act = 0x61;
-            break;
-        case 2:
-            act = 0x62;
-            break;
-        case 3:
-            act = 0x63;
-            break;
-        case 4:
-            act = 0x66;
-            break;
-        case 5:
-            act = BtlChar_TestFlag(chr, 0x8F) ? 0x64 : 0x65;
-            break;
-        }
+        s32 act = BtlDecide_RushBlastFollow(chr, (chr->unkD60 + 4) % 5);
         BtlColl_AddActionBit(chr, act);
         if (TEST(0x42)) {
             BtlAct_SetQueue(chr, 0, act);
@@ -2792,12 +2877,23 @@ s32 BtlDecide_Attack(BtlActIChr *chr, s32 mask) {
             return 1;
         }
     }
+#ifdef BT4_TAG_TEAM_EXPANDED
+    if ((mask & 0x100000) && !BtlDecide_AllowsSmashVanish(chr))
+        mask &= ~0x100000;
+#endif
     if (mask & 0x100000) {
         s32 ret = BtlDecide_QueueAttack(chr, 0x9B);
 
         if (ret > 0) {
             return ret;
         }
+#ifdef BT4_TAG_TEAM_EXPANDED
+        if (BtlDecide_SmashVanish(chr))
+            return 1;
+        if (chr->unkD70 >= chr->unkD74 &&
+            (BtlParam_GetFlags3(chr) & 0x1000) && !BtlChar_TestMemberUnk70(chr))
+            return BtlAct_QueueComboFinish(chr);
+#else
         if (chr->unkD70 < chr->unkD74) {
             if (BtlParam_GetFlags2(chr) & 0x2000) {
                 BtlColl_AddActionBit(chr, 0x5C);
@@ -2824,6 +2920,7 @@ s32 BtlDecide_Attack(BtlActIChr *chr, s32 mask) {
                 return ret;
             }
         }
+#endif
     }
     if ((mask & 0x400) && TEST(0x5F)) {
         BtlAct_SetQueue(chr, 0, 0x67);
@@ -2849,7 +2946,11 @@ s32 BtlDecide_Attack(BtlActIChr *chr, s32 mask) {
  * its kind needs, and its input. Queues the record's lead-in action(s) first, then the attack, and prepares the
  * attack parameters. Returns the number of actions queued. The only caller of BtlAct_PrepareAttack.
  */
+#ifdef BT4_TAG_TEAM_EXPANDED
+static s32 BtlDecide_QueueAttackInput(BtlActIChr *chr, s32 id, s32 bufferedInput) {
+#else
 s32 BtlDecide_QueueAttack(BtlActIChr *chr, s32 id) {
+#endif
     s32 list[8];
     s32 queued = 0;
     BtlActIAttackRec *rec;
@@ -2950,7 +3051,11 @@ s32 BtlDecide_QueueAttack(BtlActIChr *chr, s32 id) {
         input = 0x57;
         break;
     }
-    if (input >= 0 && !TEST(input)) {
+    if (input >= 0
+#ifdef BT4_TAG_TEAM_EXPANDED
+        && input != bufferedInput
+#endif
+        && !TEST(input)) {
         return 0;
     }
     switch (rec->leadIn) {
@@ -2993,3 +3098,14 @@ s32 BtlDecide_QueueAttack(BtlActIChr *chr, s32 id) {
     BtlAct_PrepareAttack(chr, id);
     return queued;
 }
+
+#ifdef BT4_TAG_TEAM_EXPANDED
+s32 BtlDecide_QueueAttack(BtlActIChr *chr, s32 id) {
+    return BtlDecide_QueueAttackInput(chr,id,-1);
+}
+
+s32 BtlDecide_QueueVanishCircle(BtlActIChr *chr) {
+    /* Native record 0x9B uses predicate 81 for the Circle input. */
+    return BtlDecide_QueueAttackInput(chr,0x9B,81);
+}
+#endif
