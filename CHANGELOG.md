@@ -1,13 +1,22 @@
 # BT4decomp 0.1.40.0 R4 1.0
 
+Compared with the public [R1 1.5 release](https://github.com/NauTaro/DBZ-BT4-Tag-Team-Decomp/releases/tag/v0.1.39.6-R1.5).
+
 ## Ranked, Duel and Tag Team
 
 - Ranked uses Elo for matches with two advance picks. Choose a fighter before searching, view a 3D preview, and check character mastery. Alternate forms share their base fighter's mastery.
+- Hold up or down for faster scrolling in the Ranked fighter list. L1 and R1 move by five fighters. The model preview waits briefly while scrolling so the list responds immediately.
+- The Ranked guide explains Elo, matchmaking filters, fighter mastery and confirmed quits in English, Spanish and Portuguese. All sections fit in one panel.
 - The five Ranked cards appear in the Ranked menu, in Match Found and in combat. Gold, Diamond and Kacchin Steel have animated artwork. Combat profile cards sit below the health gauges and display player flags.
 - Ranked matches on World Tournament variants continue after a ring-out. Other modes retain their stage rules.
 - Adaptive Duel opponents use recent guard, charge and attack patterns to choose counters. Tag Team radial controls and HUD stay in Tag Team.
 
 ## Z Warriors
+
+- Custom fighters retain the composed Color 1 model across clothing-damage events. Stock fighters still use their own damage variants.
+- Custom portraits fit inside the hexagonal fighter-select frame. High-resolution photos retain their size and use a smooth mask. Existing photos are updated when first used in the selector.
+- Online sharing rebuilds one playable costume and reuses cached portraits for matching recipes. Transfers recover dropped packets sooner. Quick matches and classic lobbies use the stock roster when the clients advertise different Z Warriors sharing versions.
+- The combat chat hotkey opens the input field. Press Enter to submit or Escape to close it. A letter used as the hotkey can be typed into a message once the field is open.
 
 - Create a warrior in the editor, save it and reopen its colours, glow and transformation settings.
 - Import BT3 warriors through the Workshop. BT3 appearances and native BT4 bodies can coexist.

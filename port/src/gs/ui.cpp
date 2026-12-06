@@ -1735,10 +1735,6 @@ static int chat_event(const SDL_Event *ev) {
         chat_close();
         return 1;
     }
-    if (ev->type == SDL_EVENT_KEY_DOWN && !sChatKeyHeld && !ev->key.repeat && key > 0 && (int)ev->key.scancode == key) {
-        chat_close();
-        return 1;
-    }
     if (ev->type == SDL_EVENT_KEY_UP && (int)ev->key.scancode == key) {
         sChatKeyHeld = false;
     }
@@ -3967,7 +3963,7 @@ static void chat_draw(void) {
                     SDL_snprintf(date,sizeof(date),"%04d-%02d-%02d %02d:%02d",local.year,local.month,local.day,local.hour,local.minute);
                 if (date[0]) ImGui::TextDisabled(PortOnline_Text("Chat muted until %s."),date);
                 else ImGui::TextDisabled("%s",PortOnline_Text("You are muted."));
-            } else ImGui::TextDisabled(sChatSoon ? "1 line/s: Enter to send" : "Enter: send   Esc/Tab: close   Ctrl+V: paste");
+            } else ImGui::TextDisabled(sChatSoon ? "1 line/s: Enter to send" : "Enter: send   Esc: close   Ctrl+V: paste");
         }
     }
     ImGui::End();

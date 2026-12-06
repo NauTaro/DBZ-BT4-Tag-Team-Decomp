@@ -7,11 +7,11 @@
 
 #define MAGIC 0x4e335442u
 enum { OPEN=ZWT_FIRST, ACCEPT, DATA, ACK, DONE, REJECT };
-enum { MAX_CHUNKS=(ZWR_MAX_BYTES+ZWT_CHUNK-1)/ZWT_CHUNK, RETRY=500, TIMEOUT=120000 };
+enum { MAX_CHUNKS=(ZWR_MAX_BYTES+ZWT_CHUNK-1)/ZWT_CHUNK, OPEN_RETRY=500, DATA_RETRY=180, TIMEOUT=120000 };
 struct ZwTransfer{
     ZwtSend send;void *context;
     uint8_t *tx,*rx;
-    uint32_t txSize,rxSize,txChunks,rxChunks,txAcked,rxHave;
+    uint32_t txSize,rxSize,txChunks,rxChunks,txAcked,rxHave,txFirst;
     uint64_t txNonce,rxNonce,lastProgress,lastOpen;
     uint8_t txHash[32],rxHash[32];
     uint8_t acknowledged[MAX_CHUNKS],received[MAX_CHUNKS];
@@ -38,12 +38,12 @@ int Zwt_Start(ZwTransfer *t,const uint8_t *b,uint32_t n,uint64_t id,uint64_t now
     if(!t || !b || !id || n<12 || n>ZWR_MAX_BYTES || t->tx)return 0;
     t->tx=malloc(n);if(!t->tx)return 0;
     memcpy(t->tx,b,n);t->txSize=n;t->txChunks=(n+ZWT_CHUNK-1)/ZWT_CHUNK;
-    t->txNonce=id;t->lastProgress=now;t->lastOpen=now>=RETRY?now-RETRY:0;hash(t->txHash,b,n);return 1;
+    t->txNonce=id;t->lastProgress=now;t->lastOpen=now>=OPEN_RETRY?now-OPEN_RETRY:0;hash(t->txHash,b,n);return 1;
 }
 int Zwt_StartBorrowed(ZwTransfer *t,const uint8_t *b,uint32_t n,uint64_t id,uint64_t now){
     if(!t || !b || !id || n<12 || n>ZWR_MAX_BYTES || t->tx)return 0;
     t->tx=(uint8_t *)b;t->borrowed=1;t->txSize=n;t->txChunks=(n+ZWT_CHUNK-1)/ZWT_CHUNK;
-    t->txNonce=id;t->lastProgress=now;t->lastOpen=now>=RETRY?now-RETRY:0;hash(t->txHash,b,n);return 1;
+    t->txNonce=id;t->lastProgress=now;t->lastOpen=now>=OPEN_RETRY?now-OPEN_RETRY:0;hash(t->txHash,b,n);return 1;
 }
 int Zwt_Receive(ZwTransfer *t,const uint8_t *b,int n,uint64_t now){
     uint32_t type;uint64_t id;(void)now;
@@ -87,25 +87,25 @@ int Zwt_Receive(ZwTransfer *t,const uint8_t *b,int n,uint64_t now){
         for(i=0;i<32 && base+i<t->txChunks;++i)if((mask&(1u<<i)) && !t->acknowledged[base+i]){
             t->acknowledged[base+i]=1;t->txAcked++;t->lastProgress=now;
         }
+        while(t->txFirst<t->txChunks && t->acknowledged[t->txFirst])t->txFirst++;
     }else if(type==DONE){
         if(n==48 && t->tx && id==t->txNonce && !memcmp(b+16,t->txHash,32))t->sent=1;
     }else if(type==REJECT){if(n==16 && id==t->txNonce)t->failed=1;}
     return 1;
 }
 void Zwt_Tick(ZwTransfer *t,uint64_t now){
-    uint32_t i,first=0,budget=32;
+    uint32_t i,budget=32;
     if(!t || t->failed || !t->tx || t->sent)return;
     if(now>=t->lastProgress && now-t->lastProgress>TIMEOUT){t->failed=1;return;}
     /* OPEN is also a completion probe when the final DONE was dropped. */
-    if((!t->accepted || t->txAcked==t->txChunks) && now>=t->lastOpen && now-t->lastOpen>=RETRY){
+    if((!t->accepted || t->txAcked==t->txChunks) && now>=t->lastOpen && now-t->lastOpen>=OPEN_RETRY){
         uint8_t b[56];head(b,OPEN,t->txNonce);ZwRecipe_Put(b+16,ZWR_VERSION);ZwRecipe_Put(b+20,t->txSize);
         memcpy(b+24,t->txHash,32);t->send(t->context,b,sizeof(b));t->lastOpen=now;
     }
     if(!t->accepted)return;
-    while(first<t->txChunks && t->acknowledged[first])first++;
-    for(i=first;i<t->txChunks && i<first+ZWT_WINDOW && budget;i++){
+    for(i=t->txFirst;i<t->txChunks && i<t->txFirst+ZWT_WINDOW && budget;i++){
         uint8_t b[20+ZWT_CHUNK];uint32_t at=i*ZWT_CHUNK,size=t->txSize-at;
-        if(t->acknowledged[i] || (t->sentAt[i] && now-t->sentAt[i]<RETRY))continue;
+        if(t->acknowledged[i] || (t->sentAt[i] && now-t->sentAt[i]<DATA_RETRY))continue;
         if(size>ZWT_CHUNK)size=ZWT_CHUNK;
         head(b,DATA,t->txNonce);ZwRecipe_Put(b+16,at);memcpy(b+20,t->tx+at,size);
         t->send(t->context,b,(int)(20+size));t->sentAt[i]=now?now:1;budget--;

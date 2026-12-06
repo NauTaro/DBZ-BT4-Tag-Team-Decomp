@@ -1431,7 +1431,7 @@ static long mods_stamp(void) {
 #define WARRIOR_VICTORY_PART (WARRIOR_META_PART + 2)
 #define WARRIOR_GRAB_PART (WARRIOR_META_PART + 3)
 #define WARRIOR_MODEL_PARTS ZW_SCENE_MODEL_PARTS
-#define WARRIOR_VERSION "#warrior 80 zw-bt4-140-2"
+#define WARRIOR_VERSION "#warrior 80 zw-bt4-140-3"
 static int warrior_model_parts(uint32_t n) {
     return n == WARRIOR_PARTS || n == WARRIOR_META_PART + 1 || n == WARRIOR_GRAB_PART ||
            n == WARRIOR_GRAB_PART + 1 || n == WARRIOR_MODEL_PARTS;
@@ -6413,7 +6413,7 @@ static void warrior_build(const char *dir, const char *name) {
             ws.damage = 1;
         }
     }
-    for (k = 0; k < (name[0] == '_' ? 1 : 8); k++) { /* (a costume the body lacks is left out: the mod's first costume stands in; the
+    for (k = 0; k < ((name[0] == '_' || !strncmp(name, ".zwnet-", 7)) ? 1 : 8); k++) { /* (a costume the body lacks is left out: the mod's first costume stands in; the
                                                      editor's preview has only the one the screen shows) */
         int got, kk = k, c = k & 3, dmg = k >= 4;
         const WarriorSpec *use = &ws;
@@ -9012,8 +9012,9 @@ int Port_SkinFile(int chara, int code, int kind, int variant) {
         return stock_asset(chara, kind == 0 ? cos + (variant ? 4 : 0) : kind);
     }
     if (kind == 0) {
-        if (sMod[sSkin[skin]].warrior) cos = 0;
-        kind = cos + (variant ? 4 : 0);
+        /* Composition is bound to the saved mesh, UVs, textures and expressions.
+           Keep that model for break events as well as normal load and reload. */
+        kind = sMod[sSkin[skin]].warrior ? 0 : cos + (variant ? 4 : 0);
     }
     return SKIN_FILE + skin * 16 + kind;
 }
@@ -10344,7 +10345,7 @@ static int csm1(int i) {
    palette entries 252..254 (no pixel uses them) and the renderer draws <warrior>/hd_<kind>.png in its place
    (gs_texpack.c). */
 #include "zw_workshop_cloud.h"
-enum { HD_RENDER, HD_CHIP, HD_GAUGE_L, HD_GAUGE_R, HD_STRIP, HD_STRIP_M, HD_REEL, HD_WS_COVER };
+enum { HD_RENDER, HD_CHIP, HD_GAUGE_L, HD_GAUGE_R, HD_STRIP, HD_STRIP_M, HD_WS_COVER = 7, HD_REEL };
 #define HD_S 8 /* the HD photos: 8 times the game's pictures */
 static int png_write(const char *path, const uint8_t *rgba, int w, int h);
 
@@ -10387,6 +10388,47 @@ static int hd_write(const char *dir, int kind, uint8_t *rgba, int w, int h) {
     snprintf(path, sizeof(path), "%s/hd_%d.png", dir, kind);
     ok = png_write(path, rgba, w, h);
     fprintf(stderr, "bt3: HD picture %s: %dx%d %s\n", path, w, h, ok ? "written" : "NOT written");
+    return ok;
+}
+
+/* The inner edge of the native 64x64 reel cell, measured in chip coordinates. */
+static float reel_inset(float y) {
+    return 8.0f + fabsf(y - 32.0f) * 0.6f;
+}
+
+static int hd_reel(const char *dir) {
+    char path[760];
+    snprintf(path, sizeof(path), "%s/hd_%d.png", dir, HD_CHIP);
+    SDL_Surface *src = SDL_LoadSurface(path);
+    if (src == NULL) return 0;
+    SDL_Surface *rgba = SDL_ConvertSurface(src, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(src);
+    if (rgba == NULL) return 0;
+    const int w = rgba->w, h = rgba->h;
+    uint8_t *out = calloc((size_t)w * h, 4);
+    int ok = 0;
+    if (out != NULL) {
+        for (int y = 0; y < h; ++y) {
+            const float ly = (y + 0.5f) * 64.0f / h;
+            if (ly < 12.0f || ly >= 52.0f) continue;
+            const float inset = reel_inset(ly);
+            const int sy = (int)((ly - 12.0f) * h / 40.0f);
+            for (int x = 0; x < w; ++x) {
+                const float lx = (x + 0.5f) * 64.0f / w;
+                const float distance = fminf(lx - inset, 64.0f - inset - lx);
+                const float coverage = fminf(1.0f, 0.5f + distance * w / 64.0f);
+                if (coverage <= 0.0f) continue;
+                const int sx = (int)((lx - 8.0f) * w / 48.0f);
+                const uint8_t *p = (const uint8_t *)rgba->pixels + (size_t)sy * rgba->pitch + 4 * sx;
+                uint8_t *q = out + ((size_t)y * w + x) * 4;
+                memcpy(q, p, 3);
+                q[3] = (uint8_t)(255 * coverage + 0.5f);
+            }
+        }
+        ok = hd_write(dir, HD_REEL, out, w, h);
+    }
+    free(out);
+    SDL_DestroySurface(rgba);
     return ok;
 }
 
@@ -11331,7 +11373,7 @@ static int chip_photo(const Mod *m, uint8_t *chip, uint8_t *pal);
 static int chip_hd_from_render(const Mod *m, int x0, int y0, int s, uint8_t *pal) {
     char path[760];
     SDL_Surface *src, *c;
-    uint8_t *chipHd, *reel;
+    uint8_t *chipHd;
     int W = 64 * HD_S, k, x, y, ok = 0;
 
     snprintf(path, sizeof(path), "%s/hd_%d.png", m->dir, HD_RENDER);
@@ -11345,8 +11387,7 @@ static int chip_hd_from_render(const Mod *m, int x0, int y0, int s, uint8_t *pal
     }
     k = c->w / 256; /* (the portrait is 256 x 512) */
     chipHd = k >= 2 ? malloc((size_t)W * W * 4) : NULL;
-    reel = chipHd != NULL ? malloc((size_t)W * W * 4) : NULL;
-    if (chipHd != NULL && reel != NULL) {
+    if (chipHd != NULL) {
         for (y = 0; y < W; y++) { /* (each HD pixel the render's under it, on the plate's dark blue where it is empty) */
             for (x = 0; x < W; x++) {
                 int sx = (x0 * k) + x * s * k / W, sy = (y0 * k) + y * s * k / W;
@@ -11365,26 +11406,10 @@ static int chip_hd_from_render(const Mod *m, int x0, int y0, int s, uint8_t *pal
                 q[3] = 255;
             }
         }
-        for (y = 0; y < W; y++) { /* the reel's: the face in x 8..55, y 12..51 of the chip, the rest see-through */
-            for (x = 0; x < W; x++) {
-                uint8_t *q = &reel[((size_t)y * W + x) * 4];
-                int lx = x * 64 / W, ly = y * 64 / W;
-
-                if (lx >= 8 && lx < 56 && ly >= 12 && ly < 52) {
-                    int sx = (x - 8 * HD_S) * 64 / 48, sy = (y - 12 * HD_S) * 64 / 40;
-
-                    sx = sx < 0 ? 0 : sx > W - 1 ? W - 1 : sx;
-                    sy = sy < 0 ? 0 : sy > W - 1 ? W - 1 : sy;
-                    memcpy(q, &chipHd[((size_t)sy * W + sx) * 4], 4);
-                } else {
-                    q[0] = q[1] = q[2] = q[3] = 0;
-                }
-            }
-        }
-        ok = hd_write(m->dir, HD_REEL, reel, W, W) && hd_write(m->dir, HD_CHIP, chipHd, W, W);
+        ok = hd_write(m->dir, HD_CHIP, chipHd, W, W);
+        if (ok) hd_reel(m->dir);
     }
     free(chipHd);
-    free(reel);
     SDL_DestroySurface(c);
     if (ok) {
         hd_tag(pal, m->dir, HD_CHIP);
@@ -13792,7 +13817,7 @@ int Port_WarriorPortraitPhoto(int i, int step, int from, int to) {
     if (kind == 2) { /* the small portrait: its photo kept, the chip made from it when next asked for */
         static uint8_t small[64 * 64 * 4];
         FILE *fp;
-        int ok, x, y;
+        int ok, x;
 
         hd_down(shotA, ow, oh, small, 64, 64);
         snprintf(path, sizeof(path), "%s/chip_photo.raw", m->dir);
@@ -13801,35 +13826,10 @@ int Port_WarriorPortraitPhoto(int i, int step, int from, int to) {
         }
         ok = fwrite(small, 1, 64 * 64 * 4, fp) == 64 * 64 * 4;
         ok &= fclose(fp) == 0;
-        { /* the HD chips: the photo itself, and the reel's (the face in x 8..55, y 12..51, the rest see-through) */
-            uint8_t *reel = malloc((size_t)ow * oh * 4);
-
-            if (reel != NULL) {
-                for (y = 0; y < oh; y++) {
-                    for (x = 0; x < ow; x++) {
-                        uint8_t *q = &reel[((size_t)y * ow + x) * 4];
-                        int lx = x * 64 / ow, ly = y * 64 / oh;
-
-                        if (lx >= 8 && lx < 56 && ly >= 12 && ly < 52) {
-                            int sx = (x - 8 * ow / 64) * 64 / 48, sy = (y - 12 * oh / 64) * 64 / 40;
-
-                            sx = sx < 0 ? 0 : sx > ow - 1 ? ow - 1 : sx;
-                            sy = sy < 0 ? 0 : sy > oh - 1 ? oh - 1 : sy;
-                            memcpy(q, &shotA[((size_t)sy * ow + sx) * 4], 3);
-                            q[3] = 255;
-                        } else {
-                            q[0] = q[1] = q[2] = q[3] = 0;
-                        }
-                    }
-                }
-                hd_write(m->dir, HD_REEL, reel, ow, oh);
-                free(reel);
-            }
-            for (x = 0; x < ow * oh; x++) {
-                shotA[x * 4 + 3] = 255;
-            }
-            hd_write(m->dir, HD_CHIP, shotA, ow, oh);
+        for (x = 0; x < ow * oh; x++) {
+            shotA[x * 4 + 3] = 255;
         }
+        if (hd_write(m->dir, HD_CHIP, shotA, ow, oh)) hd_reel(m->dir);
         free(m->chipData);
         m->chipData = NULL;
         rebuild();
@@ -15202,7 +15202,9 @@ static void chip_to_reel(uint8_t *o) {
     memset(out, 255, sizeof(out));
     for (y = 12; y < 52; y++) {
         for (x = 8; x < 56; x++) {
-            out[y * 64 + x] = idx[((y - 12) * 64 / 40) * 64 + (x - 8) * 64 / 48];
+            const float edge = reel_inset(y + 0.5f);
+            if (x + 0.5f >= edge && x + 0.5f < 64.0f - edge)
+                out[y * 64 + x] = idx[((y - 12) * 64 / 40) * 64 + (x - 8) * 64 / 48];
         }
     }
     swizzle8(out, o + 0xC0, 64, 64, 1);
@@ -15217,9 +15219,14 @@ int Port_ModChipReel(int i, uint32_t outAddr, int max) {
         uint8_t *o = (uint8_t *)(uintptr_t)outAddr, *e = o + 0x60 + 0x1080 + 0x60;
 
         chip_to_reel(o);
-        if (e[csm1(253) * 4 + 3] == 0x01 && e[csm1(253) * 4] == 0x48 && e[csm1(254) * 4 + 3] == 0x02 &&
+        if (i >= 0 && i < sModCount && e[csm1(253) * 4 + 3] == 0x01 && e[csm1(253) * 4] == 0x48 && e[csm1(254) * 4 + 3] == 0x02 &&
             (e[csm1(254) * 4] & 0x0F) == HD_CHIP) {
-            e[csm1(254) * 4] = (uint8_t)((e[csm1(254) * 4] & 0xF0) | HD_REEL); /* (the reel's HD picture) */
+            char path[760];
+            snprintf(path, sizeof(path), "%s/hd_%d.png", sMod[i].dir, HD_REEL);
+            if (file_size(path) > 0 || hd_reel(sMod[i].dir))
+                e[csm1(254) * 4] = (uint8_t)((e[csm1(254) * 4] & 0xF0) | HD_REEL);
+            else
+                e[csm1(253) * 4 + 3] = 0;
         }
     }
     return got;

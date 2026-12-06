@@ -285,7 +285,7 @@ jobs:
       (vars.BT4_WINDOWS_SIGNING != 'signpath' || needs.windows-authenticode.result == 'success') }}
     needs: [build, native, windows-authenticode]
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 35
     permissions:
       actions: read
       contents: write
@@ -314,8 +314,19 @@ jobs:
         run: |
           [[ "$STAGING_ID" =~ ^[0-9]+$ ]]
           export STAGING_JSON="$RUNNER_TEMP/staging.json"
-          gh api "repos/$GITHUB_REPOSITORY/releases/$STAGING_ID" > "$STAGING_JSON"
-          bank_asset=$(python3 port/tools/verify_staged_release.py "$STAGING_JSON")
+          bank_asset=
+          for attempt in $(seq 1 24); do
+            gh api "repos/$GITHUB_REPOSITORY/releases/$STAGING_ID" > "$STAGING_JSON"
+            if bank_asset=$(python3 port/tools/verify_staged_release.py "$STAGING_JSON" 2>"$RUNNER_TEMP/staging-check.log"); then
+              break
+            fi
+            echo "Waiting for the verified game data assets ($attempt/24)."
+            sleep 30
+          done
+          if [ -z "$bank_asset" ]; then
+            cat "$RUNNER_TEMP/staging-check.log" >&2
+            exit 1
+          fi
           curl --fail --silent --show-error --location \
             --header "Authorization: Bearer $GH_TOKEN" \
             --header 'Accept: application/octet-stream' \

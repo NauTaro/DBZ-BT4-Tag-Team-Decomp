@@ -2072,6 +2072,7 @@ static s32 sOnlineRule,sBanAction,sRankedPointsFilter,sRankedRegionFilter=1;
 static s32 sRankedTopFighter=-1;
 static s32 sRankedQueueFighter=-1;
 static s32 sRankedRoster[250], sRankedRosterCount, sRankedPick, sRankedPreviewOpen;
+static s32 sRankedScrollDirection, sRankedScrollFrames, sRankedPreviewAfter;
 static char *sRankedRatings[]={"Similar points","Higher points","No limit"};
 static const char *const sOnlineRules[][2]={
     {"No cheating.","Mods, trainers, hex editing, macros or modified saves in online play result in a permanent ban from online services."},
@@ -2393,7 +2394,22 @@ static void Tb_RankedUpdate(s32 live) {
     if (sTb->rankedPage) {
         if (sTb->rankedPage == 3) {
             if (!sRankedRosterCount) return;
-            Ps_Move(&sRankedPick, sRankedRosterCount);
+            const u32 up = PADG_UP | PADG_UP2, down = PADG_DOWN | PADG_DOWN2;
+            const s32 direction = (pad->gameHeld & down ? 1 : 0) - (pad->gameHeld & up ? 1 : 0);
+            const s32 page = (pad->gamePressed & PADG_R1 ? 1 : 0) - (pad->gamePressed & PADG_L1 ? 1 : 0);
+            if (!direction || direction != sRankedScrollDirection)
+                sRankedScrollFrames = 0;
+            else if (sRankedScrollFrames >= 15)
+                sRankedScrollFrames = 12;
+            else
+                sRankedScrollFrames++;
+            sRankedScrollDirection = direction;
+            const s32 step = page ? page * 5 : direction && (sRankedScrollFrames == 0 || sRankedScrollFrames == 12) ? direction : 0;
+            if (step) {
+                sRankedPick = (sRankedPick + step % sRankedRosterCount + sRankedRosterCount) % sRankedRosterCount;
+                sRankedPreviewAfter = sTb->frames + 6;
+                Snd_PlaySe(1, 0);
+            }
             sRankedQueueFighter = sRankedRoster[sRankedPick];
             if (pad->gamePressed & PADG_CROSS) {
                 Tb_RankedClosePreview();
@@ -2432,6 +2448,8 @@ static void Tb_RankedUpdate(s32 live) {
             if (Port_RankedMasteryAvailable() && sRankedRosterCount) {
                 sRankedPick = Ps_Wrap(sRankedPick, 0, sRankedRosterCount - 1);
                 sRankedQueueFighter = sRankedRoster[sRankedPick];
+                sRankedScrollFrames = sRankedScrollDirection = 0;
+                sRankedPreviewAfter = sTb->frames;
                 sTb->rankedPage = 3;
             } else {
                 sRankedQueueFighter = -1;
@@ -3123,7 +3141,7 @@ static void Tb_DrawRows(s32 count, s32 cur, f32 y0) {
 }
 
 static void Tb_DrawRanked(void) {
-    if (sTb->rankedPage != 3)
+    if (sTb->rankedPage != 2 && sTb->rankedPage != 3)
         Tb_Hosts(TBO_HOSTS_ARMS_CROSSED, 408.0f, 350.0f, 250.0f);
     if (!sTb->rankedPage) {
         s32 i;
@@ -3153,21 +3171,24 @@ static void Tb_DrawRanked(void) {
             Mm_ViewOpen();
             sRankedPreviewOpen = 1;
         }
-        Mm_ViewWant(0x61000 + sRankedQueueFighter, sRankedQueueFighter, 0, -1, 1);
+        Mm_ViewWant(0x61000 + sRankedQueueFighter, sRankedQueueFighter, 0, -1, sTb->frames >= sRankedPreviewAfter);
         Mm_ViewCamera(2.90f, 0.0f, 0);
-        Mm_ViewDrawClipped(Ps_X(394) * MX_W / 512, Ps_Y(271) * MX_H / 448, 270,
+        if (Mm_ViewKey() == 0x61000 + sRankedQueueFighter)
+            Mm_ViewDrawClipped(Ps_X(394) * MX_W / 512, Ps_Y(271) * MX_H / 448, 270,
                            Ps_X(297) * MX_W / 512, Ps_Y(83) * MX_H / 448,
                            Ps_X(488) * MX_W / 512, Ps_Y(279) * MX_H / 448);
+    } else if (sTb->rankedPage == 2) {
+        Ps_Panel(TBO_KIT_WINDOW, 14, 62, 498, 338, 0x80);
     } else {
         Ps_Panel(TBO_KIT_WINDOW, 14, 62, 300, 318, 0x80);
     }
 }
 
 /* Cache each short rule block independently. No per-frame word measurements. */
-static f32 Tb_RankedRuleBlock(s32 slot,const char *heading,const char *original,f32 y){
+static f32 Tb_RuleBlock(s32 slot,f32 x,f32 y,f32 width,const char *heading,const char *original){
     extern int Port_TrLine(const char *,char *,int);
-    static char previous[3][1024],lines[3][7][160];
-    static s32 count[3],aspect[3];
+    static char previous[7][1024],lines[7][7][160];
+    static s32 count[7],aspect[7];
     char localized[1024];const char *text=PortOnline_Text(original);
     s32 i,pageAspect=Port_PageAspectMilli();
     if(Port_TrLine(text,localized,sizeof(localized)))text=localized;
@@ -3179,7 +3200,7 @@ static f32 Tb_RankedRuleBlock(s32 slot,const char *heading,const char *original,
             s32 n=0,lastSpace=-1;char *part=lines[slot][count[slot]];
             while(n<158&&cursor[n]){
                 part[n]=cursor[n];part[n+1]=0;
-                if(lastSpace>0&&(n>=68||((cursor[n]==' '||!cursor[n+1])&&Ps_TextWidth(part,.56f)>244.0f))){n=lastSpace;break;}
+                if(lastSpace>0&&(n>=75||((cursor[n]==' '||!cursor[n+1])&&Ps_TextWidth(part,.54f)>width))){n=lastSpace;break;}
                 if(cursor[n]==' ')lastSpace=n;
                 n++;
             }
@@ -3191,9 +3212,12 @@ static f32 Tb_RankedRuleBlock(s32 slot,const char *heading,const char *original,
         }
         PortOnline_Raw(0);
     }
-    Ps_Text(28,y,(char*)heading,.60f,258,1);
-    for(i=0;i<count[slot];i++)Ps_TextRaw(28,y+18+14*i,lines[slot][i],.56f,258,0);
-    return y+18+14*count[slot]+10;
+    Ps_Text(x,y,(char*)heading,.62f,width,1);
+    for(i=0;i<count[slot];i++)Ps_TextRaw(x,y+19+13*i,lines[slot][i],.54f,width,0);
+    return y+19+13*count[slot]+10;
+}
+static f32 Tb_RankedRuleBlock(s32 slot,const char *heading,const char *original,f32 y){
+    return Tb_RuleBlock(slot,28,y,244,heading,original);
 }
 static void Tb_DrawOnlinePolicyText(void){
     char label[72];
@@ -3212,20 +3236,6 @@ static void Tb_DrawOnlinePolicyText(void){
         Tb_RankedRuleBlock(1,"","If you believe this was unfair, please contact the official DBZ BT4 Decomp Discord.",217);
         for(s32 i=0;i<2;i++)Ps_Text(36,260+27*i,sBanActions[i],.67f,420,i==sBanAction?1:0);
     }
-}
-
-static const char *Tb_RankedGuideText(const Bt4RankedView *v,s32 section){
-    if(section==0&&v->rankedV2)return "Points depend on both ratings. The top 10 gains at least 10 points per win. From 20 wins in a row, wins award double points.";
-    if(section==0&&v->forfeitPenalty==100)return v->streakScoring?
-        "Wins earn +13, +15, +17... A normal defeat ends your streak and costs 1 to 32 points based on both ratings, with no percentage penalty. Confirmed abandonment costs 100 points, down to zero. Your opponent receives the normal win reward. Draws keep points and streaks.":
-        "Points depend on your score and your opponent's. A confirmed abandonment costs 100 points, down to zero. The opponent receives the normal win reward. An unclear connection failure does not identify who left.";
-    if(section==0)return v->streakScoring?
-        "Wins earn +13, +15, +17... A normal defeat ends your streak and costs 1 to 32 points based on both ratings, down to zero. At equal ratings you lose 16 points, regardless of your streak. Draws keep points and streaks.":
-        "You start with 1,000 points. Win to gain points and lose to give some back. How much changes depends on your score and your opponent's.";
-    if(section==1)return v->monthlyReset?
-        "A new month starts on the 1st at 00:00 in Argentina. Points and streaks go back to zero.":
-        "The weekly leaderboard starts fresh on Sundays at 23:59 in Argentina. You keep your points.";
-    return "If you leave a match early, your opponent gets the win. If it's unclear who left, neither player loses points.";
 }
 
 static void Tb_DrawRankTier(const Bt4RankedView *ranked) {
@@ -3328,11 +3338,21 @@ static void Tb_DrawRankedText(void) {
         Ps_Text(28, 202, ranked.monthlyReset?"Monthly reset: 1st at 00:00":"Weekly reset: Sunday 23:59", .60f, 258, 0);
         Ps_Text(28, 228, "Argentina time (UTC-3)", .60f, 258, 3);
     } else {
-        Ps_Text(28, 78, "How Ranked Works", .76f, 258, 2);
-        f32 y=108;
-        y=Tb_RankedRuleBlock(0,"Points and streaks",Tb_RankedGuideText(&ranked,0),y);
-        y=Tb_RankedRuleBlock(1,ranked.monthlyReset?"Monthly reset":"Weekly standings",Tb_RankedGuideText(&ranked,1),y);
-        Tb_RankedRuleBlock(2,"Fair play",Tb_RankedGuideText(&ranked,2),y);
+        Ps_Text(28, 78, "How Ranked Works", .76f, 450, 2);
+        const f32 left=Tb_RuleBlock(3,28,111,215,"Elo rating",
+            "When both players pick a fighter before searching, the match uses Elo. Beating a higher-rated rival earns more points. At equal ratings, a win is normally worth 16.");
+        const f32 right=Tb_RuleBlock(4,271,111,205,"Matchmaking",ranked.rankedV2 ?
+            "The queue looks for an opponent close to your rating. You can change the rating and region filters. Your search expands after 90 seconds." :
+            "Choose a fighter and search for an opponent. After you are matched, choose the arena and music.");
+        const f32 next=left>right?left:right;
+        const f32 mastery=Tb_RuleBlock(5,28,next,215,"Fighter mastery",
+            "Every fighter has a mastery rating. Wins raise it and losses lower it. All forms share the base fighter's mastery.");
+        const f32 fair=Tb_RuleBlock(6,271,next,205,"Fair play",ranked.forfeitPenalty==100 ?
+            "A confirmed quit costs up to 100 points and awards the win to your rival. An unclear disconnect carries no quit penalty." :
+            "Leaving a match can award the win to your rival. An unclear disconnect carries no quit penalty.");
+        const f32 footer=mastery>fair?mastery:fair;
+        if (ranked.monthlyReset)
+            Ps_Text(28,footer,"The season resets on the 1st at 00:00 Argentina time (UTC-3).",.49f,450,3);
     }
 }
 

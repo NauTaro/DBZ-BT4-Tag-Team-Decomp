@@ -305,7 +305,7 @@ int Port_NetSideOptions(int *camera, int *shake) {
 #define CAP_MARK 0x43410000u
 #define CAP_ADAPTIVE_TIMING 4u
 #define CAP_RANKED_REQUEUE 8u
-#define CAP_Z_WARRIORS 16u
+#define CAP_Z_WARRIORS 64u /* the single-costume generated roster */
 #define CAP_WHEELO_THROW_FIX 32u
 static int sWheeloThrowFix;
 

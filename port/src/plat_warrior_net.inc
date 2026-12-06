@@ -642,6 +642,11 @@ int PortZw_NetCatalog(uint8_t **out,uint32_t *size){
 static int zwn_render(Mod *m){
     char path[800];long len;uint8_t *rgba,*idx,*pal;int k,ok=0;
     static const int tries[4]={83,56,36,20};
+    /* The session folder's name includes the full input catalog and balance.
+       Reuse a previously validated portrait instead of quantizing it again. */
+    snprintf(path,sizeof(path),"%s/portrait_custom.bin",m->dir);
+    len=file_size(path);
+    if(m->artSet && !m->problem && len>0 && len<=ART_PACK_MAX)return 1;
     snprintf(path,sizeof(path),"%s/render.rgba",m->dir);rgba=read_all(path,&len);
     if(!rgba)return 1;
     if(len!=ART_W*ART_H*4){free(rgba);return 0;}
