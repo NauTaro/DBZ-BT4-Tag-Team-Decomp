@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 from urllib.parse import urlencode, urlsplit
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from verify_staged_release import staged_specs
 
@@ -30,8 +31,15 @@ def request(method, url, data=None, binary=False):
         else:
             headers['Content-Type'] = 'application/json'
             data = json.dumps(data).encode()
-    with urlopen(Request(url, data=data, headers=headers, method=method), timeout=180) as response:
-        body = response.read()
+    try:
+        with urlopen(Request(url, data=data, headers=headers, method=method), timeout=180) as response:
+            body = response.read()
+    except HTTPError as error:
+        try:
+            message = json.loads(error.read()).get('message', error.reason)
+        except (json.JSONDecodeError, AttributeError):
+            message = error.reason
+        raise RuntimeError(f'GitHub {method} returned {error.code}: {message}') from error
     return json.loads(body) if body else None
 
 
@@ -53,11 +61,20 @@ def refresh(repository, tag, title, commit, notes, assets, api=request, draft_id
             raise ValueError('The requested release is not the staged draft')
     else:
         old = select_draft(releases, tag, title)
-    fields = dict(tag_name=tag, name=title, target_commitish=commit, body=notes, draft=True)
-    if old:
-        fields.pop('draft')  # Do not change an existing release's publication status.
-    release = api('PATCH' if old else 'POST',
-                  base + '/releases' + ('/' + str(old['id']) if old else ''), fields)
+    ref = api('GET', base + '/git/ref/tags/' + tag)['object']
+    if ref['type'] == 'tag':
+        ref = api('GET', base + '/git/tags/' + ref['sha'])['object']
+    if ref['type'] != 'commit' or ref['sha'] != commit:
+        raise ValueError('The release tag does not resolve to the expected commit')
+
+    fields = dict(tag_name=tag, name=title, body=notes)
+    if old and all(old.get(key) == value for key, value in fields.items()):
+        release = old
+    elif old:
+        # GitHub sets target_commitish when creating tags. This tag already exists.
+        release = api('PATCH', base + '/releases/' + str(old['id']), fields)
+    else:
+        release = api('POST', base + '/releases', dict(fields, draft=True))
     if not release['draft'] or (old and release['id'] != old['id']):
         raise ValueError('Release identity or draft status changed')
     release_url = base + '/releases/' + str(release['id'])

@@ -347,6 +347,16 @@ jobs:
             python3 port/tools/update_key.py sign "$archive"
             python3 port/tools/update_key.py verify "$archive"
           done
+      - name: Retain the signed packages for draft recovery
+        uses: actions/upload-artifact@v4
+        with:
+          name: BT4decomp-signed-release-packages
+          path: |
+            release-assets/BT4decomp-*.zip
+            release-assets/BT4decomp-*.zip.sig
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
       - name: Prepare the complete signed draft
         env:
           GH_TOKEN: ${{ github.token }}
