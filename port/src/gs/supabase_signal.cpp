@@ -464,7 +464,7 @@ extern "C" void Bt4OnlineLogin_Cancel(void) {
     std::lock_guard<std::mutex> guard(state.lock);
     ++state.accountRevision;
     state.accountCommand = 0;
-    std::fill(state.accountPassword.begin(), state.accountPassword.end(), '\x5c0');
+    std::fill(state.accountPassword.begin(), state.accountPassword.end(), '\0');
     state.accountPassword.clear();
     state.accountName.clear();
     state.accountStatus = BT4_ONLINE_LOGIN_IDLE;

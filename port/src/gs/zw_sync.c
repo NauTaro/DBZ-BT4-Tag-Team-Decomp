@@ -19,6 +19,7 @@ struct ZwSync {
     ZwsSend send;void *context;
     int owner,peers,p1,p2,phase,state,exportDone,buildDone,committed,balance,stock;
     uint32_t epoch,replacing;uint64_t since,last,lastProgress,manifest;
+    uint64_t idleTimeout,totalTimeout;
     unsigned progress;
     unsigned builtSeen, peerBuild[8];
     unsigned readyMask,commitMask;
@@ -83,7 +84,12 @@ static int catalog(ZwSync *s,const uint8_t *b,uint32_t n){
     return 1;
 }
 static ZwSync *make(ZwsSend send,void *ctx){
-    ZwSync *s=calloc(1,sizeof(*s));if(s){s->send=send;s->context=ctx;s->balance=1;}return s;
+    ZwSync *s=calloc(1,sizeof(*s));
+    if(s){
+        s->send=send;s->context=ctx;s->balance=1;
+        Zws_SetTimeouts(s,90000000000ull,600000000000ull);
+    }
+    return s;
 }
 static ZwSync *owner(int peers,int p1,int p2,uint32_t epoch,ZwsSend send,void *ctx,int stock){
     ZwSync *s;int i;
@@ -119,6 +125,10 @@ ZwSync *Zws_SpectatorOwner(uint32_t epoch,ZwsSend send,void *ctx){
     return s;
 }
 void Zws_SetBalance(ZwSync *s,int enabled){if(s && s->owner && s->phase==1)s->balance=!!enabled;}
+void Zws_SetTimeouts(ZwSync *s,uint64_t idleNs,uint64_t totalNs){
+    s->idleTimeout=idleNs;
+    s->totalTimeout=totalNs;
+}
 void Zws_Free(ZwSync *s){
     int i;if(!s)return;
     SDL_SetAtomicInt(&s->cancelled,1);
@@ -187,7 +197,7 @@ void Zws_Tick(ZwSync *s,uint64_t now){
             s->progress=progress;
             s->builtSeen=built;
         }
-        if(now-s->lastProgress>90000000000ull || now-s->since>600000000000ull)
+        if(now-s->lastProgress>s->idleTimeout || now-s->since>s->totalTimeout)
             fail(s,"Sharing characters timed out. No match was started.");
     }
     if(s->worker && SDL_GetAtomicInt(&s->done)){

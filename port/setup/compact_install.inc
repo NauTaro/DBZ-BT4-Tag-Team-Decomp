@@ -1,19 +1,34 @@
-/* The compact base data arrives in two verified transport files. Read them
+/* The compact base data arrives in verified transport files. Read them
  * as one ZIP and stream writes so the 2.6 GB asset bank never enters RAM. */
 static constexpr LanguagePackage kCompactPieces[] = {
     {"BT4decomp-GameData.zip.001", 1438506541ull, "cff8b9ba58619acb0c141acfe77394194dab09aabd7091a553886f9777a0c36e"},
-    {"BT4decomp-GameData.zip.002", 1438506540ull, "c56f99d1e38040ee6dc22ed579015142bacafdf633782372f73f1de6f3d424ad"},
+    {"BT4decomp-GameData.zip.002", 100663296ull, "b967a44b6a5ae287ec6dcaf4700d0e6dd11b1a8b793b3fc04f5cb34ffaee41a0"},
+    {"BT4decomp-GameData.zip.003", 100663296ull, "6612b45a97f9592b54562dcf936284bc5b141e22d61cf6a82e892ec23028f421"},
+    {"BT4decomp-GameData.zip.004", 100663296ull, "aefdb85bfbdbb8a69d99819510e3032024e9e7534324580bfe612e0b16d390ba"},
+    {"BT4decomp-GameData.zip.005", 100663296ull, "7bbe2c8b462801488c71eed8ea9a810a56d1ca7dce30fd1a797dc1640d0761d3"},
+    {"BT4decomp-GameData.zip.006", 100663296ull, "1c8f009d5a9ab82210b6dc7d5826cae799d2d05898f445be07baf4546f9e0431"},
+    {"BT4decomp-GameData.zip.007", 100663296ull, "918b9c0745414963448755fa67484b72501190b4d3b03da81366df30e48578bf"},
+    {"BT4decomp-GameData.zip.008", 100663296ull, "24527781689301a66e7f0808213d02cecc8092e9663169e90f81cbeea8b7ccd3"},
+    {"BT4decomp-GameData.zip.009", 100663296ull, "d83915e3dc6c26183a2c19d6b218101ae35e7a66760f40538d5b7220ae5973bd"},
+    {"BT4decomp-GameData.zip.010", 100663296ull, "e5c3e06c57013b4a3ea2d261e50ff1ccabe4f14e1d335628b95889b1a090ee67"},
+    {"BT4decomp-GameData.zip.011", 100663296ull, "c4ca76eaeba5582d915c3800a96fad03f5b6029f1b7302a982989e80466c093b"},
+    {"BT4decomp-GameData.zip.012", 100663296ull, "486169b5be7e435242f10e9d8b9bdeceb5531d06279454c391f5a567a7dc9d64"},
+    {"BT4decomp-GameData.zip.013", 100663296ull, "ed5ea0622df0bb7236860887b792b00c7bf875f14dae8753699ade1728a382fa"},
+    {"BT4decomp-GameData.zip.014", 100663296ull, "366f386bbebbbf9525a07ab8a9a8c9c70b24d06f7330ca380ca02766084cfeb5"},
+    {"BT4decomp-GameData.zip.015", 100663296ull, "637496f777b3952960997d4f001b76ead551bd38dfe062f775933448cdb098d3"},
+    {"BT4decomp-GameData.zip.016", 29220396ull, "df2a437fadb0b1a85692bf7094f587c91b3c9bc1fb7dd4a799fa7a72b379a2da"},
 };
+static constexpr int kCompactPieceCount = sizeof(kCompactPieces) / sizeof(*kCompactPieces);
 
 struct CompactZip {
-    SDL_IOStream *pieces[2]{};
+    SDL_IOStream *pieces[kCompactPieceCount]{};
     mz_zip_archive zip{};
     bool opened = false;
 
     static size_t read(void *user, mz_uint64 offset, void *buffer, size_t size) {
         auto *data = static_cast<CompactZip *>(user);
         size_t done = 0;
-        for (int i = 0; i < 2 && done < size; ++i) {
+        for (int i = 0; i < kCompactPieceCount && done < size; ++i) {
             const Uint64 length = kCompactPieces[i].bytes;
             if (offset >= length) {
                 offset -= length;
@@ -58,12 +73,14 @@ static void compact_install(const std::string &root) {
         throw Stop{"Could not prepare the game data folder."};
 
     std::vector<std::string> stagedFiles;
-    std::string downloaded[2];
+    std::string downloaded[kCompactPieceCount];
     try {
         {
             CompactZip source;
-            for (int i = 0; i < 2; ++i) {
+            Uint64 totalBytes = 0;
+            for (int i = 0; i < kCompactPieceCount; ++i) {
                 const LanguagePackage &part = kCompactPieces[i];
+                totalBytes += part.bytes;
                 downloaded[i] = cache + part.name;
                 SDL_PathInfo info;
                 const bool cached = SDL_GetPathInfo(downloaded[i].c_str(), &info) &&
@@ -71,7 +88,9 @@ static void compact_install(const std::string &root) {
                     sha256_file(downloaded[i]) == part.sha256;
                 if (!cached) {
                     say("@activity download");
-                    download_public_asset(root, "v" BT4_CANONICAL_VERSION, part.name, downloaded[i], part.bytes, i * 25, 25);
+                    const int start = i * 50 / kCompactPieceCount;
+                    const int end = (i + 1) * 50 / kCompactPieceCount;
+                    download_public_asset(root, "v" BT4_CANONICAL_VERSION, part.name, downloaded[i], part.bytes, start, end - start);
                     if (sha256_file(downloaded[i]) != part.sha256) {
                         SDL_RemovePath(downloaded[i].c_str());
                         throw Stop{"LANGUAGE_VERIFY_FAILED"};
@@ -83,7 +102,7 @@ static void compact_install(const std::string &root) {
             }
             source.zip.m_pRead = CompactZip::read;
             source.zip.m_pIO_opaque = &source;
-            source.opened = mz_zip_reader_init(&source.zip, kCompactPieces[0].bytes + kCompactPieces[1].bytes, 0) != 0;
+            source.opened = mz_zip_reader_init(&source.zip, totalBytes, 0) != 0;
             if (!source.opened || mz_zip_reader_get_num_files(&source.zip) != 14)
                 throw Stop{"The base game package could not be read."};
 

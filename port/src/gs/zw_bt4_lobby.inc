@@ -1,8 +1,9 @@
 /* Run only between classic-room peers who advertised the BT4 recipe protocol. */
 static ZwSync *sZwLobby;
-static int sZwRelease, sZwPrepared, sZwMembers, sZwMap[8];
+static int sZwPrepared, sZwMembers, sZwMap[8];
 static uint32_t sZwIds[8];
 static int sZwSeats[2];
+static uint32_t sZwSeatIds[2];
 static uint32_t sZwOldEpoch;
 
 static void zw_audit(const char *verb, uint32_t type, int peer) {
@@ -42,7 +43,7 @@ static int zw_begin(void) {
     extern int Port_WarriorCount(void);
     int players[2] = {-1,-1};
     int hasRoster = Port_WarriorCount() > 0;
-    if (sZwRelease || sL.mode) return 1;
+    if (sL.mode) return 1;
     if (sZwLobby) return 0;
     sZwMembers = 0;
     for (int k = 0; k < LOBBY_SLOTS; ++k) {
@@ -55,11 +56,10 @@ static int zw_begin(void) {
         sZwIds[sZwMembers++] = sL.m[k].id;
     }
     if (!hasRoster || players[0] < 0 || players[1] < 0) return 1;
-    sZwSeats[0] = sL.slot[0];
-    sZwSeats[1] = sL.slot[1];
     sZwLobby = Zws_Owner(sZwMembers, players[0], players[1], os_random32() | 1U, zw_send, NULL);
     if (sZwLobby == NULL) return 1;
     Zws_SetBalance(sZwLobby, !sL.zwBalanceOff);
+    Zws_SetTimeouts(sZwLobby, 15 * SEC, 90 * SEC);
     note_set("Sharing custom characters...");
     return 0;
 }
@@ -88,34 +88,43 @@ static int zw_packet(const uint8_t *pkt, int length, const struct sockaddr_in *f
     return 1;
 }
 
+static int zw_same_players(void) {
+    if (sL.mode) return 0;
+    for (int side = 0; side < 2; ++side) {
+        const int seat = sL.slot[side];
+        if (seat < 0 || seat != sZwSeats[side] || !sL.m[seat].on ||
+            sL.m[seat].id != sZwSeatIds[side]) return 0;
+    }
+    return 1;
+}
+
 static void zw_tick(void) {
     if (!sZwLobby) return;
+    if (sL.on == 1 && !zw_same_players()) {
+        zw_sync_drop(1);
+        sL.startPending = 0;
+        note_set("The player places changed. Start the match again.");
+        return;
+    }
     if (sL.on == 1) {
-        int stale = sL.slot[0] != sZwSeats[0] || sL.slot[1] != sZwSeats[1];
-        for (int k = 0; k < sZwMembers; ++k)
-            stale |= !sL.m[sZwMap[k]].on || sL.m[sZwMap[k]].id != sZwIds[k];
-        if (stale) { zw_sync_drop(1); note_set("The lobby changed. Start the match again."); return; }
+        for (int k = 1; k < sZwMembers; ++k) {
+            const Member *member = &sL.m[sZwMap[k]];
+            if (!member->on || member->id != sZwIds[k]) {
+                zw_sync_drop(1);
+                sL.matchStockFallback = 1;
+                return;
+            }
+        }
     }
     Zws_Tick(sZwLobby,now_ns());
     int state = Zws_State(sZwLobby);
     if (state < 0) {
         note_set(Zws_Error(sZwLobby));
         zw_sync_drop(1);
-        if (sL.on == 1) {
-            sL.matchStockFallback = 1;
-            sZwRelease = 1;
-            if (match_begin()) note_set("Starting with the original roster.");
-            sZwRelease = 0;
-        }
+        if (sL.on == 1) sL.matchStockFallback = 1;
     } else if (state == 1) {
         if (!sZwPrepared && getenv("BT4_RENDER_TEST")) fprintf(stderr,"BT4 Z Warriors: shared roster ready\n");
         sZwPrepared = 1;
-        if (sL.on == 1) {
-            sZwRelease = 1;
-            match_begin();
-            sZwRelease = 0;
-            zw_sync_drop(0);
-        }
     }
 }
 

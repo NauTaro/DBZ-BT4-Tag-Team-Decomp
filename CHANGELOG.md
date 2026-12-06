@@ -7,6 +7,7 @@ Compared with the public [R1 1.5 release](https://github.com/NauTaro/DBZ-BT4-Tag
 - Ranked uses Elo for matches with two advance picks. Choose a fighter before searching, view a 3D preview, and check character mastery. Alternate forms share their base fighter's mastery.
 - Hold up or down for faster scrolling in the Ranked fighter list. L1 and R1 move by five fighters. The model preview waits briefly while scrolling so the list responds immediately.
 - The Ranked guide explains Elo, matchmaking filters, fighter mastery and confirmed quits in English, Spanish and Portuguese. All sections fit in one panel.
+- Private rooms keep the start request while the connection or shared roster is being prepared. If roster sharing stalls or a spectator leaves during synchronization, both fighters can start with the stock roster.
 - The five Ranked cards appear in the Ranked menu, in Match Found and in combat. Gold, Diamond and Kacchin Steel have animated artwork. Combat profile cards sit below the health gauges and display player flags.
 - Ranked matches on World Tournament variants continue after a ring-out. Other modes retain their stage rules.
 - Adaptive Duel opponents use recent guard, charge and attack patterns to choose counters. Tag Team radial controls and HUD stay in Tag Team.
@@ -26,7 +27,7 @@ Compared with the public [R1 1.5 release](https://github.com/NauTaro/DBZ-BT4-Tag
 - Borrowed Dragon Fist techniques load the original dragon model and finish their cinematics. Soul Punisher clears any unrelated cinematic actor inherited from the base fighter.
 - Imported recipes retain the technique's own effects if a replacement uses an incompatible effect type.
 - Configure transformation costs, auras and directional inputs. Custom teams support Fusion Dance and Potara with a living partner.
-- Share custom fighters between compatible clients. Tag Team uses the original roster. Regular Team Battle keeps custom fighters.
+- Share custom fighters between compatible clients. Local Tag Team and regular Team Battle support custom fighters. Online Tag Team uses the stock roster.
 
 ## Character balance
 

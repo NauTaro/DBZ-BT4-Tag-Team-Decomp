@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
+from verify_staged_release import staged_specs
 
 
 def select_draft(releases, tag, title):
@@ -62,8 +63,7 @@ def refresh(repository, tag, title, commit, notes, assets, api=request, draft_id
     release_url = base + '/releases/' + str(release['id'])
     existing = api('GET', release_url)['assets']
     expected = {p.name: p for p in assets}
-    staged_assets = {'BT4decomp-GameData.zip.001', 'BT4decomp-GameData.zip.002',
-                     'BT4decomp-bt3-bank.b4p'} if draft_id is not None else set()
+    staged_assets = set(staged_specs()) if draft_id is not None else set()
     if len(expected) != len(assets) or len({a['name'] for a in existing}) != len(existing):
         raise ValueError('Duplicate asset names')
     if any(a['name'] not in expected and a['name'] not in staged_assets for a in existing):

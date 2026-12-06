@@ -16,6 +16,7 @@ uint32_t Zws_Epoch(const ZwSync *sync);
    or changes the sender's in-progress match. */
 ZwSync *Zws_SpectatorOwner(uint32_t epoch,ZwsSend send,void *context);
 void Zws_SetBalance(ZwSync *s,int enabled);
+void Zws_SetTimeouts(ZwSync *s,uint64_t idleNs,uint64_t totalNs);
 void Zws_Free(ZwSync *s);
 void Zws_Receive(ZwSync *s,int peer,const uint8_t *bytes,int size,uint64_t now);
 void Zws_Tick(ZwSync *s,uint64_t now);
