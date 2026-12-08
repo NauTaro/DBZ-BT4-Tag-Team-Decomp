@@ -2314,7 +2314,7 @@ static void Tb_HubUpdate(s32 live) {
 }
 
 /* Ranked uses one scored battle per individual match. */
-static char *sTbRankedActions[3] = {"Find Ranked Match", "Global Top", "How Ranked Works"};
+static char *sTbRankedActions[4] = {"Find Ranked Match", "Global Top", "How Ranked Works", "Fighter Mastery"};
 static s32 Tb_RankedFighterName(s32 id, char name[48]) {
     extern int Port_CachedFighterName(int id, char *out, int cap);
     if (id >= 161 && id <= 164) return 0;
@@ -2369,7 +2369,7 @@ static void Tb_RankedStart(void){
     Port_NetRulesSet(0,0,3); // 240-second individual matches
     Port_NetAutomaticOptions();
     Port_RankedSearchFilter(sRankedPointsFilter,sRankedRegionFilter);
-    Port_LobbyQuickArea("any");Port_RankedSetFighter(sRankedQueueFighter);Port_RankedSearch(1);
+    Port_LobbyQuickArea("any");Port_RankedSetFighter(-1);Port_RankedSearch(1);
     state=Port_LobbyStartQuick(0);
     if(state<0){Port_RankedSearch(0);Tb_Note("THE NETWORK COULD NOT BE OPENED ON THIS PC");return;}
     sTb->host=2;sTb->waitFrom=sTb->frames;sTb->found=0;sTb->waitBack=TB_RANKED;
@@ -2411,11 +2411,6 @@ static void Tb_RankedUpdate(s32 live) {
                 Snd_PlaySe(1, 0);
             }
             sRankedQueueFighter = sRankedRoster[sRankedPick];
-            if (pad->gamePressed & PADG_CROSS) {
-                Tb_RankedClosePreview();
-                sTb->rankedPage = 0;
-                Tb_RankedStart();
-            }
             return;
         }
         if(sTb->rankedPage==1){
@@ -2441,19 +2436,20 @@ static void Tb_RankedUpdate(s32 live) {
             sRankedRegionFilter=!sRankedRegionFilter;
         if(Ps_Side())sRankedPointsFilter=Ps_Wrap(sRankedPointsFilter+Ps_Side(),0,2);
     }
-    Ps_Move(&sTb->rankedCur, 3);
+    Ps_Move(&sTb->rankedCur, 4);
     if (pad->gamePressed & PADG_CROSS) {
         if (!sTb->rankedCur) {
             Snd_PlaySe(1, 1);
-            if (Port_RankedMasteryAvailable() && sRankedRosterCount) {
+            Tb_RankedStart();
+        } else if (sTb->rankedCur == 3) {
+            if (sRankedRosterCount) {
                 sRankedPick = Ps_Wrap(sRankedPick, 0, sRankedRosterCount - 1);
                 sRankedQueueFighter = sRankedRoster[sRankedPick];
                 sRankedScrollFrames = sRankedScrollDirection = 0;
                 sRankedPreviewAfter = sTb->frames;
                 sTb->rankedPage = 3;
             } else {
-                sRankedQueueFighter = -1;
-                Tb_RankedStart();
+                Snd_PlaySe(1, 2);
             }
         } else {
             Snd_PlaySe(1, 1);
@@ -3146,9 +3142,9 @@ static void Tb_DrawRanked(void) {
     if (!sTb->rankedPage) {
         s32 i;
         Ps_Panel(TBO_KIT_WINDOW, 14, 62, 300, 174, 0x80);
-        Ps_Panel(TBO_KIT_WINDOW, 14, 182, 300, 304, 0x80);
-        for(i=0;i<3;++i){
-            f32 y=196.0f+34.0f*i;
+        Ps_Panel(TBO_KIT_WINDOW, 14, 182, 300, 320, 0x80);
+        for(i=0;i<4;++i){
+            f32 y=190.0f+31.0f*i;
             Ps_Pill(i==sTb->rankedCur?TBO_KIT_SEL:TBO_KIT_BAR,24,y,290,y+26.0f,0x80);
         }
     } else if (sTb->rankedPage == 3) {
@@ -3278,14 +3274,14 @@ static void Tb_DrawRankedText(void) {
                 Ps_Text(28,Ps_TextTop(153.0f, .56f),line,.56f,258,3);
             }
         }else Ps_Text(28,105,ranked.state<0?"Ranked service unavailable":"Loading Ranked status...",.62f,258,3);
-        for (i=0; i<3; ++i) {
-            Ps_Text(36, Ps_TextTop(209.0f+34.0f*i, .72f),
+        for (i=0; i<4; ++i) {
+            Ps_Text(36, Ps_TextTop(203.0f+31.0f*i, .72f),
                     sTbRankedActions[i], .72f, 228, i==sTb->rankedCur?1:0);
         }
     } else if (sTb->rankedPage==3) {
         char name[48] = "";
         Tb_RankedFighterName(sRankedQueueFighter, name);
-        Ps_Text(28, 77, "Choose your Ranked fighter", .69f, 233, 2);
+        Ps_Text(28, 77, "Fighter Mastery", .69f, 233, 2);
         for (s32 row = 0; row < 5; ++row) {
             const s32 at = (sRankedPick / 5) * 5 + row;
             char label[48];
@@ -6156,7 +6152,7 @@ static void Tb_Speak(void) {
         }
         break;
     case TB_RANKED:
-        Ps_Copy(focus, sTb->rankedPage == 3 ? "Choose your Ranked fighter" : sTbRankedActions[sTb->rankedPage ? sTb->rankedPage : sTb->rankedCur], 160);
+        Ps_Copy(focus, sTbRankedActions[sTb->rankedPage ? sTb->rankedPage : sTb->rankedCur], 160);
         break;
     case TB_TRAINING:
         Ps_Copy(focus,sPracticeActions[sPracticeRow],160);break;

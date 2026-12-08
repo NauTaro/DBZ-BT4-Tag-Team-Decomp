@@ -120,6 +120,8 @@ static void PortMainMenu_ZwLabel(void *arg, OnlineLabelProp *p) {
     if (p->flags & 8) alpha = (s32)(alpha * p->alpha);
     Ps_PageSet();
     Ps_SetShift(0);
+    Ps_Sprite(ZW_EMBLEM, Ps_Left()+x-35*sx, y-3*sy, Ps_Left()+x-3.8f*sx, y+31*sy,
+              0, 0, 1, 1, PortMainMenu_LabelTint(p), alpha);
     Ps_Sprite(id, Ps_Left()+x, y, Ps_Left()+x+sx*26.0f*PortTbo_TextInfo(id, 1)/1000.0f, y+32*sy,
               0, 0, 1, 1, arg ? PS_PLAIN : Ps_Rgba(0x63,0x63,0x63,0), alpha);
 }

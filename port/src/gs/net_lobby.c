@@ -174,6 +174,7 @@ typedef struct {
     int playing;               /* the match on now (-1 none) */
     int choose;                /* the match whose winner the owner chooses (its two games disagreed twice), -1 none */
     int disagree[LEAVES - 1];
+    unsigned char seriesWins[LEAVES - 1][2];
     int readyMatch, readySides, readySeconds;
     uint64_t readyDeadline;
     int side[2];               /* ... its entrants on sides 0 (1P, the host) and 1 */
@@ -1632,6 +1633,17 @@ static void t_decide(void) {
         if (r[0] == r[1] && r[0] != RES_NO_WINNER) {
             char text[NOTE];
             int w = sL.t.side[r[0] - 1];
+            const int round = t_round(m);
+            const int winsNeeded = m == sL.t.size - 2 ? 3 :
+                (sL.t.size >> round) <= 8 ? 2 : 1;
+            if (++sL.t.seriesWins[m][r[0] - 1] < winsNeeded) {
+                SDL_snprintf(text, sizeof(text), "Series: %u - %u (first to %d)",
+                    (unsigned)sL.t.seriesWins[m][0], (unsigned)sL.t.seriesWins[m][1], winsNeeded);
+                sL.t.playing = -1;
+                if (sL.matchTournamentResult) note_set(text);
+                else match_end(text);
+                return;
+            }
             sL.t.win[m] = w;
             sL.t.how[m] = HOW_PLAYED;
             sL.t.playing = -1;

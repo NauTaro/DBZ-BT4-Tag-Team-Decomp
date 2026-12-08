@@ -86,6 +86,7 @@ static const char *const kRankedText[][3]={
  "Un abandono verificado da la victoria al rival. Los resultados repetidos sospechosos pueden quedar en revisión sin cambiar puntos ni rachas. Una partida de una temporada cerrada no suma a la semana nueva. El Top global se actualiza cada 10 minutos; el podio final usa los puntos al cierre.",
  "Uma desistência verificada dá a vitória ao adversário. Resultados repetidos suspeitos podem ficar em análise sem alterar pontos ou sequências. Uma partida de temporada encerrada não soma na nova semana. O Top global atualiza a cada 10 minutos; o pódio final usa os pontos do encerramento."},
 {"How Ranked Works","Cómo funcionan las clasificatorias","Como funcionam as ranqueadas"},
+{"Fighter Mastery","Maestría de personajes","Maestria de personagens"},
 {"Rating: %d","Puntos: %d","Pontos: %d"},
 {"Streak: %d wins (+%d pts)","Racha: %d victorias (+%d pts)","Sequência: %d vitórias (+%d pts)"},
 {"Page %d/%d","Página %d/%d","Página %d/%d"},

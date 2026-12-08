@@ -453,12 +453,8 @@ s32 Title_Run(s32 section) {
 #ifdef PORT
     char eventPath[512];
 
-    sTitleEvent = !Port_NetFixedStart() && Port_TitleEventPath(BT4_TITLE_ART, 0, eventPath, sizeof(eventPath));
-    sTitleLayered = sTitleEvent
-        && Port_TitleEventPath(BT4_TITLE_BEERUS, 0, eventPath, sizeof(eventPath))
-        && Port_TitleEventPath(BT4_TITLE_VEGETA, 0, eventPath, sizeof(eventPath))
-        && Port_TitleEventPath(BT4_TITLE_FRIEZA, 0, eventPath, sizeof(eventPath))
-        && Port_TitleEventPath(BT4_TITLE_GOKU, 0, eventPath, sizeof(eventPath));
+    sTitleEvent = 0;
+    sTitleLayered = 0;
 #endif
 
     Title_Init(section);
