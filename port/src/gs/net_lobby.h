@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-enum { T_LOBBY_FIRST = 30, T_L_ROUTE = 42, T_L_BRACKET = 43, T_LOBBY_LAST = T_L_BRACKET };
+enum { T_LOBBY_FIRST = 30, T_L_ROUTE = 42, T_L_BRACKET = 43, T_L_BRONZE = 44, T_LOBBY_LAST = T_L_BRONZE };
 enum { T_PUNCH = 9 }; /* An empty UDP probe that opens the sender's NAT mapping. */
 
 #ifndef __cplusplus
@@ -72,6 +72,7 @@ void Lobby_Stranger(const uint8_t *pkt, int n, const struct sockaddr_in *from, u
 #define LOBBY_LOG 6
 #define LOBBY_TOUR 32
 #define LOBBY_TOUR_LEAVES 32
+#define LOBBY_TOUR_BRONZE (LOBBY_TOUR_LEAVES - 1)
 #define LOBBY_TOUR_WATCHERS 2
 #define LOBBY_SLOTS (LOBBY_TOUR + LOBBY_TOUR_WATCHERS)
 typedef struct PortLobbyView {
@@ -113,9 +114,9 @@ typedef struct PortLobbyView {
     int tourDrop[LOBBY_TOUR];   /* its game fell silent: the seconds left that its place is held (a rejoin), 0 none */
     int tourMe;                 /* this game's entrant, -1 none */
     int tourLeaf[LOBBY_TOUR_LEAVES];   /* the entrant at each leaf, -1 a bye */
-    int tourA[LOBBY_TOUR_LEAVES - 1], tourB[LOBBY_TOUR_LEAVES - 1];
-    int tourWin[LOBBY_TOUR_LEAVES - 1];
-    int tourHow[LOBBY_TOUR_LEAVES - 1];
+    int tourA[LOBBY_TOUR_LEAVES], tourB[LOBBY_TOUR_LEAVES];
+    int tourWin[LOBBY_TOUR_LEAVES];
+    int tourHow[LOBBY_TOUR_LEAVES];
     int tourCur;                /* the match to play next, or being played; -1 none */
     int tourOn;                 /* the match being played now, -1 none */
     int tourChamp;              /* the champion (an entrant), -1 none yet */
@@ -137,6 +138,13 @@ enum { LOBBY_RULE_BATTLE = 0, LOBBY_RULE_TIME, LOBBY_RULE_SPEED, LOBBY_RULE_ROLL
 #define NET_RULE_RESTRICT_ITEMS (1u << 30)
 
 int Port_LobbyView(PortLobbyView *out);   /* 0: no lobby (state 0) */
+int Port_LobbyExportBracket(void);
+static inline int Lobby_TournamentWinsNeeded(int size, int match) {
+    if (size >= 4 && match == LOBBY_TOUR_BRONZE) return 1;
+    if (size < 2 || match < 0 || match >= size - 1) return 0;
+    if (match == size - 2) return 3;
+    return match >= size - 8 ? 2 : 1;
+}
 /* START (versus: the match of 1P and 2P; a tournament: its next match, the two put in 1P and 2P), BACK (the owner:
    the match ends for everyone), LEAVE, KICK a (place), MOVE a b (two places swap), RULE a b (rule a one step: b -1
    or +1), READY a (0 / 1), OK (a closed lobby's message was read), TOUR_NEW (a tournament of those in the player

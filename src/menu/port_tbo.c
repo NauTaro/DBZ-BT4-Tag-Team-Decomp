@@ -2332,8 +2332,8 @@ static s32 Tb_RankedCycleFighter(s32 id, s32 step) {
 }
 
 static void Tb_RankedLoadRoster(const void *raw) {
-    const MChrCell *cells = (const MChrCell *)((const u8 *)raw + 16);
-    const s32 count = *(const s32 *)raw;
+    const MChrCell *cells = raw ? (const MChrCell *)((const u8 *)raw + 16) : NULL;
+    const s32 count = raw ? *(const s32 *)raw : 0;
     u8 used[250] = {0};
     sRankedRosterCount = 0;
     if (count < 1 || count > 250) return;
@@ -2350,6 +2350,17 @@ static void Tb_RankedLoadRoster(const void *raw) {
                 sRankedRoster[sRankedRosterCount++] = id;
             }
         }
+    }
+}
+
+static void Tb_RankedEnsureRoster(void) {
+    if (sRankedRosterCount) return;
+    for (s32 id = 0; id < TB_FIGHTERS; ++id) {
+        char name[48];
+        if (id == MCHR_RANDOM || id == MCHR_LOCKED || id == MCHR_CUSTOM || id == MCHR_EMPTY) continue;
+        if (Tb_RankedFighterName(id, name) && name[0] && strcmp(name, "-") &&
+            strcmp(name, "Apioman") && strcmp(name, "Apio Man"))
+            sRankedRoster[sRankedRosterCount++] = id;
     }
 }
 
@@ -2442,7 +2453,9 @@ static void Tb_RankedUpdate(s32 live) {
             Snd_PlaySe(1, 1);
             Tb_RankedStart();
         } else if (sTb->rankedCur == 3) {
+            Tb_RankedEnsureRoster();
             if (sRankedRosterCount) {
+                Snd_PlaySe(1, 1);
                 sRankedPick = Ps_Wrap(sRankedPick, 0, sRankedRosterCount - 1);
                 sRankedQueueFighter = sRankedRoster[sRankedPick];
                 sRankedScrollFrames = sRankedScrollDirection = 0;
@@ -5408,6 +5421,7 @@ static s32 Tb_BrRoundFor(const PortLobbyView *v, s32 m) {
 
 /* Match m's round by its name: the final, a semifinal, a quarterfinal (by how many its round has). */
 static char *Tb_BrRoundName(s32 m) {
+    if (m == LOBBY_TOUR_BRONZE) return "Third place";
     s32 count = sTbLv.tourSize >> (Tb_BrRoundFor(&sTbLv, m) + 1);
 
     return sTbRoundName[count >= 16 ? 4 : count >= 8 ? 3 : count >= 4 ? 2 : count >= 2 ? 1 : 0];
@@ -5551,7 +5565,7 @@ static s32 Tb_BrChoosing(void) {
 static s32 Tb_BrReadyBit(void) {
     PortLobbyView *v = &sTbLv;
     s32 m = v->tourCur;
-    if (v->tour!=1 || m < 0 || m>=v->tourSize-1 || v->phase || v->tourMe < 0 || v->tourChoose>=0)
+    if (v->tour!=1 || m < 0 || (m>=v->tourSize-1 && m!=LOBBY_TOUR_BRONZE) || v->phase || v->tourMe < 0 || v->tourChoose>=0)
         return 0;
     return v->tourA[m] == v->tourMe ? 1 : v->tourB[m] == v->tourMe ? 2 : 0;
 }
@@ -5634,7 +5648,13 @@ static void Tb_BracketUpdate(s32 live) {
         Ps_Prompt(7, Tb_BracketActName(BR_ACT_START));
     }
     if (v->tourSize > LOBBY_CLASSIC_SLOTS) Ps_Prompt(3, "Change Bracket");
+    Ps_Prompt(8, "Export JSON");
     if (!live) {
+        return;
+    }
+    if (pad->gamePressed & PADG_SELECT) {
+        Tb_Note(Port_LobbyExportBracket() ? "Tournament JSON saved next to the game." :
+                                          "Could not save the tournament JSON.");
         return;
     }
     if (v->tourSize > LOBBY_CLASSIC_SLOTS && ((pad->gamePressed & PADG_SQUARE) ||
@@ -5804,6 +5824,15 @@ static void Tb_DrawBracketText(void) {
     }
     sprintf(line, Tb_Fmt("%d ENTRANTS"), (int)v->tourCount);
     Ps_Text(26.0f, Ps_TextTop(66.0f, 0.46f), line, 0.46f, 160.0f, 2);
+    const s32 match = sTbLv.tourOn >= 0 ? sTbLv.tourOn : sTbLv.tourCur;
+    const s32 wins = Lobby_TournamentWinsNeeded(sTbLv.tourSize, match);
+    if (wins) {
+        if (match == LOBBY_TOUR_BRONZE)
+            snprintf(line, sizeof(line), Tb_Fmt("Third place (FT%d)"), (int)wins);
+        else snprintf(line, sizeof(line), "FT%d", (int)wins);
+        Ps_Align(1);
+        Ps_TextRaw(256.0f, Ps_TextTop(64.0f, .46f), line, .46f, 155.0f, 2);
+    }
     Ps_Align(2);
     Ps_Text(486.0f, Ps_TextTop(64.0f, 0.46f), sTbLv.tourOn >= 0 ? "A MATCH IS ON" : v->tour == 2 ? "TOURNAMENT OVER" : "TOURNAMENT ON", 0.46f, 160.0f, v->tour == 2 ? 4 : 5);
     Ps_Align(0);
@@ -5881,43 +5910,49 @@ static void Tb_DrawBracketText(void) {
 /* The box's line on the bracket page: the match on or next, and its round; the champion. */
 static char *Tb_BracketHelp(void) {
     static char line[224];
-    PortLobbyView *v = &sTbLv;
     s32 m = Tb_BrFocusMatch();
 
-    if (v->tour == 2) {
-        if (v->tourChamp >= 0) {
-            Tb_Subst(line, 224, "%s is the champion! Congratulations!", v->tourName[v->tourChamp], NULL, 0);
+    if (sTbLv.tour == 2) {
+        if (sTbLv.tourChamp >= 0) {
+            Tb_Subst(line, 224, "%s is the champion! Congratulations!", sTbLv.tourName[sTbLv.tourChamp], NULL, 0);
         } else {
             Ps_Copy(line, Tb_Fmt("The tournament is over."), 224);
         }
-        if (v->owner) {
+        if (sTbLv.tourWin[LOBBY_TOUR_BRONZE] >= 0) {
+            static char placement[64];
+            Tb_Subst(placement, sizeof(placement), "Third place: %s.",
+                     sTbLv.tourName[sTbLv.tourWin[LOBBY_TOUR_BRONZE]], NULL, 0);
+            Ps_Cat(line, " ", 224);
+            Ps_Cat(line, placement, 224);
+        }
+        if (sTbLv.owner) {
             Ps_Cat(line, " ", 224);
             Ps_Cat(line, Tb_Fmt("New Tournament draws another of the player places."), 224);
         }
         return line;
     }
-    if (m < 0 || v->tourA[m] < 0 || v->tourB[m] < 0) {
+    if (m < 0 || sTbLv.tourA[m] < 0 || sTbLv.tourB[m] < 0) {
         return "Waiting for the next match...";
     }
-    if (v->tourChoose >= 0 && v->tourOn < 0) { /* the two games disagreed twice: the owner's choice */
-        Tb_Subst(line, 224, "%s vs %s", v->tourName[v->tourA[m]], v->tourName[v->tourB[m]], 0);
+    if (sTbLv.tourChoose >= 0 && sTbLv.tourOn < 0) { /* the two games disagreed twice: the owner's choice */
+        Tb_Subst(line, 224, "%s vs %s", sTbLv.tourName[sTbLv.tourA[m]], sTbLv.tourName[sTbLv.tourB[m]], 0);
         Ps_Cat(line, ": ", 224);
-        Ps_Cat(line, Tb_Fmt(v->owner ? "The two games disagree on this match: choose the winner." : "The owner is choosing the winner."), 224);
+        Ps_Cat(line, Tb_Fmt(sTbLv.owner ? "The two games disagree on this match: choose the winner." : "The owner is choosing the winner."), 224);
         return line;
     }
-    Tb_Subst(line, 224, v->tourOn >= 0 ? "Now: %s vs %s" : "Next: %s vs %s", v->tourName[v->tourA[m]], v->tourName[v->tourB[m]], 0);
+    Tb_Subst(line, 224, sTbLv.tourOn >= 0 ? "Now: %s vs %s" : "Next: %s vs %s", sTbLv.tourName[sTbLv.tourA[m]], sTbLv.tourName[sTbLv.tourB[m]], 0);
     Ps_Cat(line, " (", 224);
     Ps_Cat(line, Tb_Fmt(Tb_BrRoundName(m)), 224);
     Ps_Cat(line, ").", 224);
-    if (v->tourOn < 0 && (v->tourDrop[v->tourA[m]] > 0 || v->tourDrop[v->tourB[m]] > 0)) {
+    if (sTbLv.tourOn < 0 && (sTbLv.tourDrop[sTbLv.tourA[m]] > 0 || sTbLv.tourDrop[sTbLv.tourB[m]] > 0)) {
         static char wait[96];
 
-        Tb_Subst(wait, 96, "Waiting for %s to come back.", v->tourName[v->tourDrop[v->tourA[m]] > 0 ? v->tourA[m] : v->tourB[m]], NULL, 0);
+        Tb_Subst(wait, 96, "Waiting for %s to come back.", sTbLv.tourName[sTbLv.tourDrop[sTbLv.tourA[m]] > 0 ? sTbLv.tourA[m] : sTbLv.tourB[m]], NULL, 0);
         Ps_Cat(line, " ", 224);
         Ps_Cat(line, wait, 224);
-    } else if (v->tourOn < 0) {
+    } else if (sTbLv.tourOn < 0) {
         Ps_Cat(line, " ", 224);
-        Ps_Cat(line, Tb_Fmt(v->owner ? "Start it when both are here!" : "The owner starts it."), 224);
+        Ps_Cat(line, Tb_Fmt(sTbLv.owner ? "Start it when both are here!" : "The owner starts it."), 224);
     }
     return line;
 }

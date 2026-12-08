@@ -596,15 +596,22 @@ void CharSel_Init(s32 section) {
 #ifdef PORT
     {
         extern int Port_NetPrepareWarriors(void);
-        if (!Port_NetPrepareWarriors()) return;
+        if (gProgress->mode != 0x2D && Port_NetSession() && !Port_NetPrepareWarriors()) return;
     }
 #endif
 #ifdef PORT
-    if ((gProgress->mode == 0x2D ? gMenuArc6 : gMenuArc5) == NULL) return;
+    if ((gProgress->mode == 0x2D ? gMenuArc6 : gMenuArc5) == NULL) {
+        fprintf(stderr, "Character selector: missing menu archive (mode=%d section=%d).\n",
+                (int)gProgress->mode, (int)section);
+        return;
+    }
 #endif
     gCharSel = Heap_Alloc(sizeof(CharSel), 0x20, 0, 2);
 #ifdef PORT
-    if (gCharSel == NULL) return;
+    if (gCharSel == NULL) {
+        fprintf(stderr, "Character selector: not enough menu heap (mode=%d).\n", (int)gProgress->mode);
+        return;
+    }
 #endif
     memset(gCharSel, 0, sizeof(CharSel));
     if (gProgress->mode == 0x2D) {
@@ -616,6 +623,8 @@ void CharSel_Init(s32 section) {
     }
 #ifdef PORT
     if (gCharSel->res == NULL) {
+        fprintf(stderr, "Character selector: could not unpack section %d (mode=%d).\n",
+                (int)section, (int)gProgress->mode);
         Heap_Free(gCharSel);
         gCharSel = NULL;
         return;
@@ -1603,6 +1612,9 @@ void CharSel_Update(void) {
 extern int Port_NetSession(void);
 
 enum { CHARSEL_RANDOM_REVEAL_FRAMES = 36 };
+enum { CHARSEL_RANKED_SELECT_FRAMES = 60 * 60 };
+static s32 sRankedSelectFrames;
+extern int Port_NetRankedSelectTimer(void);
 
 /* A lobby's match (port/src/gs/net_lobby.c): going back from the character select is its owner's way back to the
    lobby (the session ends for everyone, as "Back to the Lobby" in a fight); the other player's triangle does
@@ -1998,12 +2010,32 @@ void CharSel_Input(s32 *running) {
     } else {
 #ifdef PORT
     const s32 rankedPicks = CharSel_RankedPicks(count);
+    const s32 rankedClock = Port_NetSession() && Port_NetRankedSelectTimer();
+    if (rankedClock && sRankedSelectFrames > 0) --sRankedSelectFrames;
 #endif
     for (i = 0; i < count; i++) {
 #ifdef PORT
         if (rankedPicks) {
             gPad[i].gameRepeat = 0;
             gPad[i].gamePressed = PADG_CROSS;
+        }
+        if (rankedClock && !sRankedSelectFrames) {
+            if (CS_SIDE->state == CHARSEL_ST_GRID &&
+                (!ChrGrid_IsSelectable(gCharSel->cells[CS_N], CS_SIDE->col + CS_SIDE->row * MCHR_COLS) ||
+                 CS_CELL.id == MCHR_CUSTOM || CS_CELL.id == MCHR_ZW)) {
+                for (s32 n = 0; n < gCharSel->cellCount[CS_N]; ++n) {
+                    if (gCharSel->cells[CS_N][n].id != MCHR_RANDOM) continue;
+                    CS_SIDE->row = n / MCHR_COLS;
+                    CS_SIDE->col = n % MCHR_COLS;
+                    CharSel_SetRowChips(CS_N);
+                    CS_SIDE->chara = CS_SIDE->chip[CS_SIDE->col];
+                    break;
+                }
+            }
+            gPad[i].gameRepeat = 0;
+            gPad[i].gamePressed = CS_SIDE->state == CHARSEL_ST_ITEMS ||
+                CS_SIDE->state == CHARSEL_ST_ITEMINFO ? PADG_TRIANGLE :
+                CS_SIDE->state == CHARSEL_ST_DONE ? 0 : PADG_CROSS;
         }
 #endif
         if (gCharSel->side[CS_N ^ 1]->flags & CHARSEL_SIDE_ITEMS) {
@@ -2691,11 +2723,14 @@ s32 CharSel_Run(s32 section) {
 
     CharSel_Init(section);
 #ifdef PORT
+    sRankedSelectFrames = CHARSEL_RANKED_SELECT_FRAMES;
     if (gCharSel == NULL) {
         extern void Port_UiNotice(const char *);
         Port_UiNotice("Could not load the character selector. Returning to the menu.");
         return 0;
     }
+    if (getenv("BT4_RENDER_TEST") && gProgress->mode == 0x2D)
+        fprintf(stderr, "Character selector: Practice ready.\n");
 #endif
     ColorFade_StartIn(0, 0, 0, 0x14);
     while (1) {
@@ -2710,6 +2745,13 @@ s32 CharSel_Run(s32 section) {
         }
         CharSel_Draw();
 #ifdef PORT
+        if (Port_NetSession() && Port_NetRankedSelectTimer() && !(gCharSel->flags & CHARSEL_STAGE_PHASE)) {
+            extern void Font_PrintAsciiAt(s32 x, s32 y, char *str);
+            char clock[8];
+            const s32 seconds = (sRankedSelectFrames + 59) / 60;
+            snprintf(clock, sizeof(clock), "%d:%02d", seconds / 60, seconds % 60);
+            Font_PrintAsciiAt(240, 30, clock);
+        }
         if(!(gCharSel->flags&CHARSEL_STAGE_PHASE)&&!sSingleHp35){
             s32 first=gCharSel->players==1?0:gCharSel->turn,last=gCharSel->players==1?1:first;
             for(s32 a=first;a<=last;a++)Ps_SelectionOwner36(a,0,

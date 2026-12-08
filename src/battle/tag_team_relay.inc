@@ -43,7 +43,7 @@ void TagAirCombo_RejectAtLimit(s32 actor){
     if(actor>=0&&actor<10)sTagAirCombo[actor].phase=AIR_CONTACT;
 }
 s32 TagAirCombo_HoldsPursuit(s32 actor){
-    return actor>=0&&actor<10&&sTagAirCombo[actor].phase!=0;
+    return actor>=0&&actor<10&&sTagAirCombo[actor].phase>AIR_CONTACT;
 }
 s32 TagAirCombo_CanVanish(s32 actor){
     if(actor<0||actor>=TagBattle_Count())return 0;

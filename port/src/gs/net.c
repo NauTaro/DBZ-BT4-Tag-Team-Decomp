@@ -305,6 +305,9 @@ int Port_NetSideOptions(int *camera, int *shake) {
 #define CAP_MARK 0x43410000u
 #define CAP_ADAPTIVE_TIMING 4u
 #define CAP_RANKED_REQUEUE 8u
+#define CAP_RANKED_SELECT_TIMER 128u
+#define RULE_RANKED_SELECT_TIMER (1u << 31)
+int Port_NetRankedSelectTimer(void) { return (sRules & RULE_RANKED_SELECT_TIMER) != 0; }
 #define CAP_Z_WARRIORS 64u /* the single-costume generated roster */
 #define CAP_WHEELO_THROW_FIX 32u
 static int sWheeloThrowFix;
@@ -1906,6 +1909,8 @@ static int receive(void) {
                     sWheeloThrowFix = !Port_RankedActive() && (cap & CAP_WHEELO_THROW_FIX) != 0;
                     sAdaptive = sAdaptiveOffer && sOptRoll == -2 && sAutoDelay && (cap & CAP_ADAPTIVE_TIMING);
                     sRankedRequeueSupported = Port_RankedActive() && (cap & CAP_RANKED_REQUEUE);
+                    sRules &= ~RULE_RANKED_SELECT_TIMER;
+                    if (Port_RankedActive() && (cap & CAP_RANKED_SELECT_TIMER)) sRules |= RULE_RANKED_SELECT_TIMER;
                 }
                 if (!(cap & 2)) { /* does not know the number: 120% if it knows that and it is that, else 100% */
                     sRules &= ~(0xFFu << RULE_SPEED_SHIFT);
@@ -2349,7 +2354,7 @@ static void net_start(int role, const char *host, const char *join) {
             memcpy(&hello[3], sMyName, NAME_LEN);
             hello[3 + NAME_LEN / 4] = sOpts[1];
             hello[4 + NAME_LEN / 4] = CAP_MARK | 3 | zw_quick_offer() | (sAdaptiveOffer ? CAP_ADAPTIVE_TIMING : 0) |
-                (Port_RankedActive() ? CAP_RANKED_REQUEUE : CAP_WHEELO_THROW_FIX);
+                (Port_RankedActive() ? CAP_RANKED_REQUEUE | CAP_RANKED_SELECT_TIMER : CAP_WHEELO_THROW_FIX);
             fprint_send(&sPeer);
             net_send(hello, sizeof(hello), &sPeer);
             if (sJoinAlt.sin_port != 0) {

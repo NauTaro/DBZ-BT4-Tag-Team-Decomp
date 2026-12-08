@@ -584,12 +584,18 @@ s32 Ps_ButtonPic(s32 kind) {
 }
 
 f32 Ps_ButtonW(s32 kind, f32 size) {
+    if (kind == 8) return size * 1.75f;
     s32 id = Ps_ButtonPic(kind);
 
     return size * Ps_PicW(id) / Ps_PicH(id) * 0.857f;
 }
 
 void Ps_Button(s32 kind, f32 cx, f32 cy, f32 size) {
+    if (kind == 8) {
+        const f32 scale = size / 19.0f;
+        Ps_Msg(cx - size * 0.82f, cy - 6.0f * scale, "Select", 0.66f * scale, 0x80);
+        return;
+    }
     Ps_Icon(Ps_ButtonPic(kind), cx, cy, size, 0x80);
 }
 

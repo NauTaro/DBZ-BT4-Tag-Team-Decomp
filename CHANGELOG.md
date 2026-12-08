@@ -1,3 +1,31 @@
+# BT4decomp 0.1.40.0 R4 2.0
+
+## Combat and Training
+
+- Fixed the directional Triangle Vanish getting stuck after earlier combos. After a heavy hit, press Triangle and move the stick to choose where the follow-up strike lands.
+- Fixed Practice returning to the menu when the fighter selector could not load with Z Warriors.
+
+## Ranked and Character Mastery
+
+- Ranked matchmaking starts without a fighter preselection. Choose your fighter after matching, with one minute to lock in.
+- Open Character Mastery from the Online menu to browse each fighter’s progress. Transformations share the base fighter’s mastery.
+
+## Online Tournament
+
+- Supports up to 32 players. Quarterfinals and semifinals are first to two, the final is first to three, and third place is first to one. A two-player bracket begins in the final.
+- Return to character selection between games to change fighters. Tournaments use the stock roster.
+- Press Select to export the bracket as JSON.
+
+<!-- bt4-update:en
+Triangle Vanish resets between combos. Practice opens the fighter selector. Ranked restores post-matchmaking fighter selection with a one-minute timer and adds a separate Character Mastery library. Tournaments add series rules, a third-place match, and JSON export.
+-->
+<!-- bt4-update:es
+El vanish de triángulo vuelve a estar disponible entre combos. Práctica abre el selector. Clasificatorias vuelve a elegir luchador tras el emparejamiento, con un minuto de límite y una biblioteca de maestrías aparte. Torneo añade series, tercer puesto y exportación JSON.
+-->
+<!-- bt4-update:pt
+O teletransporte com Triângulo volta a funcionar entre combos. O Treino abre o seletor. As ranqueadas voltam à seleção após encontrar um rival, com um minuto de limite e uma biblioteca de maestria separada. O Torneio inclui séries, disputa pelo terceiro lugar e exportação JSON.
+-->
+
 # BT4decomp 0.1.40.0 R4 1.0
 
 Compared with the public [R1 1.5 release](https://github.com/NauTaro/DBZ-BT4-Tag-Team-Decomp/releases/tag/v0.1.39.6-R1.5).
