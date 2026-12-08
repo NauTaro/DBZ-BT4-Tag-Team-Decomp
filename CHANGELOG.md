@@ -1,3 +1,17 @@
+# BT4decomp 0.1.40.0 R4 1.0 Update Channel
+
+- Installs the R4 1.0 base and enables the dedicated R4 2.0 upgrade path.
+
+<!-- bt4-update:en
+Installs R4 1.0 and enables the R4 2.0 update channel.
+-->
+<!-- bt4-update:es
+Instala R4 1.0 y activa el canal de actualización de R4 2.0.
+-->
+<!-- bt4-update:pt
+Instala R4 1.0 e ativa o canal de atualização do R4 2.0.
+-->
+
 # BT4decomp 0.1.40.0 R4 1.0
 
 Compared with the public [R1 1.5 release](https://github.com/NauTaro/DBZ-BT4-Tag-Team-Decomp/releases/tag/v0.1.39.6-R1.5).

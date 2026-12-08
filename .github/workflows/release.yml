@@ -334,6 +334,7 @@ jobs:
             "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$bank_asset"
           python3 port/tools/bundle_bt3_bank.py release-assets "$RUNNER_TEMP/bt3-bank.b4p"
       - name: Sign and verify every automatic update package
+        if: github.ref_name != 'v0.1.40.0-R1'
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
@@ -344,6 +345,20 @@ jobs:
           for platform in windows-x64 linux-x64 macos-arm64; do
             archive="release-assets/BT4decomp-${platform}.zip"
             test -s "$archive"
+            python3 port/tools/update_key.py sign "$archive"
+            python3 port/tools/update_key.py verify "$archive"
+          done
+      - name: Bundle the published BT3 bank and sign the R4 bridge
+        if: github.ref_name == 'v0.1.40.0-R1'
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          test -n "$UPDATE_SIGNING_KEY"
+          curl --fail --silent --show-error --location \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.40.0/BT4decomp-bt3-bank.b4p" \
+            --output "$RUNNER_TEMP/bt3-bank.b4p"
+          python3 port/tools/bundle_bt3_bank.py release-assets "$RUNNER_TEMP/bt3-bank.b4p"
+          for archive in release-assets/BT4decomp-*.zip; do
             python3 port/tools/update_key.py sign "$archive"
             python3 port/tools/update_key.py verify "$archive"
           done

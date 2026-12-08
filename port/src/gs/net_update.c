@@ -661,10 +661,17 @@ static int SDLCALL check_thread(void *arg) {
     Asset zip, sig;
 
     (void)arg;
-    SDL_snprintf(url, sizeof(url), "%s/repos/" PORT_UPDATE_REPO "/releases/latest", api_base());
+    const int r41Channel = UpdateVer_Compare(PORT_VERSION, "0.1.40.0-R1") == 0;
+    const char *route = r41Channel ? "tags/v0.1.40.0-R4.2" : "latest";
+    SDL_snprintf(url, sizeof(url), "%s/repos/" PORT_UPDATE_REPO "/releases/%s", api_base(), route);
     if (!http_get(url, 1, NULL, &json, &len, JSON_MAX) || !js_string(js_get(json, "tag_name"), tag, sizeof(tag))) {
         SDL_free(json);
         fail("Could not check for updates. Check your connection and try again.");
+        return 0;
+    }
+    if (r41Channel && SDL_strcmp(tag, "v0.1.40.0-R4.2") != 0) {
+        SDL_free(json);
+        fail("The R4 update server returned an unexpected release.");
         return 0;
     }
     cmp = UpdateVer_Compare(PORT_VERSION, tag);
@@ -705,7 +712,7 @@ static int SDLCALL check_thread(void *arg) {
         SDL_strlcpy(sU.latest, t, sizeof(sU.latest));
     }
     if (!js_string(js_get(json, "html_url"), sU.page, sizeof(sU.page)) || SDL_strncmp(sU.page, "https://", 8) != 0) {
-        SDL_snprintf(sU.page, sizeof(sU.page), "https://github.com/" PORT_UPDATE_REPO "/releases/latest");
+        SDL_snprintf(sU.page, sizeof(sU.page), "https://github.com/" PORT_UPDATE_REPO "/releases/%s", route);
     }
     SDL_free(sU.notes);
     sU.notes = notes;
