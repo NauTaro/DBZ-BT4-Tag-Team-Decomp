@@ -1,8 +1,6 @@
 #include "common.h"
 #ifdef PORT
-extern void Ps_SelectionOwner36(s32,s32,s32,const char*,f32,f32);
 extern s32 Port_NetSession(void);
-extern const char *Port_NetName(s32);
 #endif
 #include "menu/menu_d.h"
 #include "sys/common.h"
@@ -21,8 +19,6 @@ extern s32 ChrGrid_Random(const void *, s32, s32, s32 (*)(s32, s32), s32 *);
 #define STGGRID_COLS 6
 #define STGGRID_ID_LOCKED 0x24
 #define STGGRID_ID_EMPTY 0x25
-static s32 sSingleHp35;
-extern s32 PortHealth35_Editor(s32,s32,s32,s32);
 static s32 sPortStagesAdded; /* this stage select shows stages from outside the disc */
 static s32 sPortSongsAdded;  /* ... and its music list songs from outside the disc */
 static s32 sPortSongNameHidden, sPortStageNameHidden;
@@ -1671,16 +1667,6 @@ static s32 CharSel_RankedPicks(s32 count) {
 #endif
 
 void CharSel_Input(s32 *running) {
-#ifdef PORT
-    {extern s32 Port_NetSession(void);
-     if(!Port_NetSession()){
-        if(sSingleHp35){if(PortHealth35_Editor(0,0,0,1))sSingleHp35=0;return;}
-        if((gCharSel->flags&CHARSEL_STAGE_PHASE)&&(gPad[0].gamePressed&PADG_SELECT)){
-            PortHealth35_Editor(0,1,1,0);sSingleHp35=1;return;
-        }
-     }}
-#endif
-
     s32 count = 0;
     s32 i;
     s32 j;
@@ -2754,13 +2740,6 @@ s32 CharSel_Run(s32 section) {
             snprintf(clock, sizeof(clock), "%d:%02d", seconds / 60, seconds % 60);
             Font_PrintAsciiAt(240, 30, clock);
         }
-        if(!(gCharSel->flags&CHARSEL_STAGE_PHASE)&&!sSingleHp35){
-            s32 first=gCharSel->players==1?0:gCharSel->turn,last=gCharSel->players==1?1:first;
-            for(s32 a=first;a<=last;a++)Ps_SelectionOwner36(a,0,
-                gCharSel->players==2||(gCharSel->players==0&&a==1)?-1:a,
-                Port_NetSession()?Port_NetName(a):"",gCharSel->players==1?a*256:0,gCharSel->players==1?(a+1)*256:512);
-        }
-        if(sSingleHp35)PortHealth35_Editor(0,0,0,2);
 #endif
         Font_FlushAll();
         ColorFade_Draw();
@@ -2861,9 +2840,6 @@ s32 CharSel_Run(s32 section) {
             flag[1] = gSaveData->rule[4] ^ 1;
         }
         Battle_ClearWork();
-#ifdef PORT
-        {extern void PortHp35_Mode(s32);PortHp35_Mode(mode==0?0:-1);}
-#endif
         BattleSetup_SetRule(screenMode, mode, bgm, timeLimit, announcer, stage, unk10);
         switch (gCharSel->players) {
         case 0:
