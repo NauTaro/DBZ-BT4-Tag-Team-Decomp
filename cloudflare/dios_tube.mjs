@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS dios_tube_preview_parts(
 
 export const diosTubeRecordLimit=152000;
 export const diosTubePreviewLimit=3400000;
-const buildPattern=/^0\.1\.39\.\d+-R\d+(?:\.\d+)?$/;
+const buildPattern=/^0\.1\.\d+\.\d+-R\d+(?:\.\d+)?$/;
 
 function randomValid(value) {
     if(typeof value!=='string'||value.length!==3344||!/^[A-Za-z0-9+/]+$/.test(value))return false;
