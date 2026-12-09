@@ -109,12 +109,9 @@ static void PortMainMenu_OnlineLabel(void *arg,OnlineLabelProp *p){
 }
 
 static void PortMainMenu_ZwLabel(void *arg, OnlineLabelProp *p) {
-    extern s32 PortTbo_TextId(const char *text, s32 kind);
-    extern s32 PortTbo_TextInfo(s32 id, s32 what);
-    s32 id = PortTbo_TextId("Z Warriors", 2);
+    if ((u32)arg == 1) return; /* The emblemed label draws its own icon. */
     s32 alpha = (s32)(p->mul[3] * 128) + p->add[3];
     f32 sx=p->m[0], sy=p->m[4], x=p->m[2], y=p->m[5];
-    if (id < 0) return;
     if (p->flags & 16) { sx *= p->scaleX; sy *= p->scaleY; }
     if (p->flags & 2) { x += p->x; y += p->y; }
     if (p->flags & 8) alpha = (s32)(alpha * p->alpha);
@@ -122,8 +119,8 @@ static void PortMainMenu_ZwLabel(void *arg, OnlineLabelProp *p) {
     Ps_SetShift(0);
     Ps_Sprite(ZW_EMBLEM, Ps_Left()+x-35*sx, y-3*sy, Ps_Left()+x-3.8f*sx, y+31*sy,
               0, 0, 1, 1, PortMainMenu_LabelTint(p), alpha);
-    Ps_Sprite(id, Ps_Left()+x, y, Ps_Left()+x+sx*26.0f*PortTbo_TextInfo(id, 1)/1000.0f, y+32*sy,
-              0, 0, 1, 1, arg ? PS_PLAIN : Ps_Rgba(0x63,0x63,0x63,0), alpha);
+    Ps_Sprite(arg ? TBO_MAIN_ZW_ON : TBO_MAIN_ZW_OFF, Ps_Left()+x, y, Ps_Left()+x+512*sx, y+32*sy,
+              0, 0, 1, 1, PortMainMenu_LabelTint(p), alpha);
 }
 
 #define MAINMENU_ZW 12
@@ -556,14 +553,14 @@ void MainMenu_Draw(void) {
             uv.x1 = uv.x0 + 0x40;
             uv.y1 = uv.y0 + 0x40;
             Flash_FindLabel(flash, name, "mc_icon_off", &ref);
-            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)1);
+            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)1);
             Flash_ClipSetUv(flash, &ref, &uv);
             uv.x0 = 0;
             uv.y0 = (MM_ICON(item) % 10) * 0x30;
             uv.x1 = 0x30;
             uv.y1 = uv.y0 + 0x30;
             Flash_FindLabel(flash, name, "mc_icon_play", &ref);
-            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)1);
+            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)1);
             Flash_ClipSetUv(flash, &ref, &uv);
             Flash_ClipSetTex(flash, &ref, MM_ICON(item) / 10);
             if (item == MAINMENU_CUR(gMainMenu)) {
@@ -592,14 +589,14 @@ void MainMenu_Draw(void) {
         uv.x1 = uv.x0 + 0x40;
         uv.y1 = uv.y0 + 0x40;
         Flash_FindLabel(flash, "mc_menu_plate_7", "mc_icon_off", &ref);
-        Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)1);
+        Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)1);
         Flash_ClipSetUv(flash, &ref, &uv);
         uv.x0 = 0;
         uv.y0 = (MM_ICON(item) % 10) * 0x30;
         uv.x1 = 0x30;
         uv.y1 = uv.y0 + 0x30;
         Flash_FindLabel(flash, "mc_menu_plate_7", "mc_icon_play", &ref);
-        Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)1);
+        Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)1);
         Flash_ClipSetUv(flash, &ref, &uv);
         Flash_ClipSetTex(flash, &ref, MM_ICON(item) / 10);
     }
@@ -867,14 +864,15 @@ s32 MainMenu_Run(s32 section) {
         }
         if(getenv("BT4_RENDER_TEST")&&getenv("BT4_MAINMENU_REVIEW")){
             static s32 reviewTick,reviewHeld,reviewCaptured;
+            const s32 wanted = getenv("BT4_MAINMENU_ZW_TEST") ? MAINMENU_ZW : MAINMENU_TBO;
             if(ColorFade_IsInDone()&&(gMainMenu->flash[0].flags&MFLASH_PAD)&&!(gMainMenu->flags&MAINMENU_LEAVING)){
                 reviewTick++;
-                if(reviewTick>90&&reviewTick%18==0&&MAINMENU_CUR(gMainMenu)!=MAINMENU_TBO)gPad[0].gameRepeat=PADG_DOWN;
-                if(MAINMENU_CUR(gMainMenu)==MAINMENU_TBO){
+                if(reviewTick>90&&reviewTick%18==0&&MAINMENU_CUR(gMainMenu)!=wanted)gPad[0].gameRepeat=PADG_DOWN;
+                if(MAINMENU_CUR(gMainMenu)==wanted){
                     reviewHeld++;
                     if(reviewHeld==60&&!reviewCaptured){
                         extern int gPortTagUiCaptureRequest;gPortTagUiCaptureRequest=1;reviewCaptured=1;
-                        fprintf(stderr,"main menu review: online selected, description=%d, English=%d\n",0x20+gMainMenu->guide,Port_GameProfileEnglish());
+                        fprintf(stderr,"main menu review: %s selected, description=%d, English=%d\n",wanted==MAINMENU_ZW?"Z Warriors":"online",0x20+gMainMenu->guide,Port_GameProfileEnglish());
                     }
                 }
             }

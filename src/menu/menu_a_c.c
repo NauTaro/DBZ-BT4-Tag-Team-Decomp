@@ -333,7 +333,7 @@ void Title_Input(s32 *result) {
     if (gPortOverlayOpen) {
         return;
     }
-    if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_VIDEO_TEST")){
+    if(getenv("BT4_RENDER_TEST")&&(getenv("BT4_TAG_VIDEO_TEST")||getenv("BT4_MAINMENU_ZW_TEST"))){
         static s32 state=-1,tick;
         if(state!=gTitle->state){state=gTitle->state;tick=0;}
         if(++tick==1)fprintf(stderr,"tag video: title state=%d\n",state);

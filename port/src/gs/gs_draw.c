@@ -729,24 +729,55 @@ static GsTex tbo_texture(uint32_t id) {
         id=TBO_TAG_ART; /* silhouette poster while the first frame is decoded */
     }
 
-    if(id==TBO_MAIN_ONLINE_OFF||id==TBO_MAIN_ONLINE_ON||id==TBO_MAIN_TAG_OFF||id==TBO_MAIN_TAG_ON){
-        static GsTex lettering[2][2];
-        static int tried[2];
-        int tag=id==TBO_MAIN_TAG_OFF||id==TBO_MAIN_TAG_ON;
-        int selected=id==TBO_MAIN_ONLINE_ON||id==TBO_MAIN_TAG_ON;
-        if(!tried[tag]){
+    if(id==TBO_MAIN_ONLINE_OFF||id==TBO_MAIN_ONLINE_ON||id==TBO_MAIN_TAG_OFF||id==TBO_MAIN_TAG_ON||
+       id==TBO_MAIN_ZW_OFF||id==TBO_MAIN_ZW_ON){
+        static GsTex lettering[3][2];
+        static int tried[3];
+        static const char *labels[]={"Tenkaichi Budokai Online","Tag Team","Z Warriors"};
+        int item=(id==TBO_MAIN_ZW_OFF||id==TBO_MAIN_ZW_ON)?2:id==TBO_MAIN_TAG_OFF||id==TBO_MAIN_TAG_ON;
+        int selected=id==TBO_MAIN_ONLINE_ON||id==TBO_MAIN_TAG_ON||id==TBO_MAIN_ZW_ON;
+        if(!tried[item]){
             extern int MenuLabels_Bt4MainItem(const char *,const char *,unsigned char **);
             unsigned char *pics[2]={0};const char *root=getenv("BT3_DATA");
-            if(MenuLabels_Bt4MainItem(root?root:"gamedata",tag?"Tag Team":"Tenkaichi Budokai Online",pics))for(int k=0;k<2;k++){
+            const char *dump=getenv("BT4_RENDER_TEST")&&item==2?getenv("BT4_NATIVE_LABEL_DUMP"):NULL;
+            if(dump&&getenv("BT4_NATIVE_LABEL_ROOT"))root=getenv("BT4_NATIVE_LABEL_ROOT");
+            if(MenuLabels_Bt4MainItem(root?root:"gamedata",labels[item],pics))for(int k=0;k<2;k++){
+                if(dump){
+                    char path[1024];
+                    snprintf(path,sizeof(path),"%s-%d.rgba",dump,k);
+                    SDL_SaveFile(path,pics[k],512*32*4);
+                }
                 for(int i=0;i<512*32;i++)pics[k][i*4+3]=(pics[k][i*4+3]*128u+127)/255;
-                lettering[tag][k]=tbo_upload((uint32_t*)pics[k],512,32); /* upload owns the pixels */
+                lettering[item][k]=tbo_upload((uint32_t*)pics[k],512,32); /* upload owns the pixels */
+            }else if(item==2){
+                extern uint8_t *MenuText_LineRender(int,const char*,int,int,int*,int*,int*);
+                int width=0,height=0,baseline=0;
+                uint8_t *letters=MenuText_LineRender(0,labels[item],22,3,&width,&height,&baseline);
+                for(int k=0;k<2;k++){
+                    uint32_t *canvas=calloc(512*32,sizeof(*canvas));
+                    if(!canvas)continue;
+                    if(letters)for(int y=0;y<32;y++)for(int x=0;x<SDL_min(512,width+12);x++){
+                        int v=y-26+baseline,u=x-2-(29-y)/4;
+                        unsigned core=0,outline=0;
+                        if(u>=0&&u<width&&v>=0&&v<height)core=letters[v*width+u];
+                        for(int dy=-2;dy<=2;dy++)for(int dx=-2;dx<=2;dx++)
+                            if(u+dx>=0&&u+dx<width&&v+dy>=0&&v+dy<height)
+                                outline=SDL_max(outline,letters[(v+dy)*width+u+dx]);
+                        if(outline){
+                            const unsigned ink=core*(k?255u:230u)/outline;
+                            canvas[y*512+x]=ink*0x010101u|((outline*128u+127)/255)<<24;
+                        }
+                    }
+                    lettering[item][k]=tbo_upload(canvas,512,32);
+                }
+                free(letters);
             }else for(int k=0;k<2;k++){
                 uint32_t *blank=calloc(1,4);
-                if(blank)lettering[tag][k]=tbo_upload(blank,1,1);
+                if(blank)lettering[item][k]=tbo_upload(blank,1,1);
             }
-            tried[tag]=1;
+            tried[item]=1;
         }
-        return lettering[tag][selected]?lettering[tag][selected]:gsWhite;
+        return lettering[item][selected]?lettering[item][selected]:gsWhite;
     }
     if (id >= TBO_TEXT_BASE && id < TBO_TEXT_BASE + TBO_TEXT_SLOTS) {
         return tbo_text_texture(id);

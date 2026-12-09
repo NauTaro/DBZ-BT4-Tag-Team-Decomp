@@ -3164,7 +3164,7 @@ static void Tb_DrawOnlinePolicyText(void){
 
 static void Tb_DrawRankTier(const Bt4RankedView *ranked) {
     static const char *tiers[] = {"Bronze", "Silver", "Gold", "Diamond", "Kacchin Steel"};
-    const s32 tier = Bt4RankArt_Tier(ranked->rating, ranked->streakScoring);
+    const s32 tier = Bt4RankArt_Tier(ranked->rating);
     const f32 u = (f32)Bt4RankArt_Frame(tier, sTb->frames * 1000u / 60u) / BT4_RANK_ART_COLUMNS;
     const f32 v = (f32)tier / BT4_RANK_ART_ROWS;
     char result[72];

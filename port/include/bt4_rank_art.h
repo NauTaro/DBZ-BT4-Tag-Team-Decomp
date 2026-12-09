@@ -6,10 +6,10 @@
 #define BT4_RANK_ART_WIDTH 204
 #define BT4_RANK_ART_HEIGHT 136
 
-static inline int Bt4RankArt_Tier(int rating, int startsAtZero) {
-    static const int minimum[] = {0, 1100, 1300, 1550, 1800};
+static inline int Bt4RankArt_Tier(int rating) {
+    static const int minimum[] = {0, 1000, 2500, 3000, 5000};
     int tier = 0;
-    while (tier < 4 && rating >= minimum[tier + 1] - (startsAtZero ? 1000 : 0))
+    while (tier < 4 && rating >= minimum[tier + 1])
         ++tier;
     return tier;
 }

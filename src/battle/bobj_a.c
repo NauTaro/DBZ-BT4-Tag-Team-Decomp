@@ -1822,6 +1822,9 @@ void BtlObjFlash_Reset(BobjObj *obj) {
 
 /* Starts a 0.2 s colour flash: kind 0 yellow, 1 white, 2 strong white. */
 s32 BtlObjFlash_Start(BobjObj *obj, s32 kind) {
+#ifdef PORT
+    if (PortWarrior_IsBound(obj)) return 0;
+#endif
     BobjFlash *flash = BtlObjFlash_Get(obj);
 
     if (flash == NULL) {
@@ -2390,6 +2393,9 @@ void BObjFace_UpdateMouth(BObj *obj, BObjFace *face) {
 s32 BtlObj_UpdateFace(BObj *obj) {
     BObjFace *face;
 
+#ifdef PORT
+    if (PortWarrior_IsBound(obj)) return 0;
+#endif
     face = obj->face;
     if (face != NULL) {
         if (face->flags & BOBJ_FACE_EYES) {
@@ -2407,6 +2413,11 @@ void BtlObj_CreateFace(BObj *obj) {
     BObjFace *face;
     BObjMdl *mdl;
 
+#ifdef PORT
+    /* Native expression tracks can swap texture and CLUT slots from the
+       donor. Composed faces must keep their own neutral texture tables. */
+    if (PortWarrior_IsBound(obj)) return;
+#endif
     mdl = &obj->mdl;
     flags = 0;
     if (mdl->eyes != NULL) {
@@ -2997,6 +3008,13 @@ void BtlObj_SetColorMode(BObj *obj, s32 bit, s32 on) {
     BObjState *state = &obj->state;
     u32 mask = 1 << bit;
 
+#ifdef PORT
+    if (PortWarrior_IsBound(obj)) {
+        state->modeBits = 0;
+        SET_COLOR(obj, obj->mdl.model->flags & BOBJ_MODEL_COLOR_A ? 0x20000 : 0x10000);
+        return;
+    }
+#endif
     if (on) {
         state->modeBits |= mask;
     } else {

@@ -459,7 +459,7 @@ static void profile_duel_cards_draw(float x,float y,float w,float h,float narrow
         if (ranked) {
             const int rating=Port_ProfileRankedRating(left);
             if (rating>=0) profile_rank_badge(dl,ImVec2(p.x+width,p.y+2*sy),27*sx,18*sy,
-                                              Bt4RankArt_Tier(rating,view.streakScoring));
+                                              Bt4RankArt_Tier(rating));
         }
     }
     if (*right) {
@@ -472,7 +472,7 @@ static void profile_duel_cards_draw(float x,float y,float w,float h,float narrow
         if (ranked) {
             const int rating=Port_ProfileRankedRating(right);
             if (rating>=0) profile_rank_badge(dl,ImVec2(p.x-width-27*sx,p.y+2*sy),27*sx,18*sy,
-                                              Bt4RankArt_Tier(rating,view.streakScoring));
+                                              Bt4RankArt_Tier(rating));
         }
     }
 }
@@ -499,7 +499,7 @@ static void profile_ranked_encounter(ImDrawList *dl, ImVec2 p, float u, const ch
         Bt4RankedView view={};
         Port_RankedView(&view);
         profile_rank_badge(dl,ImVec2(p.x+211*u,p.y+9*u),63*u,42*u,
-                           Bt4RankArt_Tier(rating,view.streakScoring));
+                           Bt4RankArt_Tier(rating));
     }
     const char *labels[]={
         profile_label("Ranked points","Puntos Ranked","Pontos ranqueados"),

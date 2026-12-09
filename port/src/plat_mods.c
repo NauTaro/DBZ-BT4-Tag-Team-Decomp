@@ -5964,7 +5964,8 @@ static uint64_t warrior_shape_stamp(uint64_t stamp, const char *dir) {
 }
 
 static uint64_t warrior_recipe_stamp(const char *dir) {
-    const uint64_t seed = 14695981039346656037ull;
+    /* Rebuild cached packs that were composed with alternate damage textures. */
+    const uint64_t seed = 14695981039346656037ull ^ UINT64_C(0x5A57434C45414E01);
     char path[700];
     uint64_t stamp = warrior_shape_stamp(mods_file(seed, dir, "warrior.txt"), dir);
     uint64_t paint = 0;
@@ -6413,6 +6414,8 @@ static void warrior_build(const char *dir, const char *name) {
             ws.damage = 1;
         }
     }
+    ws.damage = 3;
+    ws.look[0][0] = '\0';
     for (k = 0; k < ((name[0] == '_' || !strncmp(name, ".zwnet-", 7)) ? 1 : 8); k++) { /* (a costume the body lacks is left out: the mod's first costume stands in; the
                                                      editor's preview has only the one the screen shows) */
         int got, kk = k, c = k & 3, dmg = k >= 4;

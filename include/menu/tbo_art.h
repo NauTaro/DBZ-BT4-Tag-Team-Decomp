@@ -179,6 +179,8 @@ int PortTbo_SetPicture(const unsigned int *rgba, int w, int h); /* RGBA, the GS'
 #define TBO_LANG_BG 0x200
 #define TBO_LANG_ARROW_LEFT 0x201
 #define TBO_LANG_ARROW_RIGHT 0x202
+#define TBO_MAIN_ZW_OFF 0x203
+#define TBO_MAIN_ZW_ON 0x204
 #define TBO_RANKED_BALL_BASE 0x220 /* empty, then one through seven stars */
 
 #endif
