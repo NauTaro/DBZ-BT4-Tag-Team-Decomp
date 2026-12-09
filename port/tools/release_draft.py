@@ -13,7 +13,9 @@ from verify_staged_release import staged_specs
 
 def select_draft(releases, tag, title):
     names = {title, title.removeprefix('BT4decomp ')}
-    matches = [r for r in releases if r['tag_name'] == tag or r['name'] in names]
+    matches = [r for r in releases if r['tag_name'] == tag]
+    if not matches:
+        matches = [r for r in releases if r['name'] in names]
     if len(matches) > 1:
         raise ValueError('Multiple releases match this candidate; refusing to duplicate it')
     if matches and not matches[0]['draft']:

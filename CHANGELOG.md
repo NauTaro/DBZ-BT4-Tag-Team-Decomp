@@ -1,21 +1,8 @@
-# BT4decomp 0.1.40.0 R1 3.0 Tester 02
+# BT4decomp 0.1.40.0 R1 3.0
 
 - Restored the native-style Z Warriors menu label and fitted the reserve fighter portrait to its HUD frame.
 - Z Warriors retain their clean outfit and palette through damage and status effects. Old generated packs are rebuilt from the saved warrior recipe.
 - Ranked badges now follow the requested thresholds. Bronze starts at 0, Silver at 1000, Gold at 2500, Diamond at 3000, and Kacchin Steel at 5000.
-
-<!-- bt4-update:en
-Restores the Z Warriors menu label, fits reserve portraits, keeps Z Warriors in their clean outfit during battle, and updates the Ranked badge thresholds.
--->
-<!-- bt4-update:es
-Restaura el rótulo de Z Warriors, encuadra los retratos de relevo, conserva el traje limpio en combate y actualiza los rangos de Clasificatorias.
--->
-<!-- bt4-update:pt
-Restaura o título de Z Warriors, enquadra os retratos de reserva, mantém o traje intacto em combate e atualiza os limites das ranqueadas.
--->
-
-# BT4decomp 0.1.40.0 R1 3.0
-
 - Restored the Dragon Homing follow-up and Tag Team behavior from the R3 1.5 release.
 - Practice clears the previous online session before loading its fighter selector.
 - Local battles and the character reference use the selected Z Warrior costume. Composed models retain their texture layout when a battle requests a damaged variant.
@@ -25,13 +12,15 @@ Restaura o título de Z Warriors, enquadra os retratos de reserva, mantém o tra
 - On Windows, F1 Performance includes a Stuttering Fix that disables DirectInput after restarting the game.
 
 <!-- bt4-update:en
-Restores the Dragon Homing follow-up and the previous Tag Team behavior. Updates Practice, Z Warriors, Workshop, the modern HUD and quick match. Adds a Windows Stuttering Fix in F1.
+Restores the Z Warriors menu label, fits reserve portraits, keeps Z Warriors in their clean outfit during battle, and updates the Ranked badge thresholds. Restores the Dragon Homing follow-up and the previous Tag Team behavior. Updates Practice, Z Warriors, Workshop, the modern HUD and quick match. Adds a Windows Stuttering Fix in F1.
 -->
+
 <!-- bt4-update:es
-Restaura la acometida dragón y el comportamiento anterior de Tag Team. Actualiza Práctica, Z Warriors, Workshop, el HUD moderno y partida rápida. Añade Stuttering Fix en F1 para Windows.
+Restaura el rótulo de Z Warriors, encuadra los retratos de relevo, conserva el traje limpio en combate y actualiza los rangos de Clasificatorias. Restaura la acometida dragón y el comportamiento anterior de Tag Team. Actualiza Práctica, Z Warriors, Workshop, el HUD moderno y partida rápida. Añade Stuttering Fix en F1 para Windows.
 -->
+
 <!-- bt4-update:pt
-Restaura a perseguição do dragão e o comportamento anterior do Tag Team. Atualiza Treino, Z Warriors, Workshop, HUD moderno e partida rápida. Adiciona Stuttering Fix no F1 para Windows.
+Restaura o título de Z Warriors, enquadra os retratos de reserva, mantém o traje intacto em combate e atualiza os limites das ranqueadas. Restaura a perseguição do dragão e o comportamento anterior do Tag Team. Atualiza Treino, Z Warriors, Workshop, HUD moderno e partida rápida. Adiciona Stuttering Fix no F1 para Windows.
 -->
 
 # BT4decomp 0.1.40.0 R4 2.0

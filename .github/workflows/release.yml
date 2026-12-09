@@ -378,6 +378,8 @@ jobs:
               for label, platform in (("Windows x64", "windows-x64"), ("Linux x64", "linux-x64"),
                                       ("macOS Apple Silicon", "macos-arm64")))
           requirement = f"**Required base for this update:** [BT4decomp 0.1.40.0 R4 1.0]({base}/tag/v0.1.40.0)."
+          if tag == "v0.1.40.0-R4.4":
+              requirement = f"**Required base for this update:** [BT4decomp 0.1.40.0 R4 2.0]({base}/tag/v0.1.40.0-R4.2)."
           resources = f"## Optional downloads\n\n- [Texture packs]({base}/tag/bt4-hd-textures-v1.0-light)\n- [Language packs]({base}/tag/bt4-language-packs-b14rev2-v1)"
           pathlib.Path('release-assets/notes.md').write_text(
               f"## Download\n\n{downloads}\n\n{requirement}\n\n{body.strip()}\n\n{resources}\n", encoding='utf-8')
