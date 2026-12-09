@@ -29,11 +29,12 @@ static int zwn_add_source(ZwNetSource *sources,int *count,const char *name,int e
 static int zwn_has_recipe(const char *name){
     char path[800];struct stat st;
     if(!name[0] || name[0]=='.' || strchr(name,'/') || strchr(name,'\\') || strchr(name,':'))return 0;
-    snprintf(path,sizeof(path),"%s/mods/%s/warrior.txt",root(),name);
+    snprintf(path,sizeof(path),"%s/mods/%s/warrior.txt",mods_root(),name);
     return !stat(path,&st) && S_ISREG(st.st_mode);
 }
 static int zwn_source_ref(ZwNetSource *sources,int *count,int who,ZwNetBlob *b){
     const char *name;
+    if (bt3_appearance(who)) return 1;
     if(who<MOD_REF_BASE)return who>=-2 && who<CHARA_COUNT;
     if(!is_mod_ref(who))return zwn_no(b,"Invalid character recipe dependency.");
     name=sModRef[who-MOD_REF_BASE];
@@ -75,7 +76,7 @@ static int zwn_dependencies(ZwNetSource *sources,int *count,int index,ZwNetBlob 
     if(!zwn_dependencies_one(sources,count,sources[index].name,b))return 0;
     for(c=1;c<=4;c++){
         snprintf(folder,sizeof(folder),"%s/costume%d",sources[index].name,c);
-        snprintf(path,sizeof(path),"%s/mods/%s/warrior.txt",root(),folder);
+        snprintf(path,sizeof(path),"%s/mods/%s/warrior.txt",mods_root(),folder);
         if(!stat(path,&st)){
             int n=*count;
             memcpy(trial,sources,(size_t)n*sizeof(*sources));
@@ -249,7 +250,7 @@ static int zwn_export_render(ZwNetBlob *b,const char *name){
 static int zwn_export_source(ZwNetBlob *b,ZwNetSource *source){
         char dir[800],relative[64],prefix[16];uint32_t filesAt,firstFile;
         int k;
-        snprintf(dir,sizeof(dir),"%s/mods/%s",root(),source->name);
+        snprintf(dir,sizeof(dir),"%s/mods/%s",mods_root(),source->name);
         if(!zwn_name(b,source->name))return 0;
         source->flagsAt=b->size;
         if(!zwn_word(b,source->enabled))return 0;
@@ -547,7 +548,7 @@ static int zwn_stage(void *context,unsigned index,const char *name,int enabled,c
     const char *alias=sZnEntry[input->slot].name;char path[800],parent[800],*slash;uint8_t *text=NULL;int ok;
     (void)name;(void)enabled;
     if(input->duplicate)return 1;
-    snprintf(path,sizeof(path),"%s/mods/%s/%s",root(),alias,relative);
+    snprintf(path,sizeof(path),"%s/mods/%s/%s",mods_root(),alias,relative);
     snprintf(parent,sizeof(parent),"%s",path);slash=strrchr(parent,'/');if(!slash)return 0;*slash=0;make_dir(parent);
     if(ZwRecipe_Path(relative)==1){if(!zwn_text(zwn_alias,(void *)library,bytes,size,&text,&size,sZnBalance))return 0;bytes=text;}
     ok=zwn_write_same(path,bytes,size);free(text);return ok;
@@ -588,7 +589,7 @@ int PortZw_NetPrepare(const uint8_t *const *bundles,const uint32_t *sizes,int pe
     if(peers==2){
         uint8_t header[20];FILE *fp;int ok;
         ZwRecipe_Put(header,0x3143575Au);ZwRecipe_Put(header+4,3);ZwRecipe_Put(header+16,(uint32_t)sZnBalance);ZwRecipe_Put(header+8,sizes[0]);ZwRecipe_Put(header+12,sizes[1]);
-        snprintf(sZnCatalogPath,sizeof(sZnCatalogPath),"%s/mods/.zwnet-%s.catalog",root(),tag);
+        snprintf(sZnCatalogPath,sizeof(sZnCatalogPath),"%s/mods/.zwnet-%s.catalog",mods_root(),tag);
         fp=fopen(sZnCatalogPath,"wb");if(!fp)return 0;
         ok=fwrite(header,1,20,fp)==20 && fwrite(bundles[0],1,sizes[0],fp)==sizes[0] && fwrite(bundles[1],1,sizes[1],fp)==sizes[1];
         if(fclose(fp))ok=0;if(!ok)return 0;
@@ -609,8 +610,8 @@ plan_failed:
 static int zwn_dependencies_ready(int i){
     char path[800],line[256],name[64];FILE *fp;int k,c;
     for(c=0;c<=4;c++){
-    if(c)snprintf(path,sizeof(path),"%s/mods/%s/costume%d/warrior.txt",root(),sZnEntry[i].name,c);
-    else snprintf(path,sizeof(path),"%s/mods/%s/warrior.txt",root(),sZnEntry[i].name);
+    if(c)snprintf(path,sizeof(path),"%s/mods/%s/costume%d/warrior.txt",mods_root(),sZnEntry[i].name,c);
+    else snprintf(path,sizeof(path),"%s/mods/%s/warrior.txt",mods_root(),sZnEntry[i].name);
     fp=fopen(path,"r");if(!fp){if(!c)return -1;continue;}
     while(fgets(line,sizeof(line),fp)){
         char *p;
@@ -680,7 +681,7 @@ int PortZw_NetBuildStep(char *why,size_t cap){
         int ready=zwn_dependencies_ready(i);
         if(ready==0){waiting=i;continue;}
         if(ready<0){zwn_skip(i,"a required character donor is unavailable");return 0;}
-        snprintf(dir,sizeof(dir),"%s/mods/%s",root(),sZnEntry[i].name);
+        snprintf(dir,sizeof(dir),"%s/mods/%s",mods_root(),sZnEntry[i].name);
         snprintf(error,sizeof(error),"%s/warrior_error.txt",dir);
         snprintf(marker,sizeof(marker),"%s/.warrior_built",dir);
         warrior_build(dir,sZnEntry[i].name);

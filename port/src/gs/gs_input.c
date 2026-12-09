@@ -65,7 +65,7 @@ extern int gPortTboTyping;
    passed; 0..PORT_DEADZONE_MAX = a round one of that many percent, stick_bytes below), and vibration (on, strength
    in percent). */
 static int sDeadzone[2][2], sVib[2][2], sTargetStick[2], sTargetLatch[2];
-static int sTagTargetMethod[2],sTagL3Target[2];
+static int sTagTargetMethod[2];
 static unsigned sTagTargetDpadHeld[2];
 /* What opens and closes the settings window: a key (F1) and a controller button (none), both of the settings
    window's list; and START + SELECT of any controller together, always. */
@@ -91,7 +91,6 @@ static void defaults(int player) {
     }
     sDeadzone[player][0] = sDeadzone[player][1] = -1;
     sTargetStick[player] = sTargetLatch[player] = 0;
-    sTagL3Target[player]=0;
     sVib[player][0] = 1;
     sVib[player][1] = 100;
 }
@@ -125,7 +124,6 @@ static void load(void) {
         snprintf(name, sizeof(name), "tag_target_method_p%d", p + 1);
         const int previous = Port_Setting("tag_target_dpad", 0) ? 2 : sTargetStick[p] ? 1 : 0;
         sTagTargetMethod[p] = range(Port_Setting(name, previous), 0, 2);
-        snprintf(name,sizeof(name),"tag_l3_target_p%d",p+1);sTagL3Target[p]=Port_Setting(name,0)!=0;
         snprintf(name, sizeof(name), "vibration_p%d", p + 1);
         sVib[p][0] = Port_Setting(name, 1) != 0;
         snprintf(name, sizeof(name), "vibration_p%d_strength", p + 1);
@@ -144,10 +142,20 @@ int *PortInput_Deadzone(int player) { pthread_once(&sLoadOnce, load); return sDe
 int *PortInput_TargetStick(int player) { pthread_once(&sLoadOnce, load); return &sTargetStick[player]; }
 int PortInput_TagTargetMethod(int player, int method) {
     pthread_once(&sLoadOnce, load);
-    if(player<0||player>1)return 1;
-    if(method>=1&&method<=2){sTagL3Target[player]=method==2;char key[32];
-        snprintf(key,sizeof(key),"tag_l3_target_p%d",player+1);Port_SettingSave(key,sTagL3Target[player]);Port_SettingsWrite();}
-    return sTagL3Target[player]?2:1;
+    if(player<0||player>1)return 0;
+    if (method >= 0 && method <= 2) {
+        char key[40];
+        sTagTargetMethod[player] = method;
+        sTargetStick[player] = method == 1;
+        snprintf(key, sizeof(key), "tag_target_method_p%d", player + 1);
+        Port_SettingSave(key, method);
+        snprintf(key, sizeof(key), "target_stick_p%d", player + 1);
+        Port_SettingSave(key, sTargetStick[player]);
+        sTargetLatch[player] = 0;
+        sTagTargetDpadHeld[player] = 0;
+        Port_SettingsWrite();
+    }
+    return sTagTargetMethod[player];
 }
 int *PortInput_Vibration(int player) { pthread_once(&sLoadOnce, load); return sVib[player]; }
 int *PortInput_OverlayKey(void) { pthread_once(&sLoadOnce, load); return &sOverlayKey; }
@@ -472,7 +480,6 @@ void PortInput_Save(void) {
         }
         snprintf(name, sizeof(name), "target_stick_p%d", p + 1);
         Port_SettingSave(name, sTargetStick[p]);
-        snprintf(name,sizeof(name),"tag_l3_target_p%d",p+1);Port_SettingSave(name,sTagL3Target[p]);
         snprintf(name, sizeof(name), "vibration_p%d", p + 1);
         Port_SettingSave(name, sVib[p][0]);
         snprintf(name, sizeof(name), "vibration_p%d_strength", p + 1);
@@ -555,6 +562,11 @@ static void pads_refresh(void) {
     if(getenv("BT4_RENDER_TEST") != NULL)return;
 
     if (!sInit) {
+#ifdef _WIN32
+        if (Port_Setting("stuttering_fix", 0)) {
+            SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_DIRECTINPUT, "0", SDL_HINT_OVERRIDE);
+        }
+#endif
         SDL_InitSubSystem(SDL_INIT_GAMEPAD);
         SDL_AddGamepadMappingsFromFile("gamecontrollerdb.txt");
         sInit = 1;
@@ -1429,19 +1441,26 @@ int Port_PadRead(int socket, unsigned char *data) {
     {
         extern int PortMods_InBattle(void), Port_TagBattleRenderActive(void);
         const int tag = Port_TagBattleRenderActive() && PortMods_InBattle() && !PortSpectator_ConsumesInput();
-        const int method = tag ? (sTagL3Target[socket]?2:1) : sTagTargetMethod[socket];
-        if ((tag ? 1 : sTargetStick[socket]) && PortMods_InBattle() && !PortSpectator_ConsumesInput()) {
+        const int method = sTagTargetMethod[socket];
+        if ((tag ? method == 1 : sTargetStick[socket]) && PortMods_InBattle() && !PortSpectator_ConsumesInput()) {
             float axes[2]; int dir;
             unsigned char b[2]={rx,ry};
             game_stick(b,axes,&dir);
             /* Bits 0 to 2 carry the target direction, with bit 7 for validity. */
             data[17]=(unsigned char)(0x80 | (dir && !sTargetLatch[socket] ? dir : 0));
             sTargetLatch[socket]=dir!=0;
-            /* Preserve the physical axes for the transformation wheel. */
-            data[14]=rx;data[15]=ry;
             data[2]=data[3]=0x80;
         } else sTargetLatch[socket]=0;
-        sTagTargetDpadHeld[socket] = 0; /* D-pad belongs to fusion consent, never targeting. */
+        if (tag && method == 2) {
+            unsigned held = btn & (B_LEFT | B_RIGHT);
+            unsigned pressed = held & ~sTagTargetDpadHeld[socket];
+            /* Preserve menu navigation and combinations used for transformations and techniques. */
+            if (!(data[17] & 7) && !(btn & (B_L2 | B_L3 | B_R3))) {
+                if (held == B_LEFT && pressed == B_LEFT) data[17] = 0x80 | 3;
+                if (held == B_RIGHT && pressed == B_RIGHT) data[17] = 0x80 | 4;
+            }
+            sTagTargetDpadHeld[socket] = held;
+        } else sTagTargetDpadHeld[socket] = 0;
         if (tag) data[17] |= (unsigned char)(method << 4);
     }
     /* Both the fallback emote and its variant travel in rollback histories. */

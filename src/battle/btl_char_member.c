@@ -7,7 +7,6 @@
 #endif
 #ifdef PORT
 #include "battle/tag_health_rule.h"
-#include "battle/btl_native_lives.h"
 #include <stdio.h>
 #endif
 
@@ -151,13 +150,8 @@ s32 BtlZw_BalancedActive(void *fighter) {
     BtlMemberChr *chr = fighter;
     return chr != NULL && BtlZw_BalancedMember(chr, chr->active);
 }
-
-static const TagHealthRule *MemberHealth35(BtlMemberChr *chr,s32 member){
-    extern s32 TagBattle_Active(void);
-    (void)member;
-    return TagBattle_Active() ? TagBattle_HealthRule(chr->side) : NULL;
-}
 #endif
+
 static s32 BtlMember_BaseMaximum(BtlMemberChr *chr,s32 member) {
     BtlMember *m=BtlMember_Get(chr,member);
 #ifdef PORT
@@ -180,84 +174,11 @@ static s32 BtlMember_BaseMaximum(BtlMemberChr *chr,s32 member) {
     return BtlUtil_Max(maximum,10000);
 }
 
-/* The cooperative fusion reads the same native baseline after its model loads. */
-s32 BtlMember_NativeMaximum(BtlMemberChr *chr,s32 member){return BtlMember_BaseMaximum(chr,member);}
-
-#ifdef PORT
-static s32 sSelfDestructDamageNeeded[10][5];
-
-s32 BtlMember_CurrentNativeLife(BtlMemberChr *chr) {
-    return BtlNativeLives_FromHealth(BtlMember_GetActiveGauge(chr)->health,
-        BtlMember_NativeMaximum(chr,chr->active)).current_health;
-}
-
-void BtlMember_ResetSelfDestruct(void) {
-    memset(sSelfDestructDamageNeeded,0,sizeof(sSelfDestructDamageNeeded));
-}
-
-u32 BtlMember_SelfDestructHash(u32 hash) {
-    for(s32 actor=0;actor<10;++actor)
-        for(s32 member=0;member<5;++member)
-            hash=(hash^(u32)sSelfDestructDamageNeeded[actor][member])*16777619u;
-    return hash;
-}
-
-static s32 *self_destruct_counter(s32 actor,s32 member) {
-    if(actor<0||actor>=10||member<0||member>=5)return NULL;
-    return &sSelfDestructDamageNeeded[actor][member];
-}
-
-static s32 self_destruct_partner(BtlMemberChr *chr) {
-#ifdef BT4_TAG_TEAM_EXPANDED
-    extern s32 TagFusion_Hud(s32,s32 *,s32 *,s32 *),TagFusion_IsFusedBody(s32);
-    s32 partner,ticks,total;
-    if(TagFusion_IsFusedBody(chr->objId)&&TagFusion_Hud(chr->objId,&partner,&ticks,&total)==3)
-        return partner;
-#endif
-    return -1;
-}
-
-s32 BtlMember_CanSelfDestruct(BtlMemberChr *chr) {
-    s32 *self=self_destruct_counter(chr->objId,chr->active);
-    s32 *peer=self_destruct_counter(self_destruct_partner(chr),0);
-    return self&&(!peer||!*peer)&&BtlNativeLives_Spendable(
-        BtlMember_GetActiveGauge(chr)->health,BtlMember_NativeMaximum(chr,chr->active),*self);
-}
-
-void BtlMember_CommitSelfDestruct(BtlMemberChr *chr) {
-    if(!BtlMember_CanSelfDestruct(chr))return;
-    const s32 native=BtlMember_NativeMaximum(chr,chr->active);
-    BtlMemberGauge *g=BtlMember_GetActiveGauge(chr);
-    const s32 before=g->health;
-    const BtlNativeLives lives=BtlNativeLives_FromHealth(before,native);
-    const s32 partner=self_destruct_partner(chr);
-    *self_destruct_counter(chr->objId,chr->active)=native;
-    if(partner>=0){
-        s32 *peer=self_destruct_counter(partner,0);
-        if(peer)*peer=BtlMember_NativeMaximum(BtlChar_Get(partner),0);
-    }
-    g->health=before-(lives.current_health-1);
-    BtlEvent_Raise(chr->side,0x59);
-#ifdef BT4_TAG_TEAM_EXPANDED
-    {extern void TagFusion_HealthEvent(s32,s32,s32);TagFusion_HealthEvent(chr->objId,before,g->health);}
-#endif
-}
-#endif
-
 /* Healing keeps its native amount when private Tag rules increase health. */
 s32 BtlMember_HealingMaximum(BtlMemberChr *chr,s32 member) {
     const s32 maximum=BtlMember_GetGauge(chr,member)->healthMax;
 #ifdef PORT
-    if(MemberHealth35(chr,member))return BtlUtil_Min(maximum,BtlMember_BaseMaximum(chr,member));
-#ifdef BT4_TAG_TEAM_EXPANDED
-    extern s32 TagBattle_Active(void),TagBattle_Network(void);
-    if(TagBattle_Active()&&!TagBattle_Network()&&member==BtlMember_GetActiveIndex(chr)){
-        extern s32 TagFusion_Hud(s32,s32 *,s32 *,s32 *);
-        s32 other,ticks,total;
-        if(TagFusion_Hud(chr->side,&other,&ticks,&total)==3)
-            return BtlUtil_Min(maximum,BtlMember_BaseMaximum(chr,member));
-    }
-#endif
+    if(TagBattle_HealthRule(chr->side))return BtlUtil_Min(maximum,BtlMember_BaseMaximum(chr,member));
 #endif
     return maximum;
 }
@@ -267,7 +188,7 @@ void BtlMember_LoadParams(BtlMemberChr *chr, s32 member, s32 init, f32 healthPct
     BtlMember *m = BtlMember_Get(chr, member);
     BtlMemberGauge *g = &m->gauge;
 #ifdef PORT
-    const TagHealthRule *rule = MemberHealth35(chr,member);
+    const TagHealthRule *rule = TagBattle_HealthRule(chr->side);
 #endif
 
     if (init) {
@@ -517,7 +438,7 @@ s32 BtlMember_Damage(BtlMemberChr *chr, s32 amount, s32 flags) {
     extern s32 DevRules_ProtectHealth(void);
     if(amount>0&&DevRules_ProtectHealth())return 0;
 #ifdef PORT
-    const TagHealthRule *rule = MemberHealth35(chr,chr->active);
+    const TagHealthRule *rule = TagBattle_HealthRule(chr->side);
     if (amount > 0 && rule && rule->frozen) return 0;
 #endif
     BtlMemberCombo *combo = &chr->combo;
@@ -681,54 +602,22 @@ s32 BtlMember_Damage(BtlMemberChr *chr, s32 amount, s32 flags) {
             }
         }
     }
-#ifdef BT4_TAG_TEAM_EXPANDED
-    {extern void TagFusion_HealthEvent(s32,s32,s32);TagFusion_HealthEvent(chr->side,before,g->health);}
-#endif
     return before - health;
-}
-
-s32 BtlMember_CombatDamage(BtlMemberChr *chr,s32 damage,s32 flags) {
-#ifdef PORT
-    s32 actor=chr->objId,member=chr->active;
-#ifdef BT4_TAG_TEAM_EXPANDED
-    if(self_destruct_partner(chr)>=0){
-        extern s32 TagFusion_Controller(s32);
-        actor=TagFusion_Controller(actor);
-        member=0;
-    }
-#endif
-#endif
-#ifdef PORT
-    flags &= ~BTL_DMG_KEEP_NATIVE_SCALE;
-#endif
-    const s32 lost=BtlMember_Damage(chr,damage,flags);
-#ifdef PORT
-    s32 *counter=self_destruct_counter(actor,member);
-    if(counter)*counter=BtlNativeLives_DamageNeeded(*counter,lost);
-#endif
-    return lost;
 }
 
 /* Gives health to the active member, up to its maximum. */
 void BtlMember_AddHealth(BtlMemberChr *chr, s32 amount) {
-#ifdef BT4_TAG_TEAM_EXPANDED
-    {extern s32 TagFusion_FusedKnockedOut(s32);if(TagFusion_FusedKnockedOut(chr->side))return;}
-#endif
     BtlMemberGauge *g = BtlMember_GetActiveGauge(chr);
 #ifdef PORT
-    const TagHealthRule *rule = MemberHealth35(chr,chr->active);
+    const TagHealthRule *rule = TagBattle_HealthRule(chr->side);
     if (rule && rule->frozen) return;
 #endif
 
     if (amount > 0) {
-        s32 before=g->health;
         g->health += amount;
         if (g->health > g->healthMax) {
             g->health = g->healthMax;
         }
-#ifdef BT4_TAG_TEAM_EXPANDED
-        {extern void TagFusion_HealthEvent(s32,s32,s32);TagFusion_HealthEvent(chr->side,before,g->health);}
-#endif
     }
 }
 
@@ -1011,9 +900,6 @@ void BtlMember_ClearQueuedDamage(BtlMemberChr *chr){memset(&chr->queue,0,sizeof(
 /* Cinematic hits and drains bypass the immediate collision dispatcher. Scale
  * each delivered amount once, retaining the unscaled native queue accounting. */
 static s32 BtlMember_TagQueuedDamage(BtlMemberChr *source,BtlMemberChr *victim,s32 damage){
-#ifdef PORT
-    if(source->queue.flags&BTL_DMG_KEEP_NATIVE_SCALE)return damage;
-#endif
 #ifdef BT4_TAG_TEAM_EXPANDED
     extern s32 TagBattle_CombatDamage(s32,s32,s32);
     return TagBattle_CombatDamage(source->side,victim->side,damage);
@@ -1041,12 +927,12 @@ void BtlMembers_UpdateQueuedDamage(void) {
          other=BtlChar_Get(locked>=0?locked:BtlOpp_GetPlayer(chr));}
         if (BtlAnim_TestAttr(chr, 0x200000000)) {
             if (chr->queue.hits >= 2) {
-                BtlMember_CombatDamage(other,BtlMember_TagQueuedDamage(chr,other,chr->queue.perHit),chr->queue.flags);
+                BtlMember_Damage(other,BtlMember_TagQueuedDamage(chr,other,chr->queue.perHit),chr->queue.flags);
                 chr->queue.total -= chr->queue.perHit;
                 BtlChar_Vibrate(chr, 1.0f, 0.1f);
                 BtlChar_Vibrate(other, 1.0f, 0.1f);
             } else {
-                BtlMember_CombatDamage(other,BtlMember_TagQueuedDamage(chr,other,chr->queue.total),chr->queue.flags);
+                BtlMember_Damage(other,BtlMember_TagQueuedDamage(chr,other,chr->queue.total),chr->queue.flags);
                 chr->queue.total = 0;
                 BtlChar_Vibrate(chr, 1.0f, 0.3f);
                 BtlChar_Vibrate(other, 1.0f, 0.3f);
@@ -1086,7 +972,7 @@ void BtlMembers_UpdateQueuedDamage(void) {
                 } else {
                     flags |= BTL_DMG_NO_DEFENSE | BTL_DMG_EXACT | BTL_DMG_NO_HIT;
                 }
-                lost = BtlMember_CombatDamage(other,BtlMember_TagQueuedDamage(chr,other,amount),flags);
+                lost = BtlMember_Damage(other,BtlMember_TagQueuedDamage(chr,other,amount),flags);
                 if (!BtlChar_TestFlag(chr, 0x13C)) {
                     BtlMember_AddHealth(chr, lost);
                 }
@@ -1112,7 +998,7 @@ void BtlMembers_UpdateQueuedDamage(void) {
         }
         if (BtlChar_TestFlag(chr, 0x8C)) {
             if (chr->queue.total > 0) {
-                BtlMember_CombatDamage(other,BtlMember_TagQueuedDamage(chr,other,chr->queue.total),chr->queue.flags);
+                BtlMember_Damage(other,BtlMember_TagQueuedDamage(chr,other,chr->queue.total),chr->queue.flags);
             }
             {extern void TagBattle_ClearDamageTarget(s32);TagBattle_ClearDamageTarget(i);}
             chr->queue.unk0 = 0;
@@ -1140,11 +1026,9 @@ void Bt4_SpendTransformKi(BtlMemberChr *chr, s32 amount) {
 /* BT4 helper 0x1E118C: an already damaged model or Sturdy Clothes (0x7A)
    suppresses another clothing-damage model reload. */
 s32 Bt4_HasRecoveryVariant(BtlMemberChr *chr) {
+#ifdef PORT
+    extern int Port_ZwIsCostume(int code);
+    if (Port_ZwIsCostume(BtlMember_GetActive(chr)->costume)) return 1;
+#endif
     return BtlMember_GetActiveGauge(chr)->variant != 0 || BtlMember_HasAbility(chr, 0x7A);
 }
-
-#ifdef BT4_TAG_TEAM_EXPANDED
-void BtlMember_ResetIncomingCombo(BtlMemberChr *chr) {
-    chr->combo = (BtlMemberCombo){0};
-}
-#endif

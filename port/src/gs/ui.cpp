@@ -325,6 +325,7 @@ static const char *f1_text(const char *english) {
         {"Reset", "Restablecer", "Redefinir"},
         {"Internal resolution", "Resolución interna", "Resolução interna"},
         {"Performance mode", "Modo rendimiento", "Modo de desempenho"},
+        {"Disables DirectInput to reduce controller-related stutter. Takes effect after restarting the game.", "Desactiva DirectInput para reducir los tirones causados por el mando. Se aplica al reiniciar.", "Desativa o DirectInput para reduzir travamentos causados pelo controle. Entra em vigor ao reiniciar."},
         {"Reduces resolution, post-processing and weather. Attack effects stay visible. Disable it to restore your previous quality settings.", "Reduce la resolución, el posprocesado y los efectos ambientales. Los ataques siguen siendo visibles. Al desactivarlo, recuperas tus ajustes de calidad anteriores.", "Reduz a resolução, o pós-processamento e os efeitos ambientais. Os ataques continuam visíveis. Desative para restaurar suas configurações de qualidade anteriores."},
         {"Window resolution", "Resolución de la ventana", "Resolução da janela"},
         {"Keep current size", "Conservar tamaño actual", "Manter tamanho atual"},
@@ -1891,6 +1892,14 @@ static void video_tab(PortVideo &v) {
     bool performance = v.performance != 0;
     if (ImGui::Checkbox(f1_text("Performance mode"), &performance)) v.performance = performance;
     ImGui::SetItemTooltip(f1_text("Reduces resolution, post-processing and weather. Attack effects stay visible. Disable it to restore your previous quality settings."));
+#ifdef _WIN32
+    bool stutteringFix = Port_Setting("stuttering_fix", 0) != 0;
+    if (ImGui::Checkbox("Stuttering Fix", &stutteringFix)) {
+        Port_SettingSave("stuttering_fix", stutteringFix);
+        Port_SettingsWrite();
+    }
+    ImGui::SetItemTooltip(f1_text("Disables DirectInput to reduce controller-related stutter. Takes effect after restarting the game."));
+#endif
     static const struct { const char *name; int milli; } aspects[] = {{"4:3 (original)", 1333}, {"16:10", 1600}, {"16:9", 1778}, {"21:9", 2389}, {"32:9", 3556}};
     char label[64];
     int best = 0, count = 0;
@@ -2573,41 +2582,6 @@ static void update_prompt_draw(void) {
 }
 
 static void ui_tab(PortVideo &v) {
-    {
-        const struct { const char *label, *key; int initial; } panels[] = {
-            {"Show Allied HP", "hp_hud_allies", 1},
-            {"Show Enemy HP", "hp_hud_enemies", 1},
-            {"Show All Enemy HP Slots", "hp_hud_enemy_roster", 0},
-        };
-        for (const auto &panel : panels) {
-            bool enabled = Port_Setting(panel.key,panel.initial) != 0;
-            if(ImGui::Checkbox(panel.label,&enabled)){
-                Port_SettingSave(panel.key,enabled);Port_SettingsWrite();
-            }
-        }
-        const char *labels[]={"Disabled","Remaining bars","Health percentage","Remaining lives"};
-        int own=Port_Setting("own_health_display",2);
-        if(own<0||own>3)own=2;
-        if(ImGui::Combo("Your health detail",&own,labels,4)){
-            Port_SettingSave("own_health_display",own);Port_SettingsWrite();
-        }
-        int allied=Port_Setting("allied_health_display",0);
-        if(allied<0||allied>3)allied=0;
-        if(ImGui::Combo("Allied health detail",&allied,labels,4)){
-            Port_SettingSave("allied_health_display",allied);Port_SettingsWrite();
-        }
-        int mode=Port_Setting("enemy_health_display",Port_Setting("tag_enemy_health_displa",1));if(mode<0||mode>3)mode=1;
-        if(ImGui::Combo("Enemy health display",&mode,labels,4)){
-            Port_SettingSave("enemy_health_display",mode);Port_SettingsWrite();
-        }
-        const char *positions[]={"Above opponent","Native HUD"};
-        int position=Port_Setting("enemy_health_position",0)==1;
-        if(ImGui::Combo("Tag Team enemy health position",&position,positions,2)){
-            Port_SettingSave("enemy_health_position",position);Port_SettingsWrite();
-        }
-        ImGui::TextDisabled("Local display for Tag Team, Single, Team and DP battles; online and offline.");
-        ImGui::Separator();
-    }
     if (ImGui::Button(profile_label("Customize HUD","Personalizar HUD","Personalizar HUD")))
         hudPlacementOpen=true;
     bool showCards=Port_Setting("hud_online_cards",1)!=0;
@@ -3100,27 +3074,12 @@ static void controls_tab(void) {
         sticks_panel(player);
     }
     {
-        extern int PortInput_TagTargetMethod(int,int);
         int method=PortInput_TagTargetMethod(player,-1);
-        bool l3=method==2;
-        if(ImGui::Checkbox("L3 target switching (Tag Team)",&l3))PortInput_TagTargetMethod(player,l3?2:1);
-        ImGui::TextDisabled("Right Analog Stick remains active.");
-        int style=Port_Setting("tag_classic_forms",0)!=0?0:1;
-        if(ImGui::Combo("Transformation / Fusion controls",&style,"Classic\0Modern\0")){
-            Port_SettingSave("tag_classic_forms",style==0);
-            Port_SettingsWrite();
+        const char *choices[]={"L3",PortOnline_Text("L3 / Right stick"),PortOnline_Text("L3 / D-pad")};
+        if(ImGui::Combo(PortOnline_Text("Target selection"),&method,choices,3)){
+            PortInput_TagTargetMethod(player,method);
         }
-        if(style==1)ImGui::TextDisabled("Tap R3: transformations | Hold R3: fusions | R3 or Circle: close");
-    }
-    if(ImGui::TreeNode("Fusion Settings")){
-        const char *choices[]={"Automatic - Nearest Compatible Partner","Manual - Select Fusion Partner"};
-        int partner=Port_Setting("tag_fusion_partner_selection",0)==1;
-        if(ImGui::Combo("Fusion Partner Selection",&partner,choices,2)){
-            Port_SettingSave("tag_fusion_partner_selection",partner);
-            Port_SettingsWrite();
-        }
-        ImGui::TextDisabled("Works with Classic and Modern controls. In online Tag Team, the room host selects the rule.");
-        ImGui::TreePop();
+        ImGui::SetItemTooltip(PortOnline_Text("L3 cycles through enemies and allies in Tag Team. Use the configured directional input to select a target."));
     }
     ImGui::TextDisabled("%s", f1_text("Choose a binding, then press the new key or button. Esc keeps it, Delete clears it;"));
     ImGui::TextDisabled("%s", f1_text("with a controller, press nothing for five seconds to keep it."));

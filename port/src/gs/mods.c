@@ -744,7 +744,11 @@ static int l_hud_portrait(lua_State *L) {
     }
     c->i0 = side - 1;
 #ifdef BT4_TAG_TEAM_EXPANDED
-    { int actor=(int)opt_num(L,6,"actor",0);if(actor>=1&&actor<=10)c->i0=actor+1; }
+    extern int Port_TagBattleRenderActive(void);
+    if (Port_TagBattleRenderActive()) {
+        const int actor = (int)opt_num(L, 6, "actor", 0);
+        if (actor >= 1 && actor <= 10) c->i0 = actor + 1;
+    }
 #endif
     c->i1 = (int)opt_num(L, 6, "member", 0) - 1;
     band = opt_str(L, 6, "band", "colour");
@@ -1084,7 +1088,6 @@ static void push_game(lua_State *L, const FpState *fp, const ModsGame *g) {
     lua_setfield(L, -2, "fighters");
 #ifdef BT4_TAG_TEAM_EXPANDED
     {
-        extern int Port_Setting(const char *, int);
         TagHudState tag;
         if(PortPanels_TagRead(&tag)&&tag.active){
             lua_createtable(L,0,4);
@@ -1092,9 +1095,6 @@ static void push_game(lua_State *L, const FpState *fp, const ModsGame *g) {
             lua_createtable(L,2,0);
             for(k=0;k<2;++k){lua_pushinteger(L,tag.views[k]+1);lua_rawseti(L,-2,k+1);}
             lua_setfield(L,-2,"views");
-            lua_createtable(L,2,0);
-            for(k=0;k<2;++k){lua_pushinteger(L,tag.targets[k]+1);lua_rawseti(L,-2,k+1);}
-            lua_setfield(L,-2,"targets");
             lua_createtable(L,2,0);
             for(k=0;k<2;++k){lua_pushboolean(L,tag.spectating[k]);lua_rawseti(L,-2,k+1);}
             lua_setfield(L,-2,"spectating");
@@ -1110,12 +1110,6 @@ static void push_game(lua_State *L, const FpState *fp, const ModsGame *g) {
                 lua_rawseti(L,-2,pane+1);
             }
             lua_setfield(L,-2,"floating_allies");
-            set_bool(L,"show_allied_hp",Port_Setting("hp_hud_allies",1));
-            set_bool(L,"show_enemy_hp",Port_Setting("hp_hud_enemies",1));
-            set_int(L,"enemy_health_display",Port_Setting("enemy_health_display",Port_Setting("tag_enemy_health_displa",1)));
-            set_bool(L,"show_enemy_roster",Port_Setting("hp_hud_enemy_roster",0));
-            set_int(L,"own_health_display",Port_Setting("own_health_display",2));
-            set_int(L,"allied_health_display",Port_Setting("allied_health_display",0));
             lua_createtable(L,tag.count,0);
             for(k=0;k<tag.count;++k){
                 TagHudActor *a=&tag.actor[k];
@@ -1125,7 +1119,6 @@ static void push_game(lua_State *L, const FpState *fp, const ModsGame *g) {
                 set_bool(L,"absorbed",!a->portrait.present);
                 set_int(L,"chara",a->portrait.chara);set_int(L,"costume",a->portrait.costume);
                 set_int(L,"hp",a->portrait.hp);set_int(L,"hp_max",a->portrait.hpMax);
-                set_int(L,"lives",a->lives);
                 set_int(L,"ki",a->ki);set_int(L,"ki_max",a->kiMax);
                 set_int(L,"blast",a->blast);set_int(L,"blast_max",a->blastMax);
                 set_int(L,"max_power",a->maxPower);set_bool(L,"powered_up",a->poweredUp);

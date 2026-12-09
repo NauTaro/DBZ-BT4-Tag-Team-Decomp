@@ -310,13 +310,13 @@ static const char *bt3_source(void) {
         if (override && override[0]) {
             snprintf(location, sizeof(location), "%s", override);
         } else if (base != NULL) {
-            snprintf(location, sizeof(location), "%sgamedata", base);
+            snprintf(location, sizeof(location), "%sbt3-models", base);
             snprintf(model, sizeof(model), "%s/pzs3us1/%05d.bin", location, MODEL_FILE - 1);
             if (file_size(model) <= 0)
                 snprintf(location, sizeof(location), "%sbt3-assets", base);
             snprintf(model, sizeof(model), "%s/pzs3us1/%05d.bin", location, MODEL_FILE - 1);
             if (file_size(model) <= 0)
-                snprintf(location, sizeof(location), "%sbt3-models", base);
+                snprintf(location, sizeof(location), "%sgamedata", base);
         }
         snprintf(model, sizeof(model), "%s/pzs3us1/%05d.bin", location, MODEL_FILE - 1);
         if (location[0] == '\0' || file_size(model) <= 0) {
@@ -1269,7 +1269,7 @@ static void rebuild(void) {
         Mod *m = &sMod[order[j]];
         int t = target_of(m);
 
-        if (m->isNew) {
+        if (m->isNew || m->warrior) {
             continue;
         }
         if (t >= 0 && t < CHARA_COUNT) { /* a mod is used whole or not at all: never half of it under another's files */
@@ -8992,7 +8992,7 @@ int Port_ZwIsCostume(int code) {
 }
 
 int Port_ZwNormalizeCostume(int code) {
-    return Port_ZwIsCostume(code) ? code - Port_CostumeOf(code) : code;
+    return Port_NetSession() && Port_ZwIsCostume(code) ? code - Port_CostumeOf(code) : code;
 }
 
 /* The file id of a character file for (character, costume code): kind 0 model (variant: damaged), 8 animations,
@@ -9012,9 +9012,9 @@ int Port_SkinFile(int chara, int code, int kind, int variant) {
         return stock_asset(chara, kind == 0 ? cos + (variant ? 4 : 0) : kind);
     }
     if (kind == 0) {
-        /* Composition is bound to the saved mesh, UVs, textures and expressions.
-           Keep that model for break events as well as normal load and reload. */
-        kind = sMod[sSkin[skin]].warrior ? 0 : cos + (variant ? 4 : 0);
+        /* A composed costume must keep its own mesh and texture layout when
+           the battle requests the damaged variant. */
+        kind = cos + (!sMod[sSkin[skin]].warrior && variant ? 4 : 0);
     }
     return SKIN_FILE + skin * 16 + kind;
 }
@@ -10401,6 +10401,10 @@ static int hd_reel(const char *dir) {
     snprintf(path, sizeof(path), "%s/hd_%d.png", dir, HD_CHIP);
     SDL_Surface *src = SDL_LoadSurface(path);
     if (src == NULL) return 0;
+    if (src->w <= 0 || src->h <= 0 || src->w > 2048 || src->h > 2048) {
+        SDL_DestroySurface(src);
+        return 0;
+    }
     SDL_Surface *rgba = SDL_ConvertSurface(src, SDL_PIXELFORMAT_RGBA32);
     SDL_DestroySurface(src);
     if (rgba == NULL) return 0;
@@ -10412,13 +10416,13 @@ static int hd_reel(const char *dir) {
             const float ly = (y + 0.5f) * 64.0f / h;
             if (ly < 12.0f || ly >= 52.0f) continue;
             const float inset = reel_inset(ly);
-            const int sy = (int)((ly - 12.0f) * h / 40.0f);
+            const int sy = SDL_clamp((int)((ly - 12.0f) * h / 40.0f), 0, h - 1);
             for (int x = 0; x < w; ++x) {
                 const float lx = (x + 0.5f) * 64.0f / w;
                 const float distance = fminf(lx - inset, 64.0f - inset - lx);
                 const float coverage = fminf(1.0f, 0.5f + distance * w / 64.0f);
                 if (coverage <= 0.0f) continue;
-                const int sx = (int)((lx - 8.0f) * w / 48.0f);
+                const int sx = SDL_clamp((int)((lx - 8.0f) * w / 48.0f), 0, w - 1);
                 const uint8_t *p = (const uint8_t *)rgba->pixels + (size_t)sy * rgba->pitch + 4 * sx;
                 uint8_t *q = out + ((size_t)y * w + x) * 4;
                 memcpy(q, p, 3);
@@ -15240,7 +15244,7 @@ int Port_SkinCostumes(int skin) {
 
     ensure();
     m = skin_mod(skin);
-    if (m == NULL || m->warrior) {
+    if (m == NULL || (m->warrior && Port_NetSession())) {
         return 1;
     }
     for (k = 1; k < 4; k++) {

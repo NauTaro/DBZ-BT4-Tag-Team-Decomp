@@ -530,15 +530,4 @@ s32 DemoCam_PlayStageAnim(s32 idx) {
 
 /* Effect simulation never reads the locally selected demo animation's length. */
 f32 DemoCam_AnimLength(void *value){DemoCamAnim *anim=value;return anim?anim->length:0.0f;}
-s32 DemoCam_OwnedBy(void *anim,void *chr){
-    return gDemoCam->anim==anim&&gDemoCam->chr==chr&&
-        (gDemoCam->flags&(DEMO_CAM_PLAYING|DEMO_CAM_STOP))==DEMO_CAM_PLAYING;
-}
-
-/* The fighter's DA event only ends its own native animated camera. Effect
- * cameras have a separate owner and lifetime in EftCam. */
-void DemoCam_StopCharAnim(s32 objId){
-    const void *obj=BtlObj_Get(objId);
-    if(obj&&(gDemoCam->flags&DEMO_CAM_AUTO)&&(gDemoCam->chr==obj||gDemoCam->obj==obj))
-        DemoCam_Stop();
-}
+s32 DemoCam_OwnedBy(void *anim,void *chr){return gDemoCam->anim==anim&&gDemoCam->chr==chr;}

@@ -46,29 +46,9 @@ static BattleSide sTagSides[8];
    sets come only from the authoritative draft, never another machine's saves. */
 static BattleItemSet sTagDraftItems[10];
 static s32 sTagDraftItemChara[10];
-static BattleItemSet sTagFusionCustom[512][3];
-void TagBattle_SetFusionCustom(s32 chara,const u16 sets[3][8]){
-    if(chara>=0&&chara<512)memcpy(sTagFusionCustom[chara],sets,sizeof(sTagFusionCustom[chara]));
-}
-const BattleItemSet *TagBattle_GetFusionCustom(s32 chara,s32 set){
-    return chara>=0&&chara<512&&set>=0&&set<3?&sTagFusionCustom[chara][set]:NULL;
-}
-s32 TagBattle_PublishFusionCustom(s32 source) {
-    if(source==0)return 1;
-    if(source<1||source>3)return 0;
-    extern int Port_TagPublishFusionItems(const u16 [512][8]);
-    static u16 items[512][8];
-    for(s32 chara=0;chara<512;++chara)
-        memcpy(items[chara],sTagFusionCustom[chara][source-1].id,sizeof(items[chara]));
-    if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_POTARA_FIXTURE")){
-        for(s32 chara=0;chara<512;++chara)items[chara][0]=source;
-    }
-    return Port_TagPublishFusionItems(items);
-}
 void TagBattle_ClearDraftItems(void) {
     s32 i;
     memset(sTagDraftItems, 0, sizeof(sTagDraftItems));
-    memset(sTagFusionCustom,0,sizeof(sTagFusionCustom));
     for (i = 0; i < 10; ++i) sTagDraftItemChara[i] = -1;
 }
 void TagBattle_SetDraftItems(s32 actor, s32 chara, const u16 *ids) {
@@ -225,23 +205,6 @@ const TagHealthRule *TagBattle_HealthRule(s32 actor) {
     const TagHealthRule *rule = &sTagHealthByActor[actor];
     return rule->multiplier > 1 || rule->maximum || rule->starting ||
            (rule->percent > 0 && rule->percent < 100) || rule->frozen ? rule : NULL;
-}
-void TagBattle_SwapBodyHealth(s32 a,s32 b) {
-    if(!TagBattle_Active()||a<0||b<0||a>=sTagActors||b>=sTagActors)return;
-    TagHealthRule *left=&sTagHealthByActor[a],*right=&sTagHealthByActor[b];
-    TagHealthRule saved=*left;
-    const s32 frozen=right->frozen;
-    *left=*right;*right=saved;
-    left->frozen=saved.frozen;
-    right->frozen=frozen;
-}
-u32 TagBattle_HealthRuleHash(u32 hash) {
-    for(s32 i=0;i<sTagActors;++i){
-        const TagHealthRule *rule=&sTagHealthByActor[i];
-        hash=(hash^(u32)rule->multiplier)*16777619u;
-        hash=(hash^(u32)rule->maximum)*16777619u;
-    }
-    return hash;
 }
 s32 TagBattle_Spectating(void){
     const s32 offline = Port_TagOfflineMode();
@@ -544,8 +507,7 @@ s32 TagBattle_ConfigureLocal(void) {
     extern int Port_TagTeam(int seat),Port_TagTeamCount(int team);
     extern int Port_TagNetwork(void),Port_TagSeat(void),Port_TagStage(void),Port_TagBgm(void),Port_TagAttacks(void);
     s32 network=Port_TagNetwork(),offline=Port_TagOfflineMode(),time=Port_TagTime();
-    /* Room time is a menu choice for both local and network play. */
-    s32 timeLimit=(time>=0&&time<4)?time+1:0;
+    s32 timeLimit=offline?(time==4?0:time+1):time;
     if((!network&&Port_TagHumans()!=1) || count<2 || count>10 || !Port_TagTeamCount(0) || !Port_TagTeamCount(1))return 0;
     for(i=0;i<count;++i)if(!Port_TagConfirmed(i) || (!network && i!=Port_TagSeat() && !Port_TagCPU(i)))return 0;
     Battle_ClearWork();sTagActors=count;sTagLocal=1;sTagLocalActor=Port_TagSeat();
@@ -577,8 +539,7 @@ s32 TagBattle_ConfigureLocal(void) {
     sTagPresentation=1;
     /* The dedicated offline rules use the native Duel timer indices. */
     if(!offline){
-        if(getenv("BT4_RENDER_TEST")&&getenv("BT4_SWAP43")){/* Keep the room clock for the network regression. */}
-        else if((getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_LONG_VIDEO"))||getenv("BT4_TAG_SPECTATOR_TEST"))timeLimit=0;
+        if((getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_LONG_VIDEO"))||getenv("BT4_TAG_SPECTATOR_TEST"))timeLimit=0;
         else if(getenv("BT4_TAG_LOCAL_TEST"))timeLimit=5;
     }
     s32 referee = 4, destruction = 0;
@@ -657,7 +618,7 @@ void TagBattle_Prepare(void) {
 }
 void TagBattle_End(void) {
 #ifdef BT4_TAG_TEAM_EXPANDED
-    extern void TagFusion_End(void),TagChoice_HudReset(void);TagChoice_HudReset();TagFusion_End();
+    extern void TagFusion_End(void);TagFusion_End();
     sTagCpuFormsDisabled = 0;
 #endif
     extern void Port_ActorAdxStopAll(void);Port_ActorAdxStopAll();extern void TagClash_Reset(void);TagClash_Reset();sTagFreeForAll=0;sTagWinningActor=-1;sTagActors=2;sTagLocal=0;sTagTestView=-1;memset(sTagSides,0,sizeof(sTagSides)); }

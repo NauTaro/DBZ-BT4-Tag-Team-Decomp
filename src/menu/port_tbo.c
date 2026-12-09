@@ -1,5 +1,3 @@
-#include "../../port/include/tag_team_handoff59.h"
-#include "../../port/include/tag_team.h"
 #include <stdio.h>
 extern int Port_TagTeams(int,int),Port_TagSlot(int,int,int),Port_TagSlots(void),Port_TagTeam(int),Port_TagTeamIndex(int),Port_TagTeamCount(int),Port_TagTeamSlots(int),Port_TagCanStart(void);
 #include "common.h"
@@ -380,9 +378,8 @@ extern const char *Port_TagPlayerName(int seat), *Port_TagCode(void), *Port_TagE
 #define CR_ROLL 4
 #define CR_DELAY 5
 #define CR_ADDR 6
-#define CR_HP 7
-#define CR_OPEN 8
-#define CR_COUNT 9
+#define CR_OPEN 7
+#define CR_COUNT 8
 #define CR_Y 78.0f
 #define CR_STEP 29.0f
 
@@ -1176,13 +1173,13 @@ extern void PortSpectator_SetMode(int),PortSpectator_SetSpeed(int),PortSpectator
             PortSpectator_SetTarget(int),PortSpectator_ResetCamera(void);
 enum {TAG_OFF_MODE,TAG_OFF_LEFT,TAG_OFF_RIGHT,TAG_OFF_TIME,TAG_OFF_CPU,TAG_OFF_PRESETS,
       TAG_OFF_RECOVERY,TAG_OFF_HEALTH,TAG_OFF_BATTLE_RULES,TAG_OFF_START,TAG_OFF_ROWS};
-enum {TAG_OPT_CINEMA,TAG_OPT_CAMERA,TAG_OPT_TARGET,TAG_OPT_SPEED,TAG_OPT_ZOOM,TAG_OPT_RESET,TAG_OPT_JOINT,TAG_OPT_FUSION,TAG_OPT_ROWS};
+enum {TAG_OPT_CINEMA,TAG_OPT_CAMERA,TAG_OPT_TARGET,TAG_OPT_SPEED,TAG_OPT_ZOOM,TAG_OPT_RESET,TAG_OPT_LOCKON,TAG_OPT_JOINT,TAG_OPT_FUSION,TAG_OPT_ROWS};
 enum {TAG_NET_MODE,TAG_NET_LEFT,TAG_NET_RIGHT,TAG_NET_TIME,TAG_NET_CPU,TAG_NET_DIFFICULTY,
       TAG_NET_CREATE,TAG_NET_JOIN,TAG_NET_QUICK,TAG_NET_BATTLE_RULES,TAG_NET_ROWS};
 static char *sTagLocalModes[]={"Singleplayer","Two-player","Spectator Mode","Two-player co-op"};
 static char *sTagCameras[]={"Game camera","Free camera","Follow fighter","Fight overview"};
 static char *sTagOptions[]={"Special-move cinematic cameras","Camera mode","Fighter",
-    "Camera speed","Camera zoom","Reset camera","Joint attacks","Cooperative fusion"};
+    "Camera speed","Camera zoom","Reset camera","Target selection","Joint attacks","Cooperative fusion"};
 void PortTbo_TagOfflineMode(s32 mode){sTagOfflineMode=mode>=1&&mode<=4?mode:1;}
 static s32 Tb_TagOffline(void){return sTb->tagSection==TAG_LOCAL;}
 static s32 Tb_TagSpectating(void){return sTagOfflineMode==3;}
@@ -1202,8 +1199,6 @@ static s32 Tb_TagSharedEditable(void){return !sTagConfigRoom||Port_TagHost();}
 static s32 Tb_TagOptionValue(const char *key,s32 fallback){return sTagConfigRoom?Port_TagSharedOption(key,fallback):Port_Setting(key,fallback);}
 static void Tb_TagOptionSave(const char *key,s32 value){if(sTagConfigRoom)Port_TagSharedSave(key,value);else Port_SettingSave(key,value);}
 static TagHealthRule sTagHealth[2][5];
-static s32 sHp35Editor=-1;
-static const char *sHp35Prefixes[]={"single","team","dp"};
 static s32 sTagHealthSlot, sTagHealthRow, sTagHealthStep;
 static s32 sTagFighterPage;
 enum {TAG_COMBAT_SLOT,TAG_COMBAT_PRESET,TAG_COMBAT_BOSS,TAG_COMBAT_DAMAGE,
@@ -1234,94 +1229,27 @@ static char *sTagHealthLabels[TAG_HP_ROWS] = {
 static const s32 sTagHealthSteps[] = {1, 10, 100, 1000, 10000, 100000, 1000000};
 static const TagHealthRule sTagHealthDefault = {1, 0, 0, 100, 0};
 enum {TAG_REC_TEAM1,TAG_REC_TEAM2,TAG_REC_TIME,TAG_REC_METHOD,TAG_REC_HP,
-      TAG_REC_RADIUS,TAG_REC_OPACITY,TAG_REC_CPU,TAG_REC_FUSED_CPU,TAG_REC_BEANS,TAG_REC_ROWS};
-static s32 sTagRecoveryRow,sTagFusionRow,sTagFusionTimeEdit,sTagFusionTimeField;
-enum {F35_ENABLE,F35_DANCE_ETERNAL,F35_POT_ETERNAL,F35_DANCE_TIME,F35_POT_TIME,F35_CONTROL,F35_HANDOFF_COOLDOWN,F35_SWAP_TIME,F35_PREP_ON,F35_PREP,F35_POTARA_PREP,F35_RADIUS,F35_POTARA_SOURCE,F35_ROWS,F35_VISIBLE=8};
-static s32 Tb_TagFusionRows(void){return F35_ROWS;}
-static s32 Tb_TagFusionPotaraSource(void){
-    s32 value=Tb_TagOptionValue("tag_fusion_potara",0);
-    return value>=0&&value<=3?value:0;
-}
-static s32 Tb_TagFusionFirst(void){
-    return sTagFusionRow<F35_VISIBLE?0:sTagFusionRow-F35_VISIBLE+1;
-}
-static char *sTagFusionLabels[]={"Cooperative fusion","Eternal Fusion Dance","Eternal Potara","Fusion Dance duration","Potara duration",
-    "Fusion control","Request cooldown","Control swap interval","Fusion preparation","Fusion Dance preparation","Potara preparation","Preparation radius","Fusion Potara Source"};
-static s32 Tb_TagFusionRule(void){return Tb_TagOptionValue("tag_fusion_temporary",0);}
-static s32 Tb_TagPotaraDuration(void){
-    s32 rule=Tb_TagFusionRule();
-    return rule>1&&(rule&4095)>=2?(rule&4095)-1:Tb_TagOptionValue("tag_fusion_seconds",150);
-}
-static s32 Tb_TagEternalFlags(void){
-    s32 rule=Tb_TagFusionRule();
-    return (rule&4096)?3:(rule>>13)&3;
-}
-static s32 Tb_TagPotaraValue(s32 seconds,s32 flags){return (Tb_TagFusionRule()&~32767)+seconds+1+(flags<<13);}
-static s32 Tb_TagFusionTime(s32 row){
-    if(row==F35_POT_TIME)return Tb_TagPotaraDuration();
-    return row==F35_DANCE_TIME?Tb_TagOptionValue("tag_fusion_seconds",150):Tb_TagOptionValue("tag_fusion_swap",20);
-}
+      TAG_REC_RADIUS,TAG_REC_OPACITY,TAG_REC_CPU,TAG_REC_BEANS,TAG_REC_ROWS};
+static s32 sTagRecoveryRow,sTagFusionRow;
+static char *sTagFusionLabels[]={"Cooperative fusion","Temporary fusion duration"};
 static void Tb_TagFusionUpdate(s32 live){
-    s32 dir,confirm=gPad[0].gamePressed&PADG_CROSS;
-    s32 back=gPad[0].gamePressed&PADG_TRIANGLE;
-    Ps_Prompt(3,sTagFusionTimeEdit?"Minutes / seconds":"Change");
-    Ps_Prompt(0,sTagFusionTimeEdit?"Done":"Confirm");Ps_Prompt(2,"Back");
+    s32 dir;Ps_Prompt(3,"Change");Ps_Prompt(0,"Confirm");Ps_Prompt(2,"Back");
     if(!Tb_TagSharedLive()||!live)return;
-    if(sTagFusionTimeEdit){
-        if(confirm||back||!Tb_TagSharedEditable()){sTagFusionTimeEdit=0;return;}
-        dir=Ps_Side();
-        if(dir)sTagFusionTimeField=dir>0;
-        u32 repeat=gPad[0].gameRepeat;
-        dir=((repeat&(PADG_UP|PADG_UP2))!=0)-((repeat&(PADG_DOWN|PADG_DOWN2))!=0);
-        if(!dir)return;
-        s32 row=sTagFusionRow,time=Tb_TagFusionTime(row);
-        s32 minutes=time/60,seconds=time%60;
-        if(sTagFusionTimeField)seconds=Ps_Wrap(seconds+dir,0,59);
-        else minutes=Ps_Wrap(minutes+dir,0,59);
-        time=minutes*60+seconds;if(time<1)time=1;
-        if(row==F35_POT_TIME)Tb_TagOptionSave("tag_fusion_temporary",Tb_TagPotaraValue(time,Tb_TagEternalFlags()));
-        else Tb_TagOptionSave(row==F35_DANCE_TIME?"tag_fusion_seconds":"tag_fusion_swap",time);
-        Port_SettingsWrite();Snd_PlaySe(1,0);return;
-    }
-    if(back){Port_SettingsWrite();Tb_SetMode(sTagDetailReturn);Snd_PlaySe(1,2);return;}
-    Ps_Move(&sTagFusionRow,Tb_TagFusionRows());dir=Ps_Side();
-    if(!Tb_TagSharedEditable())return;
-    s32 row=sTagFusionRow;
-    if(row==F35_DANCE_TIME||row==F35_POT_TIME||row==F35_SWAP_TIME){
-        s32 flags=Tb_TagEternalFlags();
-        if(confirm&&!((row==F35_DANCE_TIME&&(flags&1))||(row==F35_POT_TIME&&(flags&2)))){
-            sTagFusionTimeEdit=1;sTagFusionTimeField=0;Snd_PlaySe(1,0);
-        }
-        return;
-    }
-    if(!dir&&confirm)dir=1;
-    if(!dir)return;
-        if(row==F35_DANCE_ETERNAL||row==F35_POT_ETERNAL)
-            Tb_TagOptionSave("tag_fusion_temporary",Tb_TagPotaraValue(Tb_TagPotaraDuration(),Tb_TagEternalFlags()^(row==F35_DANCE_ETERNAL?1:2)));
-        else if(row==F35_PREP_ON)Tb_TagOptionSave("tag_fusion_prep_enabled",!Tb_TagOptionValue("tag_fusion_prep_enabled",0));
-        else if(row==F35_RADIUS)Tb_TagOptionSave("tag_fusion_radius",Ps_Wrap(Tb_TagOptionValue("tag_fusion_radius",40)+dir*5,20,100));
-        else if(row==F35_ENABLE)Tb_TagOptionSave("tag_off_fusion",!Tb_TagOptionValue("tag_off_fusion",1));
-        else if(row==F35_HANDOFF_COOLDOWN){
-            s32 rule=Tb_TagFusionRule(),online=Port_TagNetwork()!=0;
-            Tb_TagOptionSave("tag_fusion_temporary",TtHandoff_Set(rule,online,Ps_Wrap(TtHandoff_Index(rule,online)+dir,0,5)));
-        }
-        else if(row==F35_CONTROL)Tb_TagOptionSave("tag_fusion_control",!Tb_TagOptionValue("tag_fusion_control",0));
-        else if(row==F35_POTARA_SOURCE)Tb_TagOptionSave("tag_fusion_potara",Ps_Wrap(Tb_TagFusionPotaraSource()+dir,0,3));
-        else if(row==F35_POTARA_PREP){
-            s32 seconds=Tb_TagOptionValue("tag_potara_prep",0);
-            if(seconds<1)seconds=Tb_TagOptionValue("tag_fusion_prep",4);
-            Tb_TagOptionSave("tag_potara_prep",Ps_Wrap(seconds+dir,1,20));
-        }
-        else if(row==F35_PREP)Tb_TagOptionSave("tag_fusion_prep",Ps_Wrap(Tb_TagOptionValue("tag_fusion_prep",4)+dir,1,20));
+    if(gPad[0].gamePressed&PADG_TRIANGLE){Port_SettingsWrite();Tb_SetMode(sTagDetailReturn);Snd_PlaySe(1,2);return;}
+    Ps_Move(&sTagFusionRow,2);dir=Ps_Side();
+    if(!dir&&(gPad[0].gamePressed&PADG_CROSS))dir=1;
+    if(!dir||!Tb_TagSharedEditable())return;
+    if(sTagFusionRow==0)Tb_TagOptionSave("tag_off_fusion",!Tb_TagOptionValue("tag_off_fusion",1));
+    else Tb_TagOptionSave("tag_fusion_seconds",Ps_Wrap(Tb_TagOptionValue("tag_fusion_seconds",150)+dir*10,10,600));
     Port_SettingsWrite();Snd_PlaySe(1,0);
 }
 static char *sTagRecoveryLabels[TAG_REC_ROWS]={"Team 1 revival","Team 2 revival","Revival duration",
-    "Revival method","Revived health","Revival radius","Marker opacity","CPU rescue","Fused CPU rescue","Senzu Beans"};
+    "Revival method","Revived health","Revival radius","Marker opacity","CPU rescue","Senzu Beans"};
 static const char *const sTagRecoveryKeys[TAG_REC_ROWS]={"tag_revive_team1","tag_revive_team2","tag_revive_seconds",
-    "tag_revive_charge","tag_revive_health","tag_revive_radius","tag_revive_opacity","tag_revive_cpu","tag_revive_cpu","tag_off_senzu"};
-static const s32 sTagRecoveryDefault[TAG_REC_ROWS]={0,0,10,0,25,40,30,1,1,0};
-static const s32 sTagRecoveryMin[TAG_REC_ROWS]={0,0,5,0,1,20,10,0,0,0};
-static const s32 sTagRecoveryMax[TAG_REC_ROWS]={1,1,20,1,100,100,80,1,1,5};
+    "tag_revive_charge","tag_revive_health","tag_revive_radius","tag_revive_opacity","tag_revive_cpu","tag_off_senzu"};
+static const s32 sTagRecoveryDefault[TAG_REC_ROWS]={0,0,10,0,25,40,30,1,0};
+static const s32 sTagRecoveryMin[TAG_REC_ROWS]={0,0,5,0,1,20,10,0,0};
+static const s32 sTagRecoveryMax[TAG_REC_ROWS]={1,1,20,1,100,100,80,1,5};
 static void Tb_TagRecoveryUpdate(s32 live){
     Pad *pad=&gPad[0];s32 dir,row=sTagRecoveryRow,value;
     Ps_Prompt(3,"Change");Ps_Prompt(0,"Confirm");Ps_Prompt(2,"Back");
@@ -1333,8 +1261,7 @@ static void Tb_TagRecoveryUpdate(s32 live){
     if(!dir)return;
     if(!Tb_TagSharedEditable())return;
     value=Tb_TagOptionValue(sTagRecoveryKeys[row],sTagRecoveryDefault[row]);
-    if(row==TAG_REC_CPU||row==TAG_REC_FUSED_CPU)value^=row==TAG_REC_CPU?1:2;
-    else value=Ps_Wrap(value+dir,sTagRecoveryMin[row],sTagRecoveryMax[row]);
+    value=Ps_Wrap(value+dir,sTagRecoveryMin[row],sTagRecoveryMax[row]);
     Tb_TagOptionSave(sTagRecoveryKeys[row],value);
     if(row==TAG_REC_BEANS)sTagOfflineBeans=value;
     Snd_PlaySe(1,0);
@@ -1391,7 +1318,6 @@ static unsigned Tb_TagNetworkRules(void) {
     if(Tb_TagSetting(sTagNetworkRuleKeys[1],0,0,1))rules|=8;
     if(!Tb_TagSetting(sTagNetworkRuleKeys[2],1,0,1))rules|=16;
     if(!Tb_TagSetting(sTagNetworkRuleKeys[3],1,0,1))rules|=32;
-    if(Port_Setting("tag_fusion_partner_selection",0))rules|=TT_RULE_MANUAL_FUSION_PARTNER;
     return rules;
 }
 
@@ -1468,7 +1394,7 @@ static void Tb_TagHealthSettings(s32 save) {
         const s32 defaults[] = {1, 0, 0, 100, 0};
         for (s32 field = 0; field < 5; ++field) {
             char key[24];
-            snprintf(key, sizeof(key), "%s_hp%d%d_%s", sHp35Editor>=0?sHp35Prefixes[sHp35Editor]:"tag", team + 1, slot + 1, names[field]);
+            snprintf(key, sizeof(key), "tag_hp%d%d_%s", team + 1, slot + 1, names[field]);
             const s32 saved = Tb_TagSetting(key, defaults[field], low[field], high[field]);
             if (!save) *values[field] = saved;
             else if (*values[field] != saved) Port_SettingSave(key, *values[field]);
@@ -1489,12 +1415,11 @@ static void Tb_TagHealthUpdate(s32 live) {
         Tb_TagHealthSettings(1);
         Port_SettingsWrite();
         Tb_SetMode(sTagDetailReturn);
-        sHp35Editor=-1;
         Snd_PlaySe(1, 2);
         return;
     }
     if(!Tb_TagSharedEditable()){Tb_TagHealthSettings(0);}
-    if(sHp35Editor<0&&(!sTagConfigRoom||Port_TagRulesV2())&&(sTagFighterPage||
+    if((!sTagConfigRoom||Port_TagRulesV2())&&(sTagFighterPage||
        (sTagHealthRow!=TAG_HP_MAX&&sTagHealthRow!=TAG_HP_START))){
         Ps_Prompt(1,sTagFighterPage?"Health":"Combat modifiers");
         if(pad->gamePressed&PADG_SQUARE){
@@ -1664,12 +1589,8 @@ static void Tb_TagOfflineUpdate(s32 live){
        !(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_OFFLINE_TEST"))){
         Tb_Note("Connect a second controller.");return;
     }
-    s32 offlineStarted=Port_TagStartOffline(Tb_TagSpectating()?3:sTagOfflineMode,sTb->tagLeft,sTb->tagRight,sTb->time,
-                             sTb->tagDifficulty,sTagOfflinePresets,sTagOfflineBeans);
-    if(getenv("BT4_RENDER_TEST")&&getenv("BT4_NATIVE_TAG_OFFLINE_TEST")){
-        static s32 reported;if(!reported++){fprintf(stderr,"hp37 native START result=%d mode=%d left=%d right=%d time=%d cpu=%d custom=%d beans=%d\n",offlineStarted,sTagOfflineMode,sTb->tagLeft,sTb->tagRight,sTb->time,sTb->tagDifficulty,sTagOfflinePresets,sTagOfflineBeans);}
-    }
-    if(!offlineStarted){
+    if(!Port_TagStartOffline(Tb_TagSpectating()?3:sTagOfflineMode,sTb->tagLeft,sTb->tagRight,sTb->time,
+                             sTb->tagDifficulty,sTagOfflinePresets,sTagOfflineBeans)){
         Tb_Note("Could not start Tag Team.");return;
     }
     Port_SettingSave("tag_off_left",sTb->tagLeft);
@@ -1708,7 +1629,8 @@ static void Tb_TagSettingsUpdate(s32 live){
     case TAG_OPT_RESET:
         if(press){PortSpectator_SetMode(0);PortSpectator_SetTarget(0);PortSpectator_SetSpeed(100);PortSpectator_ResetCamera();}
         break;
-    case TAG_OPT_FUSION:sTagFusionRow=sTagFusionTimeEdit=0;sTagDetailReturn=TB_TAG_OPTIONS;Tb_SetMode(TB_TAG_FUSION);break;
+    case TAG_OPT_LOCKON:PortInput_TagTargetMethod(0,Ps_Wrap(PortInput_TagTargetMethod(0,-1)+(dir?dir:1),0,2));break;
+    case TAG_OPT_FUSION:sTagFusionRow=0;sTagDetailReturn=TB_TAG_OPTIONS;Tb_SetMode(TB_TAG_FUSION);break;
     case TAG_OPT_JOINT:if(Tb_TagSharedEditable())Tb_TagOptionSave("tag_off_joint",!Tb_TagOptionValue("tag_off_joint",1));Port_SettingsWrite();break;
     }
     Snd_PlaySe(1,press?1:0);
@@ -1935,10 +1857,7 @@ static void Tb_TagUpdate(s32 live){
         if(sTb->tagCur==0){sTb->tagPreset=Ps_Wrap(sTb->tagPreset+dir,0,3);sTb->tagFreeForAll=sTb->tagPreset==2;if(sTb->tagPreset<3)sTb->tagLeft=sTb->tagRight=sTb->tagPreset==0?2:5;}
         if(sTb->tagCur==1&&sTb->tagPreset>=2)sTb->tagLeft=Ps_Wrap(sTb->tagLeft+dir,1,5);
         if(sTb->tagCur==2&&sTb->tagPreset>=2)sTb->tagRight=Ps_Wrap(sTb->tagRight+dir,1,5);
-        if(sTb->tagCur==3){
-            sTb->time=Ps_Wrap(sTb->time+dir,0,4);
-            Port_SettingSave("tag_team_time",sTb->time);Port_SettingsWrite();
-        }
+        if(sTb->tagCur==3)sTb->time=Ps_Wrap(sTb->time+dir,0,4);
         if(sTb->tagCur==4)sTb->tagCPU=!sTb->tagCPU;
         if(sTb->tagCur==5)sTb->tagDifficulty=Ps_Wrap(sTb->tagDifficulty+dir,0,4);
         Snd_PlaySe(1,0);
@@ -2509,11 +2428,7 @@ static void Tb_CreateUpdate(s32 live) {
         Snd_PlaySe(1,0);
     }
     if (pad->gamePressed & (PADG_CROSS | PADG_START)) {
-        if(sTb->crCur==CR_HP&&!(pad->gamePressed&PADG_START)){
-            sHp35Editor=sTb->battle>1?2:sTb->battle;sTagConfigRoom=0;sTagFighterPage=0;
-            sTb->tagLeft=sTb->tagRight=sTb->battle?5:1;sTagHealthSlot=sTagHealthRow=0;sTagHealthStep=3;
-            sTagDetailReturn=TB_CREATE;Tb_TagHealthSettings(0);Tb_SetMode(TB_TAG_HEALTH);
-        }else if(sTb->crCur==CR_OPEN || (pad->gamePressed&PADG_START)){
+        if(sTb->crCur==CR_OPEN || (pad->gamePressed&PADG_START)){
             sTb->lbTournamentRequest=0;
             if(sTb->createAddress)Tb_LobbyCreate(0,0);
             else Tb_OpenPrivacy(TB_CREATE,0);
@@ -3370,7 +3285,7 @@ static void Tb_DrawCreate(void) {
     Tb_DrawRowsAt(CR_COUNT, sTb->crCur, CR_Y, CR_STEP);
 }
 
-static char *sTbCreateLabel[CR_COUNT]={"Connection","Battle","Time Limit","Game Speed","Rollback","Input Delay","Port","HP Editing","Create Room"};
+static char *sTbCreateLabel[CR_COUNT]={"Connection","Battle","Time Limit","Game Speed","Rollback","Input Delay","Port","Create Room"};
 static void Tb_CreateValue(char *out, s32 i) {
     out[0] = 0;
     switch(i){
@@ -3519,69 +3434,27 @@ static void Tb_DrawTagHealthText(void) {
         Tb_TagOptionText(row, row == sTagHealthRow, sTagHealthLabels[row], value);
     }
 }
-enum { TAG_REC_VISIBLE = 9 };
-static s32 Tb_TagRecoveryFirst(void){
-    return sTagRecoveryRow >= TAG_REC_VISIBLE ? sTagRecoveryRow-TAG_REC_VISIBLE+1 : 0;
-}
 static void Tb_DrawTagRecoveryText(void){
     s32 row;char value[48];
-    s32 first=Tb_TagRecoveryFirst();
-    for(row=first;row<first+TAG_REC_VISIBLE&&row<TAG_REC_ROWS;++row){
+    for(row=0;row<TAG_REC_ROWS;++row){
         s32 v=Tb_TagOptionValue(sTagRecoveryKeys[row],sTagRecoveryDefault[row]);
         switch(row){
-        case TAG_REC_TEAM1:case TAG_REC_TEAM2:Ps_Copy(value,v?"Enabled":"Disabled",sizeof(value));break;
-        case TAG_REC_CPU:Ps_Copy(value,(v&1)?"Enabled":"Disabled",sizeof(value));break;
-        case TAG_REC_FUSED_CPU:Ps_Copy(value,(v&2)?"Enabled":"Disabled",sizeof(value));break;
+        case TAG_REC_TEAM1:case TAG_REC_TEAM2:case TAG_REC_CPU:Ps_Copy(value,v?"Enabled":"Disabled",sizeof(value));break;
         case TAG_REC_METHOD:Ps_Copy(value,v?"Charge ki":"Stand still",sizeof(value));break;
         case TAG_REC_TIME:snprintf(value,sizeof(value),"%d s",v);break;
         case TAG_REC_HP:case TAG_REC_OPACITY:snprintf(value,sizeof(value),"%d%%",v);break;
         default:snprintf(value,sizeof(value),"%d",v);break;
         }
-        Tb_TagOptionText(row-first,row==sTagRecoveryRow,sTagRecoveryLabels[row],value);
+        Tb_TagOptionText(row,row==sTagRecoveryRow,sTagRecoveryLabels[row],value);
     }
 }
 
 static void Tb_DrawTagFusionText(void){
-    char value[48];s32 row,time,first=Tb_TagFusionFirst();
-    for(row=first;row<first+F35_VISIBLE;++row){
-        switch(row){
-        case F35_ENABLE:Ps_Copy(value,Tb_TagOptionValue("tag_off_fusion",1)?"Enabled":"Disabled",sizeof(value));break;
-        case F35_DANCE_ETERNAL:case F35_POT_ETERNAL:Ps_Copy(value,(Tb_TagEternalFlags()&(row==F35_DANCE_ETERNAL?1:2))?"On":"Off",sizeof(value));break;
-        case F35_CONTROL:Ps_Copy(value,Tb_TagOptionValue("tag_fusion_control",0)?"Alternate control":"Requester + hold R3 to ask",sizeof(value));break;
-        case F35_POTARA_SOURCE:{
-            static char *values[]={"Requester","Fusion Custom 1","Fusion Custom 2","Fusion Custom 3"};
-            Ps_Copy(value,values[Tb_TagFusionPotaraSource()],sizeof(value));break;
-        }
-        case F35_HANDOFF_COOLDOWN:{
-            static const char *values[]={"1/8","1/4","1/3","1/2","3/4","1 (full duration)"};
-            Ps_Copy(value,(char*)values[TtHandoff_Index(Tb_TagFusionRule(),Port_TagNetwork()!=0)],sizeof(value));
-            break;
-        }
-        case F35_PREP_ON:Ps_Copy(value,Tb_TagOptionValue("tag_fusion_prep_enabled",0)?"Enabled":"Disabled",sizeof(value));break;
-        case F35_RADIUS:snprintf(value,sizeof(value),"%d",Tb_TagOptionValue("tag_fusion_radius",40));break;
-        case F35_POTARA_PREP:
-            time=Tb_TagOptionValue("tag_potara_prep",0);
-            snprintf(value,sizeof(value),"%d s",time>=1?time:Tb_TagOptionValue("tag_fusion_prep",4));break;
-        case F35_PREP:snprintf(value,sizeof(value),"%d s",Tb_TagOptionValue("tag_fusion_prep",4));break;
-        default:
-            time=Tb_TagFusionTime(row);
-            if((row==F35_DANCE_TIME&&(Tb_TagEternalFlags()&1))||(row==F35_POT_TIME&&(Tb_TagEternalFlags()&2))){
-                Ps_Copy(value,"--",sizeof(value));break;
-            }
-            if(sTagFusionTimeEdit&&row==sTagFusionRow)
-                snprintf(value,sizeof(value),sTagFusionTimeField?"%02d:[%02d]":"[%02d]:%02d",time/60,time%60);
-            else snprintf(value,sizeof(value),"%02d:%02d",time/60,time%60);
-            break;
-        }
-        Tb_TagOptionText(row-first,row==sTagFusionRow,sTagFusionLabels[row],value);
-    }
-    {
-        f32 x=Tb_TagDetailRight()-6,y=Tb_TagOptionsY(0),end=Tb_TagOptionsY(F35_VISIBLE-1)+22;
-        s32 rows=Tb_TagFusionRows();
-        f32 top=y+(end-y)*first/rows,bottom=y+(end-y)*(first+F35_VISIBLE)/rows;
-        u32 track=Ps_Rgba(11,32,46,0x68),thumb=Ps_Rgba(254,207,86,0x80);
-        Ps_Rect(x,y,x+3,end,track,track);Ps_Rect(x,top,x+3,bottom,thumb,thumb);
-    }
+    char value[48];
+    Ps_Copy(value,Tb_TagOptionValue("tag_off_fusion",1)?"Enabled":"Disabled",sizeof(value));
+    Tb_TagOptionText(0,sTagFusionRow==0,sTagFusionLabels[0],value);
+    snprintf(value,sizeof(value),"%d s",Tb_TagOptionValue("tag_fusion_seconds",150));
+    Tb_TagOptionText(1,sTagFusionRow==1,sTagFusionLabels[1],value);
 }
 static void Tb_DrawTagSettingsText(void){
     s32 i;
@@ -3594,6 +3467,7 @@ static void Tb_DrawTagSettingsText(void){
         case TAG_OPT_TARGET:sprintf(value,"%d",PortSpectator_Target()+1);break;
         case TAG_OPT_SPEED:sprintf(value,"%d%%",PortSpectator_Speed());break;
         case TAG_OPT_ZOOM:sprintf(value,"%d%%",PortSpectator_Zoom());break;
+        case TAG_OPT_LOCKON:{static char *methods[]={"L3","L3 / Right stick","L3 / D-pad"};Ps_Copy(value,methods[PortInput_TagTargetMethod(0,-1)],48);break;}
         case TAG_OPT_JOINT:Ps_Copy(value,Tb_TagOptionValue("tag_off_joint",1)?"Enabled":"Disabled",48);break;
         default:break;
         }
@@ -3618,7 +3492,7 @@ static void Tb_TagSharedUpdate(s32 live){
     case 0:sTagBattleRuleRow=0;sTagBattleRuleReturn=sTagConfigRoom?TB_TAG_ROOM:TB_TAG;Tb_SetMode(TB_TAG_BATTLE_RULES);break;
     case 2:sTagHealthRow=sTagHealthSlot=sTagFighterPage=0;Tb_TagHealthSettings(0);Tb_SetMode(TB_TAG_HEALTH);break;
     case 3:sTagRecoveryRow=0;Tb_SetMode(TB_TAG_RECOVERY);break;
-    case 5:sTagFusionRow=sTagFusionTimeEdit=0;Tb_SetMode(TB_TAG_FUSION);break;
+    case 5:sTagFusionRow=0;Tb_SetMode(TB_TAG_FUSION);break;
     case 6:sTagSettingsRow=0;Tb_SetMode(TB_TAG_OPTIONS);break;
     }
     Snd_PlaySe(1,1);
@@ -6047,8 +5921,7 @@ static char *Tb_Help(void) {
         if (sTagHealthRow == TAG_HP_APPLY) return "Copy this fighter's health settings to the active slots on the same team.";
         return "Choose a fighter slot to edit. Each slot has its own health settings.";
     case TB_TAG_FUSION:
-        if(sTagFusionTimeEdit)return "Left/Right selects minutes or seconds. Up/Down changes the selected value. X or Triangle finishes editing.";
-        return "Modern: tap R3 for Transformations or hold R3 for Fusions. Press R3 again to close. Press a D-pad direction to select, then press it again to confirm. Circle closes the wheel. Hold L3 + R3 to request separation. Once accepted, it starts automatically at the required whole Blast Stocks. Choose Accept or Decline with D-pad Left/Right and confirm with R3. Preparation ON: approach your partner and stay still. An interruption resets the countdown. OFF: fuse after acceptance. Requester control or timed alternation follows these settings.";
+        return "Use R3 + direction near a compatible ally; R3 accepts. Control is random and both players help in clashes. The spectator follows only the fusion. L3 + R3 separates temporary fusions; the timer also ends them.";
     case TB_TAG_RECOVERY:
         if(sTagRecoveryRow==TAG_REC_TEAM1||sTagRecoveryRow==TAG_REC_TEAM2)
             return "Enable revival independently for each team. A fully defeated team cannot revive itself.";
@@ -6599,9 +6472,9 @@ static void Tb_Draw(void) {
     case TB_TAG_HEALTH:
         Tb_TagOptionsPlate(sTagHealthRow,sTagFighterPage?TAG_COMBAT_ROWS:TAG_HP_ROWS); break;
     case TB_TAG_FUSION:
-        Tb_TagOptionsPlate(sTagFusionRow-Tb_TagFusionFirst(),F35_VISIBLE);break;
+        Tb_TagOptionsPlate(sTagFusionRow,2);break;
     case TB_TAG_RECOVERY:
-        Tb_TagOptionsPlate(sTagRecoveryRow-Tb_TagRecoveryFirst(),TAG_REC_VISIBLE);break;
+        Tb_TagOptionsPlate(sTagRecoveryRow,TAG_REC_ROWS);break;
     case TB_TAG_BATTLE_RULES:
         Tb_TagOptionsPlate(sTagBattleRuleRow, Tb_TagBattleRuleCount()); break;
     case TB_TAG_ROOM:
@@ -6884,7 +6757,6 @@ s32 PortTbo_Run(void) {
     sTb->hubCur = HUB_CREATE;
     sTb->hubY = Tb_HubRowY(HUB_CREATE);
     Tb_LoadChoices();
-    if(sTagHomeEntry)sTb->time=Tb_TagSetting("tag_team_time",sTb->time,0,4);
     sTb->tagDelay=0;sTb->tagPreset=(sTb->tagLeft==2&&sTb->tagRight==2)?0:(sTb->tagLeft==5&&sTb->tagRight==5)?1:3;
     if(sTagHomeEntry) {
         extern void Port_TagMenuMovieBegin(void);
@@ -6978,9 +6850,6 @@ s32 PortTbo_Run(void) {
         for(i=0;code[i]&&i<CODE_LEN;++i)sTb->code[i]=code[i];
         sTb->code[i]=0;sTb->codeLen=i;
     }
-    /* Isolated room-profile fixture: ordinary Tag startup does not consume
-     * the general-versus BT3_NET_NAME restart option. Use the real profile setter. */
-    if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_TEST_NAME"))Port_NetNameSet(getenv("BT4_TAG_TEST_NAME"));
     if (!returnedTest && getenv("BT4_TAG_CREATE_TEST") && !getenv("BT4_TAG_VIDEO_TEST")) {
         sTb->tagCPU=1; sTb->tagCur=6;sTb->tagSetup=1;
         sTb->tagSize=getenv("BT4_TAG_TEST_SIZE")?atoi(getenv("BT4_TAG_TEST_SIZE")):5;
@@ -6989,7 +6858,7 @@ s32 PortTbo_Run(void) {
         sTb->tagDifficulty=getenv("BT4_TAG_TEST_DIFFICULTY")?atoi(getenv("BT4_TAG_TEST_DIFFICULTY")):2;
         Tb_SetMode(TB_TAG);
     }
-    if (getenv("BT4_TAG_DRAFT_TEST") != NULL && !getenv("BT4_NATIVE_TAG_OFFLINE_TEST") && !getenv("BT4_TAG_CREATE_TEST") && !getenv("BT4_TAG_VIDEO_TEST") && !getenv("BT4_TAG_JOIN_UI_TEST")) {
+    if (getenv("BT4_TAG_DRAFT_TEST") != NULL && !getenv("BT4_TAG_CREATE_TEST") && !getenv("BT4_TAG_VIDEO_TEST") && !getenv("BT4_TAG_JOIN_UI_TEST")) {
         Port_TagCPUOptions(getenv("BT4_TAG_CPU_TEST") != NULL, getenv("BT4_TAG_TEST_DIFFICULTY")?atoi(getenv("BT4_TAG_TEST_DIFFICULTY")):2);
         if (Port_TagConnect(getenv("BT4_TAG_SERVER"))) {
             const char *size = getenv("BT4_TAG_TEST_SIZE");
@@ -7038,11 +6907,6 @@ s32 PortTbo_Run(void) {
         ColorFade_Update();
         if(!Tb_TagPrivate()&&!getenv("BT4_RENDER_TEST"))Port_OnlinePresence(1);
         live = !sTb->leaving && ColorFade_IsInDone();
-        if(getenv("BT4_RENDER_TEST")&&getenv("BT4_NATIVE_TAG_OFFLINE_TEST")&&(sTb->frames==30||sTb->frames==90)){
-            fprintf(stderr,"hp37 menu probe frames=%d live=%d mode=%d section=%d left=%d right=%d time=%d cpu=%d private=%d\n",sTb->frames,live,sTb->mode,sTb->tagSection,sTb->tagLeft,sTb->tagRight,sTb->time,sTb->tagDifficulty,Tb_TagPrivate());
-            extern void Port_TagUiCapture(int);Port_TagUiCapture(70+sTb->frames/30);
-        }
-
         if(sTagHomeEntry&&getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_MENU_CAPTURE")&&live){
             const char *action=getenv("BT4_TAG_HOME_ACTION");
             s32 section=action?atoi(action):0;
@@ -7110,7 +6974,6 @@ s32 PortTbo_Run(void) {
             fprintf(stderr,"tag typography preview: page=%d menu-ready=1\n",sTb->mode);
         }
         if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_OFFLINE_TEST")&&Tb_TagOffline()&&live){
-            if(getenv("BT4_TAG_SPLIT_HUD_CAPTURE"))sTagOfflineMode=4;
             gPad[0].gamePressed=PADG_START;
         }
         if (getenv("BT4_TAG_CREATE_TEST") && (sTb->mode==TB_TAG||sTb->mode==TB_ROOM_PRIVACY) && live) {
@@ -7463,28 +7326,5 @@ void PortTbo_SpecDraw(s32 vsyncs) {
     Ps_SetShift(0.0f);
     Ps_Align(0);
     Tb_SpecLine();
-}
-#endif
-
-#ifdef PORT
-static TboScreen sHp35Context;
-static s32 sHp35Open;
-s32 PortHealth35_Editor(s32 mode,s32 left,s32 right,s32 action){
-    TboScreen *saved=sTb; s32 done=0,entry=sTagHomeEntry;
-    if(action==0){
-        if(mode<0||mode>2||left<1||left>5||right<1||right>5)return 0;
-        memset(&sHp35Context,0,sizeof(sHp35Context));sHp35Context.mode=TB_TAG_HEALTH;
-        sHp35Context.tagLeft=left;sHp35Context.tagRight=right;
-        sHp35Editor=mode;sTagHealthSlot=sTagHealthRow=sTagFighterPage=0;sTagHealthStep=3;
-        sTagConfigRoom=0;sTagDetailReturn=TB_CREATE;sTb=&sHp35Context;Tb_TagHealthSettings(0);sHp35Open=1;
-    }else if(sHp35Open){
-        sTb=&sHp35Context;sTagHomeEntry=0;
-        if(action==1){Tb_TagHealthUpdate(1);done=sTb->mode!=TB_TAG_HEALTH;if(done)sHp35Open=0;}
-        if(action==2){Ps_PageSet();Ps_SetShift(0);Ps_Align(0);
-            Ps_Panel(TBO_KIT_WINDOW,Ps_Left()+12,48,500-Ps_Left(),317,0x80);
-            Ps_Text(Ps_Left()+32,56,"HP Editing",.7f,300,2);Tb_DrawTagHealthText();}
-        if(action==3){Tb_TagHealthSettings(1);Port_SettingsWrite();sHp35Open=0;sHp35Editor=-1;}
-    }
-    sTb=saved;sTagHomeEntry=entry;return done;
 }
 #endif

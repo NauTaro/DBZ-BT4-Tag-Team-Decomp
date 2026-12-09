@@ -504,14 +504,8 @@ void ChrCam_Update(ChrCamChr *chr) {
     if (TagBattle_Active()) {
         extern s32 BtlAct_GetCurrent(ChrCamChr *chr);
         extern void BtlChar_ClearFlag(ChrCamChr *chr, s32 flag);
-        extern s32 BtlAct_GetPrev(ChrCamChr *),BtlAct_IsTechniqueId(s32);
         s32 action = BtlAct_GetCurrent(chr);
-        const s32 techniqueEnded = !BtlAct_IsTechniqueId(action)&&BtlAct_IsTechniqueId(BtlAct_GetPrev(chr));
-        if (((action >= 0xB4 && action <= 0xBF)||techniqueEnded) && ChrCam_IsCutActive(chr)) {
-            if(techniqueEnded&&(chr->cut.flags&CHRCUT_F_SET_SIDE)){
-                cam->side=0.f;
-                cam->yawStep=0.f;
-            }
+        if (action >= 0xB4 && action <= 0xBF && ChrCam_IsCutActive(chr)) {
             ChrCam_EndCut(chr);
             BtlChar_ClearFlag(chr, 0xDB);
             BtlChar_SetFlag(chr, 0xCD);
@@ -615,17 +609,23 @@ void ChrCam_UpdateDemo(ChrCamChr *chr) {
     extern s32 TagBattle_Count(void),TagBattle_Presentation(void),TagBattle_Target(s32),TagBattle_ViewActor(void),TagBattle_CutVisible(s32,s32);
     extern s32 BtlAct_GetCurrent(ChrCamChr *chr);
     s32 action=BtlAct_GetCurrent(chr);
-    const s32 tag=TagBattle_Active();
-    const s32 objId=tag?chr->objId:chr->side;
-    if(tag){
-        extern void DemoCam_StopCharAnim(s32);
-        if(BtlChar_TestFlag(chr,0xDA))DemoCam_StopCharAnim(objId);
-        if(action>=0xB4&&action<=0xBF)return;
-        if(!TagBattle_CutVisible(chr->side,TagBattle_ViewActor()))return;
-    }else if(BtlChar_TestFlag(chr,0xDA))DemoCam_Stop();
-    if(BtlChar_TestFlag(chr,0xD7))DemoCam_PlayCharAnim0(objId);
-    if(BtlChar_TestFlag(chr,0xD8))DemoCam_PlayCharAnim1(objId);
-    if(BtlChar_TestFlag(chr,0xD9))DemoCam_PlayCharAnim2(objId);
+    if(TagBattle_Active()){
+        if(action>=0xB4 && action<=0xBF)return;
+        s32 view=TagBattle_ViewActor();
+        if(!TagBattle_CutVisible(chr->side,view))return;
+    }
+    if (BtlChar_TestFlag(chr, 0xDA)) {
+        DemoCam_Stop();
+    }
+    if (BtlChar_TestFlag(chr, 0xD7)) {
+        DemoCam_PlayCharAnim0(chr->side);
+    }
+    if (BtlChar_TestFlag(chr, 0xD8)) {
+        DemoCam_PlayCharAnim1(chr->side);
+    }
+    if (BtlChar_TestFlag(chr, 0xD9)) {
+        DemoCam_PlayCharAnim2(chr->side);
+    }
 }
 
 /* Starts a camera cut from explicit (start, delta) pairs. */

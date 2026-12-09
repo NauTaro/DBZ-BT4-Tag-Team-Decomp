@@ -437,10 +437,6 @@ void BtlChar_OnModelLoaded(BtlMgrChr *chr) {
         s32 oldChara = BtlMember_GetActive(chr)->chara;
         s32 oldHealth = BtlMember_GetActive(chr)->gauge.health;
         s32 oldKi = BtlMember_GetActive(chr)->gauge.ki;
-#ifdef BT4_TAG_TEAM_EXPANDED
-        extern s32 BtlMember_NativeMaximum(BtlMgrChr *,s32);
-        s32 oldMaximum = BtlMember_GetActive(chr)->gauge.healthMax;
-#endif
         const s32 onlineBalance = Bt4Balance_UsesOnlineRules();
         m = BtlMember_GetActive(chr);
 #ifdef BT4_TAG_TEAM_EXPANDED
@@ -456,33 +452,6 @@ void BtlChar_OnModelLoaded(BtlMgrChr *chr) {
         g->unk20 = chr->new20;
         ratio = healthRule ? 0.0f : BtlMember_GetHealthRatio(chr);
         BtlMember_LoadParams(chr, BtlMember_GetActiveIndex(chr), 0, 0.0f, 0);
-#ifdef BT4_TAG_TEAM_EXPANDED
-        s32 fusedMaximum = TagFusion_TransformMaximum(chr->side,
-            BtlMember_NativeMaximum(chr,BtlMember_GetActiveIndex(chr)));
-        if (fusedMaximum || (TagBattle_Active() && healthRule)) {
-            s32 nativeDelta = 0;
-            s32 base = oldHealth;
-            const s32 flags = BtlParam_GetUnkAD(chr);
-            if (fusedMaximum) {
-                g->healthMax = fusedMaximum;
-                if (oldMaximum > 0) base = ((s64)oldHealth * fusedMaximum + oldMaximum/2) / oldMaximum;
-            }
-            if (oldChara != m->chara && (oldChara == 43 || oldChara == 67 || m->chara == 43 || m->chara == 67)) {
-                base = oldHealth;
-                nativeDelta = (m->chara == 43 || m->chara == 67) ? 10000 : -10000;
-            }
-            if (flags & 1) nativeDelta += 5000;
-            if (flags & 2) nativeDelta += 10000;
-            if (onlineBalance && ((oldChara == 166 && m->chara == 136) || (oldChara == 197 && m->chara == 147))) {
-                base = oldHealth;
-                nativeDelta = 10000;
-            }
-            nativeDelta += healthBoost;
-            healthBoost = 0;
-            /* A transformation's native HP adjustment is independent of HP Editing. */
-            g->health = oldHealth > 0 ? BtlUtil_Clamp(base+nativeDelta,1,g->healthMax) : 0;
-        } else
-#endif
         if (!healthRule) {
             g->health = (f32)g->healthMax * ratio + 0.5f;
             if (oldChara != m->chara && (oldChara == 43 || oldChara == 67 || m->chara == 43 || m->chara == 67)) {
@@ -505,11 +474,7 @@ void BtlChar_OnModelLoaded(BtlMgrChr *chr) {
         g->healthMax += healthBoost;
         g->health += healthBoost;
 #endif
-        #ifdef BT4_TAG_TEAM_EXPANDED
-        g->health = BtlUtil_Clamp(g->health, healthRule || fusedMaximum ? 0 : 1, g->healthMax);
-#else
         g->health = BtlUtil_Clamp(g->health, healthRule ? 0 : 1, g->healthMax);
-#endif
         g->blast = BtlUtil_Clamp(g->blast, 0, g->blastMax);
         }
         break;
@@ -839,17 +804,10 @@ void BtlChars_UpdateObjFlag2(void) {
             break;
         }
     }
-#ifdef BT4_TAG_TEAM_EXPANDED
-    extern s32 BtlAssault_ModelHidden(s32);
-#endif
     if (found < 0 || TagBattle_Active()) {
         for (i = 0; i < BtlChar_GetCount(); i++) {
             chr = BtlChar_Get(i);
-            if (BtlChar_TestFlag(chr, 0x30) || BtlChar_TestFlag(chr, 0xB)
-#ifdef BT4_TAG_TEAM_EXPANDED
-                || BtlAssault_ModelHidden(chr->side)
-#endif
-            ) {
+            if (BtlChar_TestFlag(chr, 0x30) || BtlChar_TestFlag(chr, 0xB)) {
                 BtlChar_GetObj(chr)->flags &= ~2;
             } else {
                 BtlChar_GetObj(chr)->flags |= 2;
@@ -859,11 +817,7 @@ void BtlChars_UpdateObjFlag2(void) {
         for (i = 0; i < BtlChar_GetCount(); i++) {
             chr = BtlChar_Get(i);
             if (i == found) {
-                if (BtlChar_TestFlag(chr, 0x30) || BtlChar_TestFlag(chr, 0xB)
-#ifdef BT4_TAG_TEAM_EXPANDED
-                || BtlAssault_ModelHidden(chr->side)
-#endif
-            ) {
+                if (BtlChar_TestFlag(chr, 0x30) || BtlChar_TestFlag(chr, 0xB)) {
                     BtlChar_GetObj(chr)->flags &= ~2;
                 } else {
                     BtlChar_GetObj(chr)->flags |= 2;
@@ -1245,10 +1199,6 @@ void BtlChar_BeginFrame(BtlMgrChr *chr) {
     } else if (BtlMember_HasAbility(chr, 0)) {
         chr->unkD6C += 1;
     }
-#ifdef BT4_TAG_TEAM_EXPANDED
-    /* Raise the native limit before the mutually exclusive Potara bonuses. */
-    chr->unkD74 = chr->unkD74 < 2 ? 3 : chr->unkD74 + 1;
-#endif
     if (BtlMember_HasAbility(chr, 3)) {
         chr->unkD74 += 2;
     } else if (BtlMember_HasAbility(chr, 2)) {

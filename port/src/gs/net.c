@@ -56,7 +56,7 @@ enum { T_HELLO = 1, T_HELLO_ACK = 2, T_INPUT = 3, T_BYE = 4, T_PING = 5, T_PONG 
 /* The version of what goes over the line. The greeting and its answer carry it, and two copies that differ do not
    start a match (the input packets changed with version 2: times for the ping were added; a copy that read them
    the old way took them for input). 1 was releases 0.1.8 and 0.1.9, which said no version. */
-enum { NET_VERSION = 0x42546420, IN_HEAD = 44 }; /* Shared bilingual stream timing; use the compatible gameplay ABI.
+enum { NET_VERSION = 0x42543414, IN_HEAD = 44 }; /* Shared bilingual stream timing; use the compatible gameplay ABI.
    This keeps the mod's simulation in its own matchmaking pool and handshake.
    3 (0.1.15): the host's battle rules travel with its choices.
    4 (0.1.34): a session's start-up no longer follows the player's "Skip logos" / "Skip intro video" (0.1.32 and
@@ -309,15 +309,17 @@ int Port_NetSideOptions(int *camera, int *shake) {
 #define RULE_RANKED_SELECT_TIMER (1u << 31)
 int Port_NetRankedSelectTimer(void) { return (sRules & RULE_RANKED_SELECT_TIMER) != 0; }
 #define CAP_Z_WARRIORS 64u /* the single-costume generated roster */
+#define CAP_ZW_STOCK_RESTART 256u
 #define CAP_WHEELO_THROW_FIX 32u
 static int sWheeloThrowFix;
 
 static ZwSync *sZwDirect;
 static int sZwDirectWanted;
+static int sZwDirectFallback, sZwDirectStock;
 
 static uint32_t zw_quick_offer(void) {
     if (Lobby_Active() || Port_RankedActive()) return 0;
-    return CAP_Z_WARRIORS;
+    return CAP_Z_WARRIORS | CAP_ZW_STOCK_RESTART;
 }
 
 static void zw_direct_release(void) {
@@ -327,15 +329,9 @@ static void zw_direct_release(void) {
         PortZw_NetRestore();
     }
     sZwDirectWanted = 0;
+    sZwDirectFallback = sZwDirectStock = 0;
 }
 #define TIMING_CONFIG_WORD (8 + NAME_LEN / 4)
-#include "../../include/bt4_hp35.h"
-#define HP35_AT (TIMING_CONFIG_WORD + 3)
-#define HP35_END (HP35_AT + H35_WORDS)
-extern int PortHp35_NetWrite(void *,int,int),PortHp35_NetRead(const void *,int);
-extern void PortHp35_NetReset(void);
-static int hp35_mode(uint32_t rules){return (rules&3u)>1?2:(rules&3u);}
-
 #define NET_SPEED_STANDARD 114
 static int sWantSpeed = NET_SPEED_STANDARD;
 
@@ -1775,6 +1771,17 @@ static int receive(void) {
             continue;
         }
         if (type >= ZWT_FIRST && type <= ZWS_LAST && sZwDirect && same_addr(&from, &sPeer)) {
+            const uint32_t restart = Zws_StockRestart(pkt, n);
+            if (restart && sMode == 2 && sZwDirectFallback && !sZwDirectStock &&
+                Zws_State(sZwDirect) != 1 && restart != Zws_Epoch(sZwDirect)) {
+                ZwSync *stock = Zws_Member(zw_direct_send, NULL);
+                if (stock) {
+                    Zws_Free(sZwDirect);
+                    sZwDirect = stock;
+                    PortZw_NetRestore();
+                    sZwDirectStock = 1;
+                }
+            }
             Zws_Receive(sZwDirect, sMode == 1 ? 1 : 0, pkt, n, SDL_GetTicksNS());
             continue;
         }
@@ -1815,7 +1822,6 @@ static int receive(void) {
                 net_send(ack, sizeof(ack), &from);
                 continue;
             }
-            uint32_t incomingRules;if(n<HP35_END*4)continue;memcpy(&incomingRules,pkt+20,4);
             memcpy(v, pkt + 8, 8);
             if (sAdaptive) {
                 uint32_t timing[3], version;
@@ -1833,7 +1839,6 @@ static int receive(void) {
                 sSetupRtt = sTimingQuality.median;
                 sAutoDelay = 1;
             }
-            if(!PortHp35_NetRead(pkt+HP35_AT*4,hp35_mode(incomingRules)))continue;
             sCfgDelay = (int)v[0];
             sCfgRoll = (int)v[1];
             if (n >= 24) {
@@ -1884,7 +1889,7 @@ static int receive(void) {
             uint32_t ack[3] = {MAGIC, T_HELLO_ACK, NET_VERSION};
             net_send(ack, sizeof(ack), &from);
         } else if (type == T_HELLO && sMode == 1) {
-            uint32_t ack[HP35_END] = {MAGIC, T_HELLO_ACK, (uint32_t)sDelay, (uint32_t)sRollMax, NET_VERSION, sRules};
+            uint32_t ack[TIMING_CONFIG_WORD + 1] = {MAGIC, T_HELLO_ACK, (uint32_t)sDelay, (uint32_t)sRollMax, NET_VERSION, sRules};
             ack[7 + NAME_LEN / 4] = sSeed;
             memcpy(&ack[6], sMyName, NAME_LEN);
             ack[6 + NAME_LEN / 4] = sOpts[0];
@@ -1906,6 +1911,7 @@ static int receive(void) {
                 if (!sConnected) {
                     const uint32_t offer = zw_quick_offer();
                     sZwDirectWanted = (offer & cap & CAP_Z_WARRIORS) != 0;
+                    sZwDirectFallback = (offer & cap & CAP_ZW_STOCK_RESTART) != 0;
                     sWheeloThrowFix = !Port_RankedActive() && (cap & CAP_WHEELO_THROW_FIX) != 0;
                     sAdaptive = sAdaptiveOffer && sOptRoll == -2 && sAutoDelay && (cap & CAP_ADAPTIVE_TIMING);
                     sRankedRequeueSupported = Port_RankedActive() && (cap & CAP_RANKED_REQUEUE);
@@ -1926,17 +1932,15 @@ static int receive(void) {
             ack[TIMING_CONFIG_WORD] = CAP_MARK | (sAdaptive ? CAP_ADAPTIVE_TIMING : 0) |
                 (sRankedRequeueSupported ? CAP_RANKED_REQUEUE : 0) |
                 (sZwDirectWanted ? CAP_Z_WARRIORS : 0) |
+                (sZwDirectFallback ? CAP_ZW_STOCK_RESTART : 0) |
                 (sWheeloThrowFix ? CAP_WHEELO_THROW_FIX : 0);
-            if(!PortHp35_NetWrite(ack+HP35_AT,hp35_mode(sRules),(sRules&NET_RULE_RESTRICT_ITEMS)!=0))continue;
-            net_send(ack,sizeof(ack),&sPeer);
+            net_send(ack, (TIMING_CONFIG_WORD + (ack[TIMING_CONFIG_WORD] != CAP_MARK)) * 4, &sPeer);
         } else if (type == T_HELLO_ACK && sMode == 2 && sFromLobby && n < 20) {
             /* an answer to the lobby's greeting, still in the socket the session took over: nothing to do */
         } else if (type == T_HELLO_ACK && sMode == 2) {
             if (!(n >= 20 && memcmp(pkt + 16, &kVersion, 4) == 0)) {
                 sVersionBad = 1;
             } else if (!sConnected) {
-                uint32_t incomingRules;if(n<HP35_END*4)continue;memcpy(&incomingRules,pkt+20,4);
-                if(!PortHp35_NetRead(pkt+HP35_AT*4,hp35_mode(incomingRules)))continue;
                 uint32_t v[2];
                 sPeer = from; /* (a lobby's match: the one of the host's two addresses that answered) */
                 memcpy(v, pkt + 8, 8);
@@ -1962,6 +1966,7 @@ static int receive(void) {
                         sAdaptive = sAdaptiveOffer && (cap & CAP_ADAPTIVE_TIMING);
                         sRankedRequeueSupported = Port_RankedActive() && (cap & CAP_RANKED_REQUEUE);
                         sZwDirectWanted = (cap & CAP_Z_WARRIORS) && zw_quick_offer();
+                        sZwDirectFallback = sZwDirectWanted && (cap & CAP_ZW_STOCK_RESTART);
                         sWheeloThrowFix = !Port_RankedActive() && (cap & CAP_WHEELO_THROW_FIX) != 0;
                     }
                 }
@@ -2106,7 +2111,6 @@ static void net_start(int role, const char *host, const char *join) {
 
     fp_wait();
     sMode = role;
-    PortHp35_NetReset();
     sConnected = 0;
     sWheeloThrowFix = 0;
     sTick = 0;
@@ -2442,15 +2446,14 @@ static void net_start(int role, const char *host, const char *join) {
         while (!sCfgAcked && SDL_GetTicksNS() - start < 3000000000ull) {
             uint64_t now = SDL_GetTicksNS();
             if (now - lastCfg >= 50000000ull) {
-                uint32_t cfg[HP35_END] = {MAGIC, T_CONFIG, (uint32_t)sDelay, (uint32_t)sRollMax, NET_VERSION, sRules};
+                uint32_t cfg[TIMING_CONFIG_WORD + 3] = {MAGIC, T_CONFIG, (uint32_t)sDelay, (uint32_t)sRollMax, NET_VERSION, sRules};
                 cfg[7 + NAME_LEN / 4] = sSeed;
                 memcpy(&cfg[6], sMyName, NAME_LEN);
                 cfg[6 + NAME_LEN / 4] = sOpts[0];
                 cfg[TIMING_CONFIG_WORD] = (uint32_t)sTimingQuality.median;
                 cfg[TIMING_CONFIG_WORD + 1] = (uint32_t)sTimingQuality.p90;
                 cfg[TIMING_CONFIG_WORD + 2] = (uint32_t)sTimingQuality.sent | (uint32_t)sTimingQuality.missed << 8;
-                if(!PortHp35_NetWrite(cfg+HP35_AT,hp35_mode(sRules),(sRules&NET_RULE_RESTRICT_ITEMS)!=0))break;
-                net_send(cfg,sizeof(cfg),&sPeer);
+                net_send(cfg, (TIMING_CONFIG_WORD + (sAdaptive ? 3 : 0)) * 4, &sPeer);
                 fprint_send(&sPeer); /* (again with each: the other side refuses a match it had none for, FP_PEER_REQUIRED) */
                 lastCfg = now;
             }
@@ -3562,10 +3565,25 @@ int Port_NetPrepareWarriors(void) {
             : Zws_Member(zw_direct_send, NULL);
         const uint64_t began = SDL_GetTicksNS();
         Port_UiBanner("Sharing custom characters...", 0);
-        while (sZwDirect && Zws_State(sZwDirect) == 0 && !sGone &&
+        while (sZwDirect && Zws_State(sZwDirect) != 1 && !sGone && !sDataBad &&
                SDL_GetTicksNS() - began < UINT64_C(125000000000)) {
             receive();
             Zws_Tick(sZwDirect, SDL_GetTicksNS());
+            if (Zws_State(sZwDirect) < 0) {
+                if (!sZwDirectFallback || sZwDirectStock) break;
+                if (sMode == 1) {
+                    const uint32_t previous = Zws_Epoch(sZwDirect);
+                    uint32_t epoch = previous + 1u;
+                    if (!epoch) epoch = 1u;
+                    ZwSync *stock;
+                    Zws_Free(sZwDirect);
+                    PortZw_NetRestore();
+                    stock = Zws_StockOwner(2, 0, 1, epoch, previous, zw_direct_send, NULL);
+                    sZwDirect = stock;
+                    sZwDirectStock = 1;
+                    Port_UiBanner("Using the original roster...", 0);
+                }
+            }
             Gs_HoldFrame();
             SDL_Delay(2);
         }

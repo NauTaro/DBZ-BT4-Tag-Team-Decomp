@@ -1,15 +1,8 @@
 #include "common.h"
 #ifdef PORT
-extern void Ps_SelectionOwner36(s32,s32,s32,const char*,f32,f32);
-extern s32 Port_NetSession(void);
-extern const char *Port_NetName(s32);
-#endif
-#ifdef PORT
 #include <stdio.h>
 #include <stdlib.h>
 static s32 sTagSelectActive,sTagFacesHidden;
-static s32 sTeamHp35;
-extern s32 PortHealth35_Editor(s32,s32,s32,s32);
 static void TeamSel_TagDrawFilter(void);
 #endif
 #include "menu/menu_e.h"
@@ -1666,17 +1659,6 @@ void TeamSel_Update(void) {
  * reproduces both. The caller ignores the value.
  */
 f32 TeamSel_Input(s32 *result) {
-#ifdef PORT
-    {extern s32 Port_NetSession(void);
-     if(!sTagSelectActive&&!Port_NetSession()){
-        if(sTeamHp35){if(PortHealth35_Editor(0,0,0,1))sTeamHp35=0;return 0;}
-        if((gTeamSel->flags&TEAMSEL_STAGE)&&(gPad[0].gamePressed&PADG_SELECT)){
-            PortHealth35_Editor(gTsProgress->battleType==2?2:1,gTeamSel->side[0]->memberCount,gTeamSel->side[1]->memberCount,0);
-            sTeamHp35=1;return 0;
-        }
-     }}
-#endif
-
     s32 i;
     s32 pads = 0;
     s32 r;
@@ -1706,26 +1688,6 @@ f32 TeamSel_Input(s32 *result) {
     }
 #endif
 
-    if(getenv("BT4_RENDER_TEST")&&getenv("BT4_SWITCH36_TEST")&&!sTagSelectActive&&
-        (gTeamSel->flash[0].flags&MFLASH_PAD)){
-        static s32 tick,positioned[2][5];s32 a=gTeamSel->base;
-        gPad[0].gameHeld=gPad[0].gamePressed=gPad[0].gameRepeat=0;
-        if(++tick%25==0){
-            TeamSelSide*side=gTeamSel->side[a];s32 slot=side->cur;
-            if(!(gTeamSel->flags&TEAMSEL_STAGE)&&side->state==TEAMSEL_ST_GRID&&slot>=0&&slot<5&&!positioned[a][slot]){
-                const s32 wanted[2][2]={{3,31},{0,39}};
-                for(s32 j=0;j<gTeamSel->cellCount[a];j++)if(gTeamSel->cells[a][j].id==wanted[a][slot<1?0:1]){
-                    side->member[slot].row=j/TS_COLS;side->member[slot].col=j%TS_COLS;
-                    TeamSel_SetChips(a);side->chara=wanted[a][slot<1?0:1];TeamSel_RequestFace(a);positioned[a][slot]=1;break;
-                }
-            }
-            if(!(gTeamSel->flags&TEAMSEL_STAGE)&&side->state==TEAMSEL_ST_TEAM&&
-                ((side->memberCount>=2&&side->cur!=TS_CUR_MENU)||(side->memberCount<2&&side->cur<side->memberCount)))
-                gPad[0].gameRepeat=PADG_RIGHT;
-            else gPad[0].gamePressed=PADG_CROSS;
-            fprintf(stderr,"switch36 menu team=%d slot=%d state=%d members=%d stage=%d\n",a,slot,side->state,side->memberCount,!!(gTeamSel->flags&TEAMSEL_STAGE));
-        }
-    }
     if (!(gTeamSel->flash[0].flags & MFLASH_PAD)) {
         return;
     }
@@ -2674,11 +2636,6 @@ f32 TeamSel_Input(s32 *result) {
  * the versus battle) and 1 is returned.
  */
 s32 TeamSel_Run(s32 section) {
-#ifdef PORT
-    if(getenv("BT4_RENDER_TEST")&&getenv("BT4_SWITCH36_TEST")){
-        gTsProgress->battleType=1;gTsProgress->players=0; /* requested native Team Battle */
-    }
-#endif
     s32 result = 1;
     s32 i;
     s32 j;
@@ -2706,20 +2663,6 @@ s32 TeamSel_Run(s32 section) {
             TeamSel_Update();
         }
         TeamSel_Draw();
-#ifdef PORT
-        if(!(gTeamSel->flags&TEAMSEL_STAGE)&&!sTeamHp35&&!sTagSelectActive){
-            s32 first=gTeamSel->players==1?0:gTeamSel->base,last=gTeamSel->players==1?1:first;
-            for(s32 a=first;a<=last;a++){
-                s32 slot=gTeamSel->side[a]->cur;if(slot<0||slot>4)slot=-1;
-                Ps_SelectionOwner36(a,slot,gTeamSel->players==2||(gTeamSel->players==0&&a==1)?-1:a,
-                    Port_NetSession()?Port_NetName(a):"",gTeamSel->players==1?a*256:0,gTeamSel->players==1?(a+1)*256:512);
-                if(getenv("BT4_RENDER_TEST")&&getenv("BT4_SWITCH36_TEST")&&slot<0&&gTeamSel->side[a]->state==TEAMSEL_ST_TEAM){
-                    static s32 captured,stable[2]; if(++stable[a]==4&&!(captured&(1<<a))){extern void Port_TagUiCapture(s32);captured|=1<<a;Port_TagUiCapture(50+a);}
-                }
-            }
-        }
-        if(sTeamHp35)PortHealth35_Editor(0,0,0,2);
-#endif
         Font_FlushAll();
         ColorFade_Draw();
         Gfx_EndFrame(1);
@@ -2796,9 +2739,6 @@ s32 TeamSel_Run(s32 section) {
         handicap[1] = gSaveData->rule[4] ^ 1;
         cpuLevel = CpuLevel_FromSetting(gSaveData->rule[1]);
         Battle_ClearWork();
-#ifdef PORT
-        {extern void PortHp35_Mode(s32);PortHp35_Mode(gTsProgress->battleType==2?2:1);}
-#endif
         BattleSetup_SetRule(gTeamSel->players == TEAMSEL_PLAYERS_TWO, 0, bgm, timeLimit, gSaveData->rule[2],
                             gTeamSel->stage->stage, gSaveData->rule[5] ^ 1);
         switch (gTeamSel->players) {

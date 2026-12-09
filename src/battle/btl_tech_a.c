@@ -705,19 +705,6 @@ static inline BtlTechAtkAction *BtlAtk_GetActionRow(s32 n) {
     }                       \
     return c
 
-s32 BtlAtk_GetSmashLevel(BtlTechChr *chr) {
-    const s32 action = BtlAct_GetCurrent(chr);
-    if (action < 0x47 || action > 0x52)
-        return 0;
-    if (action >= 0x4D || chr->charge >= BTL_ATK_CHARGE_FULL)
-        return 3;
-    return chr->charge >= BTL_ATK_CHARGE_MID ? 2 : 1;
-}
-
-s32 BtlAtk_IsFollowupSmash(BtlTechChr *chr) {
-    return BtlAtk_GetSmashLevel(chr) >= 2;
-}
-
 /* The id of the attack record the fighter's current action / animation uses, -1 when it is not attacking. */
 s32 BtlAtk_GetId(BtlTechChr *chr) {
     BtlTechObj *obj = BtlChar_GetObj(chr);

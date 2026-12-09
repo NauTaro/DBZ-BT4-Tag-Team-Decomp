@@ -655,12 +655,6 @@ static void BtlCam_SplitSpectatorOrbit(BtlCamView *view, s32 player, s32 objId) 
 }
 #endif
 
-static s32 BtlCam_FighterCut(s32 actor, s32 objId) {
-    extern void *BtlChar_Get(s32);
-    extern s32 ChrCam_IsCutActive(void *);
-    return ChrCam_IsCutActive(BtlChar_Get(actor)) || BtlCharApi_HasCamPriority(objId);
-}
-
 /* Per frame: copies one side's fighter camera pose and priority into the selected view and builds it. */
 void BtlCam_UpdateView(s32 side) {
     BtlCamView *view = gBtlCam->cur;
@@ -678,18 +672,10 @@ void BtlCam_UpdateView(s32 side) {
     /* Tag selects its actual viewer in UpdateOverride. Applying the Lua
        camera here as well advances side 0's inertia for two different actors
        in one tick, before the local actor's final camera is known. */
-    if(!TagBattle_Active())BtlCam_PortMods(view,side,objId);
-    else if(Battle_IsSplitScreen()){
-        if(!BtlCam_FighterCut(actor,objId))BtlCam_PortMods(view,side,objId);
-        else {
-            sPortZoomView[view->index & 1]=1000;
-            sPortCameraPose[side & 1].valid=0;
-            sOnlineCamera[side & 1].valid=0;
-        }
-    }
+    if(!TagBattle_Active()||Battle_IsSplitScreen())BtlCam_PortMods(view,side,objId);
 #endif
 #ifdef BT4_TAG_TEAM_EXPANDED
-    if (TagBattle_Active() && Battle_IsSplitScreen() && !BtlCam_FighterCut(actor,objId)) BtlCam_SplitSpectatorOrbit(view, side, objId);
+    if (TagBattle_Active() && Battle_IsSplitScreen()) BtlCam_SplitSpectatorOrbit(view, side, objId);
 #endif
     view->priority = BtlCharApi_HasCamPriority(objId);
     BtlCam_BuildView(view, 1);
@@ -863,12 +849,7 @@ s32 BtlCam_PresentationSplitBegin(void) {
         BtlCam_SelectView(pane);
         BtlCam_SetViewLayout(view,pane?VIEW_LAYOUT_RIGHT:VIEW_LAYOUT_LEFT);
         BtlCharApi_GetCamPose(obj,&view->pos,&view->rot);
-        if(!TagBattle_Active()||!BtlCam_FighterCut(actor,obj))BtlCam_PortMods(view,pane,obj);
-        else {
-            sPortZoomView[pane]=1000;
-            sPortCameraPose[pane].valid=0;
-            sOnlineCamera[pane].valid=0;
-        }
+        BtlCam_PortMods(view,pane,obj);
         BtlCam_BuildView(view,1);
     }
     return 1;
@@ -1057,28 +1038,6 @@ static s32 BtlCam_PhotoOverride(void) {
     return 1;
 }
 #endif
-
-#ifdef PORT
-/* Opt-in camera lifecycle fixture. The view is real; the track is fixed
- * so the test can verify progression without relying on a costume asset. */
-s32 BtlCam_TestSupremeTrack(s32 own,s32 other){
-    extern void *BtlObj_Get(s32),DemoCam_StopCharAnim(s32);
-    static DemoCamPose pose;
-    static DemoCamAnim track;
-    track.length=1000.f;
-    track.defaults=&pose;
-    DemoCam_SetAnim(&track);
-    DemoCam_SetChr(BtlObj_Get(own));
-    DemoCam_StartAuto();
-    DemoCam_SetTime(10.f);
-    DemoCam_StopCharAnim(other);
-    BtlCam_UpdateOverride();
-    const f32 first=DemoCam_GetTime();
-    BtlCam_UpdateOverride();
-    return DemoCam_IsActive()&&gDemoCam->chr==BtlObj_Get(own)&&first>10.f&&DemoCam_GetTime()>first;
-}
-
-#endif
 /* Decides whether one full-screen view replaces the per-player views this frame; returns 1 if so. */
 s32 BtlCam_UpdateOverride(void) {
     s32 ret = 0;
@@ -1131,53 +1090,35 @@ s32 BtlCam_UpdateOverride(void) {
         /* Each TAG client keeps its own fighter's camera. Another fighter's
          * cut must not replace the local view. Advance shared demo animation
          * time normally, then restore the local view when it has another owner. */
+        void *own;
         s32 localActor=TagBattle_ViewActor();
-        s32 focus=TagBattle_CameraActor(localActor),demoOwner=-1;
-        extern void *BtlChar_Get(s32 actor),*BtlObj_Get(s32 objId);
-        extern s32 ChrCam_IsCutActive(void *);
-        extern s32 BtlAct_GetCurrent(void *chr),Port_SpecialMoveCameras(s32);
-        extern s32 BtlCharApi_IsInTechnique(s32);
-        extern void DemoCam_Reset(void);
-        PORT_HOST static s32 previousTechniqueOwner=-1,previousScripted=0;
-        s32 demoActive=DemoCam_IsActive();
-        if(demoActive&&(gDemoCam->obj||gDemoCam->chr)){
-            for(s32 actor=0;actor<TagBattle_Count();++actor){
-                void *obj=BtlObj_Get(BattleSide_GetObjId(actor));
-                if(obj&&(gDemoCam->obj==obj||gDemoCam->chr==obj)){demoOwner=actor;break;}
-            }
+        s32 actor,focus=localActor,priority=-1,demoOwner=-1;
+        s32 defaultOwner=TagBattle_DefaultCutOwner();
+        extern void *BtlChar_Get(s32 actor);
+        extern s32 BtlAct_GetCurrent(void *chr),ChrCam_IsCutActive(void *chr);
+        extern void *BtlObj_Get(s32 objId);
+        focus=TagBattle_CameraActor(localActor);
+        for(actor=0;actor<TagBattle_Count();++actor){
+            void *obj=BtlObj_Get(BattleSide_GetObjId(actor));
+            if(gDemoCam->obj==obj || gDemoCam->chr==obj)demoOwner=actor;
         }
-        if(demoOwner>=0&&BtlCharApi_IsInTechnique(BattleSide_GetObjId(demoOwner)))
-            previousTechniqueOwner=demoOwner;
-        else{
-            if(demoActive&&demoOwner>=0&&demoOwner==previousTechniqueOwner){
-                DemoCam_Reset();
-                demoActive=0;
-            }
-            previousTechniqueOwner=-1;
-        }
-        const s32 localDemo=demoActive&&demoOwner==focus&&Port_SpecialMoveCameras(-1);
-        const s32 focusObj=BattleSide_GetObjId(focus);
-        const s32 scripted=localDemo||BtlCam_FighterCut(focus,focusObj);
         if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_RUSH_SCENE")){
             static s32 last=-1;int action=BtlAct_GetCurrent(BtlChar_Get(0));
-            if(action!=last){printf("tag rush camera: viewer=%d action=%x focus=%d pair=%d global=%d demo=%d active=%d visible=%d\n",localActor,action,focus,TagBattle_Pair(0),TagBattle_DefaultCutOwner(),demoOwner,demoActive,demoOwner>=0?TagBattle_CutVisible(demoOwner,localActor):0);last=action;}
+            if(action!=last){printf("tag rush camera: viewer=%d action=%x focus=%d pair=%d global=%d demo=%d active=%d visible=%d\n",localActor,action,focus,TagBattle_Pair(0),defaultOwner,demoOwner,DemoCam_IsActive(),demoOwner>=0?TagBattle_CutVisible(demoOwner,localActor):0);last=action;}
         }
         BtlCam_SelectView(0);
         BtlCam_SetLayout(0, 1);
         BtlCharApi_GetCamPose(BattleSide_GetObjId(focus),&gBtlCam->cur->pos,&gBtlCam->cur->rot);
 #ifdef PORT
-        if(previousScripted&&!scripted){
-            sPortCameraPose[0].valid=0;
-            sOnlineCamera[0].valid=0;
-        }
-        if(!scripted)BtlCam_PortMods(gBtlCam->cur,0,focusObj);
-        else sPortZoomView[0]=1000;
+        BtlCam_PortMods(gBtlCam->cur,0,BattleSide_GetObjId(focus));
 #endif
-        previousScripted=scripted;
         BtlCam_BuildView(gBtlCam->cur,1);
-        if(demoActive){
+        own=BtlObj_Get(BattleSide_GetObjId(0));
+        if(DemoCam_IsActive()) {
+            extern s32 Port_SpecialMoveCameras(s32 change);
+            s32 local=demoOwner>=0 && demoOwner==focus && Port_SpecialMoveCameras(-1);
             DemoCam_Update();
-            if(!localDemo){BtlCam_SelectView(0);BtlCam_ApplyView(1);}
+            if(!local) { BtlCam_SelectView(0); BtlCam_ApplyView(1); }
         }
         if(getenv("BT4_RENDER_TEST") && getenv("BT4_TAG_HUD_VIEW_TEST")){
             extern s32 BtlChar_FrameMod(s32 n);
@@ -1191,9 +1132,9 @@ s32 BtlCam_UpdateOverride(void) {
         }
 #ifdef PORT
         #ifdef BT4_TAG_TEAM_EXPANDED
-        if(!scripted)BtlCam_TagJointFrame(localActor);
+        BtlCam_TagJointFrame(localActor);
         #endif
-        if(!scripted)(void)BtlCam_PortFreeCamera(1);
+        (void)BtlCam_PortFreeCamera(1);
 #endif
         return 1;
     }

@@ -7,7 +7,6 @@ extern "C" {
 #endif
 typedef struct TagHudActor {
     FpMember portrait;
-    int lives;
     int found,team,cpu,ki,kiMax,blast,blastMax,maxPower,poweredUp;
 } TagHudActor;
 typedef struct TagHudFloating {
@@ -16,7 +15,7 @@ typedef struct TagHudFloating {
 typedef struct TagHudState {
     int active,count,view,target,split;
     TagHudActor actor[10];
-    int views[2], targets[2], spectating[2];
+    int views[2], spectating[2];
     int floatingCount[2];
     TagHudFloating floating[2][4];
 } TagHudState;

@@ -1224,9 +1224,7 @@ s32 BtlSuper_GetBaseDamage(BtlTechBChr *chr, s32 slot, s32 total) {
         break;
     }
     {
-        extern s32 Bt4Volley_BalanceFighter(void *, s32, s32);
-        const Bt4BalanceRule *rule =
-            Bt4Balance_Rule(Bt4Volley_BalanceFighter(obj, slot, obj->chara));
+        const Bt4BalanceRule *rule = Bt4Balance_Rule(obj->chara);
         s32 idx = slot - 2;
         if (idx >= 0 && idx < 2 && rule->damage[idx]) {
             damage = rule->damage[idx] * (BtlStat_GetBlast2DamageScale(chr) / BtlStat_EvalCurve(0, 9));

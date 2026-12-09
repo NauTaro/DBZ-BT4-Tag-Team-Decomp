@@ -141,7 +141,7 @@ int __wrap_Progress_Main(int arg) {
                     }
                     if (!getenv("BT4_TAG_VIDEO_TEST") && (getenv("BT4_RENDER_TBO") != NULL || getenv("BT4_TAG_DRAFT_TEST") != NULL || getenv("BT4_TAG_PREVIEW") != NULL)) {
                         extern int gPortScreen;
-                        gProgress->mode=80;gPortScreen=getenv("BT4_RENDER_TEST")&&getenv("BT4_NATIVE_TAG_OFFLINE_TEST")?3:1;
+                        gProgress->mode=80;gPortScreen=1;
                     }
                     testEntered = 1;
                     fprintf(stderr, "bt4: test menu mode %d\n", gProgress->mode);
@@ -213,7 +213,7 @@ int __wrap_Progress_Main(int arg) {
 
                 if (!tboEntered && getenv("BT3_TBO") != NULL && !Port_NetSession() && gProgress != NULL && gSaveData != NULL) {
                     tboEntered = 1;
-                    gPortScreen = getenv("BT4_RENDER_TEST")&&getenv("BT4_NATIVE_TAG_OFFLINE_TEST")?3:1; /* native offline Tag entry only for the scoped regression */
+                    gPortScreen = 1; /* PORT_SCREEN_TBO */
                     gProgress->mode = 80; /* MPROG_MODE_PORT_SCREEN */
                 }
             }

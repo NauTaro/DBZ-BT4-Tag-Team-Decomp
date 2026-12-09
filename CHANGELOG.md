@@ -1,3 +1,23 @@
+# BT4decomp 0.1.40.0 R1 3.0
+
+- Restored the Dragon Homing follow-up and Tag Team behavior from the R3 1.5 release.
+- Practice clears the previous online session before loading its fighter selector.
+- Local battles and the character reference use the selected Z Warrior costume. Composed models retain their texture layout when a battle requests a damaged variant.
+- Workshop resolves dependencies from the shared warrior library in both game editions. BT3 appearances stay in the custom roster.
+- The character preview can zoom out past its starting position. The fighter selector bounds the crop used to construct the small portrait.
+- The modern HUD uses the standard fighter portrait outside Tag Team. Compatible quick matches can retry with the standard roster if the shared fighters differ.
+- On Windows, F1 Performance includes a Stuttering Fix that disables DirectInput after restarting the game.
+
+<!-- bt4-update:en
+Restores the Dragon Homing follow-up and the previous Tag Team behavior. Updates Practice, Z Warriors, Workshop, the modern HUD and quick match. Adds a Windows Stuttering Fix in F1.
+-->
+<!-- bt4-update:es
+Restaura la acometida dragón y el comportamiento anterior de Tag Team. Actualiza Práctica, Z Warriors, Workshop, el HUD moderno y partida rápida. Añade Stuttering Fix en F1 para Windows.
+-->
+<!-- bt4-update:pt
+Restaura a perseguição do dragão e o comportamento anterior do Tag Team. Atualiza Treino, Z Warriors, Workshop, HUD moderno e partida rápida. Adiciona Stuttering Fix no F1 para Windows.
+-->
+
 # BT4decomp 0.1.40.0 R4 2.0
 
 ## Combat and Training

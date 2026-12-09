@@ -236,7 +236,6 @@ s32 Battle_Restart(void) {
     if(TagBattle_Active()){extern void BattleReplay_SetActive(s32 active);BattleReplay_SetActive(0);}
 #ifdef PORT
     BtlAiMgr_FinishAdaptive(BattleResult_GetFlags());
-    {extern void BtlMember_ResetSelfDestruct(void);BtlMember_ResetSelfDestruct();}
 #endif
     Battle_ResetWork();
     BtlScene_Reset(0);
@@ -249,8 +248,6 @@ s32 Battle_Restart(void) {
 #ifdef BT4_TAG_TEAM_EXPANDED
     TagAssist_Reset();
     TagRelay_Reset();
-    {extern void BtlAssault_Reset(void), BtlAct_ResetDirectedVanishLaunch(void);
-     BtlAssault_Reset(); BtlAct_ResetDirectedVanishLaunch();}
     TagRevive_Reset();
 #endif
     Fade_ResetAll();
@@ -548,6 +545,7 @@ void Battle_Loop(void) {
             TagCoop_NetworkSetup();
             TagJoint_TestPads();
             TagDamage_TestPads();
+            TagRelay_TestPads();
             TagRevive_TestPads();
             TagSpectator_TestPads();
             TagOffline_UpdateSplitSpectators();
@@ -556,9 +554,6 @@ void Battle_Loop(void) {
             TagAssist_ReadPads();
 #endif
         }
-#ifdef BT4_TAG_TEAM_EXPANDED
-        TagRelay_TestPads();
-#endif
         if(TagBattle_Active()){
             s32 actor;
             extern s32 BtlCharApi_GetHp(s32 actor);
@@ -574,16 +569,6 @@ void Battle_Loop(void) {
             Training_Tick();
             BtlGame_PreUpdate();
         }
-#ifdef PORT
-        if(!TagBattle_Active()&&BtlSeq_IsFighting()&&getenv("BT4_RENDER_TEST")&&getenv("BT4_HP35_BATTLE_TEST")&&!getenv("BT4_RADIAL36_DUEL")){
-            extern s32 BtlMember_NativeMaximum(void*,s32),BtlMember_GetActiveIndex(void*);
-            s32 *a=BtlMember_GetActiveGauge(BtlChar_Get(0)),*b=BtlMember_GetActiveGauge(BtlChar_Get(1));
-            s32 ma=BtlMember_NativeMaximum(BtlChar_Get(0),BtlMember_GetActiveIndex(BtlChar_Get(0)))*10;
-            s32 mb=BtlMember_NativeMaximum(BtlChar_Get(1),BtlMember_GetActiveIndex(BtlChar_Get(1)))*20;
-            fprintf(stderr,"custom35 native Single battle: a=%d/%d expected=%d/%d b=%d/%d expected=%d/%d\n",a[0],a[1],ma/2,ma,b[0],b[1],mb/10,mb);
-            exit(a[0]==ma/2&&a[1]==ma&&b[0]==mb/10&&b[1]==mb?0:8);
-        }
-#endif
         Battle_UpdateWork();
         BtlAiMgr_Update();
 #ifdef BT4_TAG_TEAM_EXPANDED

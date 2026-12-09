@@ -546,10 +546,10 @@ void BtlAiMgr_Update(void) {
 
         if (BtlCharApi_IsInputInjected(i) && s->param != NULL) {
 #ifdef BT4_TAG_TEAM_EXPANDED
-            extern s32 TagFusion_ShouldChargeForSplit(s32);
-            if(TagFusion_ShouldChargeForSplit(i)){
+            extern s32 TagFusion_CPUWaiting(s32);
+            if(TagFusion_CPUWaiting(i)){
                 extern void BtlCharApi_SetInjectedInput(s32,u32,f32,f32);
-                BtlCharApi_SetInjectedInput(s->objId,BTLAI_BTN_CHARGE,0,0);
+                BtlCharApi_SetInjectedInput(s->objId,0,0,0);
                 continue;
             }
 #endif

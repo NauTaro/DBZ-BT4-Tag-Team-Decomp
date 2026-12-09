@@ -782,14 +782,3 @@ void Ps_TextRaw(f32 x,f32 y,char *s,f32 scale,f32 width,s32 style){
     PortOnline_Raw(1);Ps_Text(x,y,s,scale,width,style);PortOnline_Raw(0);
 }
 #endif
-
-void Ps_SelectionOwner36(s32 team,s32 slot,s32 player,const char*name,f32 left,f32 right){
- char line[160],owner[24];
- if(player<0)snprintf(owner,sizeof(owner),"CPU");else snprintf(owner,sizeof(owner),"PLAYER %d",player+1);
- if(slot>=0)snprintf(line,sizeof(line),"TEAM %d | SLOT %d | %s%s%s",team+1,slot+1,owner,name&&name[0]?" | ":"",name?name:"");
- else snprintf(line,sizeof(line),"TEAM %d | CONFIRM TEAM | %s%s%s",team+1,owner,name&&name[0]?" | ":"",name?name:"");
- Ps_PageSet();Ps_Align(0);
- Ps_Rect(left+3,1,right-3,24,Ps_Rgba(4,15,26,116),Ps_Rgba(4,15,26,116));
- Ps_Rect(left+3,23,right-3,24,Ps_Rgba(255,204,70,128),Ps_Rgba(255,204,70,128));
- Ps_Text(left+8,3,line,(right-left)>300?.80f:.55f,right-left-16,3);
-}
