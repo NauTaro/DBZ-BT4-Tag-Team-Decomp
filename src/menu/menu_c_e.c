@@ -1,4 +1,9 @@
 #include "common.h"
+#ifdef PORT
+extern void Ps_SelectionOwner36(s32,s32,s32,const char*,f32,f32);
+extern s32 Port_NetSession(void);
+extern const char *Port_NetName(s32);
+#endif
 #include "menu/menu_d.h"
 #include "sys/common.h"
 #include "sys/pad.h"
@@ -16,6 +21,8 @@ extern s32 ChrGrid_Random(const void *, s32, s32, s32 (*)(s32, s32), s32 *);
 #define STGGRID_COLS 6
 #define STGGRID_ID_LOCKED 0x24
 #define STGGRID_ID_EMPTY 0x25
+static s32 sSingleHp35;
+extern s32 PortHealth35_Editor(s32,s32,s32,s32);
 static s32 sPortStagesAdded; /* this stage select shows stages from outside the disc */
 static s32 sPortSongsAdded;  /* ... and its music list songs from outside the disc */
 static s32 sPortSongNameHidden, sPortStageNameHidden;
@@ -1664,6 +1671,16 @@ static s32 CharSel_RankedPicks(s32 count) {
 #endif
 
 void CharSel_Input(s32 *running) {
+#ifdef PORT
+    {extern s32 Port_NetSession(void);
+     if(!Port_NetSession()){
+        if(sSingleHp35){if(PortHealth35_Editor(0,0,0,1))sSingleHp35=0;return;}
+        if((gCharSel->flags&CHARSEL_STAGE_PHASE)&&(gPad[0].gamePressed&PADG_SELECT)){
+            PortHealth35_Editor(0,1,1,0);sSingleHp35=1;return;
+        }
+     }}
+#endif
+
     s32 count = 0;
     s32 i;
     s32 j;
@@ -1746,6 +1763,18 @@ void CharSel_Input(s32 *running) {
                 gPad[0].gamePressed = PADG_CROSS;
             }
         }
+    }
+    if(getenv("BT4_RENDER_TEST")&&getenv("BT4_HP35_BATTLE_TEST")&&(gCharSel->flash[0].flags&MFLASH_PAD)){
+        static s32 hpBattleInputTick;
+        if(getenv("BT4_RADIAL36_DUEL")&&hpBattleInputTick==0){
+            /* Menu fixture selects Goku (End) on the real native reel; no battle
+             * identity, HP, Ki, stock, prerequisites or CPU input is changed. */
+            for(s32 j=0;j<gCharSel->masterCount[0];j++)if(gCharSel->cells[0][j].id==3){
+                gCharSel->side[0]->col=j%7;gCharSel->side[0]->row=j/7;CharSel_SetRowChips(0);
+                gCharSel->side[0]->chara=3;CharSel_RequestFace(0);break;
+            }
+        }
+        if(++hpBattleInputTick%25==0)gPad[0].gamePressed=PADG_CROSS;
     }
     /* Opt-in render regression: traverse the real training selector, then capture its map reel. */
     if (getenv("BT4_RENDER_TEST") && (getenv("BT4_MAP_SELECTOR_TEST") || getenv("BT4_COSTUME_SELECTOR_TEST"))) {
@@ -2832,6 +2861,9 @@ s32 CharSel_Run(s32 section) {
             flag[1] = gSaveData->rule[4] ^ 1;
         }
         Battle_ClearWork();
+#ifdef PORT
+        {extern void PortHp35_Mode(s32);PortHp35_Mode(mode==0?0:-1);}
+#endif
         BattleSetup_SetRule(screenMode, mode, bgm, timeLimit, announcer, stage, unk10);
         switch (gCharSel->players) {
         case 0:
