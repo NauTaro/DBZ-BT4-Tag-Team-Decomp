@@ -312,6 +312,7 @@ int Port_NetRankedSelectTimer(void) { return (sRules & RULE_RANKED_SELECT_TIMER)
 #define CAP_Z_WARRIORS 64u /* the single-costume generated roster */
 #define CAP_ZW_STOCK_RESTART 256u
 #define CAP_ZW_OWNER_ROSTER 512u
+#define CAP_ZW_FAST_TRANSFER 1024u
 #define CAP_WHEELO_THROW_FIX 32u
 static int sWheeloThrowFix;
 
@@ -319,12 +320,13 @@ static ZwSync *sZwDirect;
 static int sZwDirectWanted;
 static int sZwDirectFallback, sZwDirectStock;
 static int sZwOwnerRoster;
+static int sZwFastTransfer;
 
 int Port_NetZwOwnerRoster(void) { return sZwOwnerRoster; }
 
 static uint32_t zw_quick_offer(void) {
     if (Lobby_Active() || Port_RankedActive()) return 0;
-    return CAP_Z_WARRIORS | CAP_ZW_STOCK_RESTART | CAP_ZW_OWNER_ROSTER;
+    return CAP_Z_WARRIORS | CAP_ZW_STOCK_RESTART | CAP_ZW_OWNER_ROSTER | CAP_ZW_FAST_TRANSFER;
 }
 
 static void zw_direct_release(void) {
@@ -336,6 +338,7 @@ static void zw_direct_release(void) {
     sZwDirectWanted = 0;
     sZwDirectFallback = sZwDirectStock = 0;
     sZwOwnerRoster = 0;
+    sZwFastTransfer = 0;
 }
 #define TIMING_CONFIG_WORD (8 + NAME_LEN / 4)
 #define NET_SPEED_STANDARD 114
@@ -1919,6 +1922,7 @@ static int receive(void) {
                     sZwDirectWanted = (offer & cap & CAP_Z_WARRIORS) != 0;
                     sZwDirectFallback = (offer & cap & CAP_ZW_STOCK_RESTART) != 0;
                     sZwOwnerRoster = sZwDirectWanted && (offer & cap & CAP_ZW_OWNER_ROSTER);
+                    sZwFastTransfer = sZwDirectWanted && (offer & cap & CAP_ZW_FAST_TRANSFER);
                     sWheeloThrowFix = !Port_RankedActive() && (cap & CAP_WHEELO_THROW_FIX) != 0;
                     sAdaptive = sAdaptiveOffer && sOptRoll == -2 && sAutoDelay && (cap & CAP_ADAPTIVE_TIMING);
                     sRankedRequeueSupported = Port_RankedActive() && (cap & CAP_RANKED_REQUEUE);
@@ -1941,6 +1945,7 @@ static int receive(void) {
                 (sZwDirectWanted ? CAP_Z_WARRIORS : 0) |
                 (sZwDirectFallback ? CAP_ZW_STOCK_RESTART : 0) |
                 (sZwOwnerRoster ? CAP_ZW_OWNER_ROSTER : 0) |
+                (sZwFastTransfer ? CAP_ZW_FAST_TRANSFER : 0) |
                 (sWheeloThrowFix ? CAP_WHEELO_THROW_FIX : 0);
             net_send(ack, (TIMING_CONFIG_WORD + (ack[TIMING_CONFIG_WORD] != CAP_MARK)) * 4, &sPeer);
         } else if (type == T_HELLO_ACK && sMode == 2 && sFromLobby && n < 20) {
@@ -1976,6 +1981,7 @@ static int receive(void) {
                         sZwDirectWanted = (cap & CAP_Z_WARRIORS) && zw_quick_offer();
                         sZwDirectFallback = sZwDirectWanted && (cap & CAP_ZW_STOCK_RESTART);
                         sZwOwnerRoster = sZwDirectWanted && (cap & CAP_ZW_OWNER_ROSTER);
+                        sZwFastTransfer = sZwDirectWanted && (cap & CAP_ZW_FAST_TRANSFER);
                         sWheeloThrowFix = !Port_RankedActive() && (cap & CAP_WHEELO_THROW_FIX) != 0;
                     }
                 }
@@ -3569,19 +3575,20 @@ int Port_NetWarp(void) {
 }
 int Port_NetPrepareWarriors(void) {
     extern int Port_TagNetwork(void);
+    extern const char *PortZw_Localize(const char *);
     if (sZwDirect == NULL && sConnected && sMode != 3 && sZwDirectWanted && !sDataBad && !Port_TagNetwork()) {
         sZwDirect = sMode == 1
             ? Zws_Owner(2, 0, 1, (uint32_t)SDL_GetPerformanceCounter() | 1u, zw_direct_send, NULL)
             : Zws_Member(zw_direct_send, NULL);
+        Zws_ConfigureQuickTransfer(sZwDirect,sZwFastTransfer);
         const uint64_t began = SDL_GetTicksNS();
         unsigned shown = 0;
-        Port_UiBanner("Sharing custom characters...", 0);
+        Port_UiBanner(PortZw_Localize("Sharing custom characters..."), 0);
         while (sZwDirect && Zws_State(sZwDirect) != 1 && !sGone && !sDataBad &&
                SDL_GetTicksNS() - began < UINT64_C(125000000000)) {
             receive();
             Zws_Tick(sZwDirect, SDL_GetTicksNS());
             if (!sZwDirectStock && Zws_Progress(sZwDirect) > shown) {
-                extern const char *PortZw_Localize(const char *);
                 char status[160];
                 shown = Zws_Progress(sZwDirect);
                 snprintf(status, sizeof(status), "%s %u%%", PortZw_Localize("Sharing custom characters..."), shown);
@@ -3599,7 +3606,7 @@ int Port_NetPrepareWarriors(void) {
                     stock = Zws_StockOwner(2, 0, 1, epoch, previous, zw_direct_send, NULL);
                     sZwDirect = stock;
                     sZwDirectStock = 1;
-                    Port_UiBanner("Using the original roster...", 0);
+                    Port_UiBanner(PortZw_Localize("Using the original roster..."), 0);
                 }
             }
             Gs_HoldFrame();
@@ -3618,8 +3625,11 @@ int Port_NetPrepareWarriors(void) {
             Port_NetLeave();
             return 0;
         }
+        if (sZwDirectStock)
+            Port_UiNotice(PortZw_Localize("Custom characters could not be synchronized. This match uses the original roster."));
         if (getenv("BT4_RENDER_TEST"))
-            fprintf(stderr, "BT4 Z Warriors: direct shared roster ready\n");
+            fprintf(stderr, "BT4 Z Warriors: direct shared roster ready (fast=%d, %llu ms)\n",
+                    sZwFastTransfer, (unsigned long long)((SDL_GetTicksNS() - began) / 1000000u));
     }
     return 1;
 }

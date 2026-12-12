@@ -11,18 +11,26 @@
 #include <string.h>
 #define MAGIC 0x4E335442u
 #define CATALOG 0x3143575Au
+#define CATALOG_COMPLETE 3u
+#define CATALOG_USE_LOCAL_GUEST 4u
 #define STOCK_RESTART 0x5A575354u
 #define NS_MS 1000000ull
+enum { ZWS_FAILURE_BUILD, ZWS_FAILURE_TIMEOUT, ZWS_FAILURE_TRANSFER, ZWS_FAILURE_MISMATCH };
+static const char sharingTimeout[]="Sharing characters timed out. No match was started.";
+static const char transferFailure[]="The character transfer failed. No match was started.";
+static const char rosterMismatch[]="The reconstructed characters differ between the two games.";
 extern unsigned long long Port_ModsFingerprint(void);
 typedef struct ZwSyncLink {struct ZwSync *s;int id;ZwTransfer *t;} ZwSyncLink;
 struct ZwSync {
     ZwsSend send;void *context;
     int owner,peers,p1,p2,phase,state,exportDone,buildDone,committed,balance,stock;
+    int quick,fast;
     uint32_t epoch,replacing;uint64_t since,last,lastProgress,manifest;
     uint64_t idleTimeout,totalTimeout;
     unsigned progress;
     unsigned builtSeen, peerBuild[8];
     unsigned readyMask,commitMask;
+    unsigned failure;
     uint8_t *own,*combined;uint32_t ownSize,combinedSize;
     const uint8_t *part[2];uint32_t size[2];
     ZwSyncLink link[8];
@@ -36,7 +44,9 @@ static void drop_payload(ZwSync *s){
 static void tx(void *ctx,const uint8_t *b,int n){ZwSyncLink *l=ctx;l->s->send(l->s->context,l->id,b,n);}
 static int link_new(ZwSync *s,int id){
     Zwt_Free(s->link[id].t);s->link[id].s=s;s->link[id].id=id;
-    s->link[id].t=Zwt_New(tx,&s->link[id]);return s->link[id].t!=NULL;
+    s->link[id].t=Zwt_New(tx,&s->link[id]);
+    if(s->quick)Zwt_ConfigureQuickTransfer(s->link[id].t,s->fast);
+    return s->link[id].t!=NULL;
 }
 static void control(ZwSync *s,int peer,uint32_t type,uint32_t a,uint32_t b){
     uint8_t p[24];ZwRecipe_Put(p,MAGIC);ZwRecipe_Put(p+4,type);ZwRecipe_Put(p+8,s->epoch);
@@ -47,12 +57,15 @@ static void fail(ZwSync *s,const char *why){
     int i;
     if(s->state<0)return;
     if(why!=s->error)SDL_snprintf(s->error,sizeof(s->error),"%s",why);
+    s->failure=!strcmp(s->error,sharingTimeout)?ZWS_FAILURE_TIMEOUT:
+               !strcmp(s->error,transferFailure)?ZWS_FAILURE_TRANSFER:
+               !strcmp(s->error,rosterMismatch)?ZWS_FAILURE_MISMATCH:ZWS_FAILURE_BUILD;
     s->state=-1;
     SDL_SetAtomicInt(&s->cancelled,1);
     fprintf(stderr,"bt3: warriors net: %s\n",s->error);
     /* Lobby and session callers dispose of a failed exchange in this tick. */
-    if(s->owner)for(i=1;i<s->peers;i++)control(s,i,ZWS_ERROR,0,0);
-    else if(s->epoch)control(s,0,ZWS_ERROR,0,0);
+    if(s->owner)for(i=1;i<s->peers;i++)control(s,i,ZWS_ERROR,s->failure,0);
+    else if(s->epoch)control(s,0,ZWS_ERROR,s->failure,0);
 }
 static int job(void *ctx){
     ZwSync *s=ctx;
@@ -74,13 +87,18 @@ static void start_job(ZwSync *s,int kind){
 }
 static int catalog(ZwSync *s,const uint8_t *b,uint32_t n){
     uint32_t a,c;
-    if(n<20 || ZwRecipe_Get(b)!=CATALOG || ZwRecipe_Get(b+4)!=3 || ZwRecipe_Get(b+16)>1)return 0;
+    if(n<20 || ZwRecipe_Get(b)!=CATALOG || ZwRecipe_Get(b+16)>1)return 0;
     s->balance=(int)ZwRecipe_Get(b+16);
     a=ZwRecipe_Get(b+8);c=ZwRecipe_Get(b+12);
-    if(a>n-20 || c!=n-20-a)return 0;
+    if(a>n-20)return 0;
+    const uint32_t version=ZwRecipe_Get(b+4);
+    const uint8_t *guest=b+20+a;
+    if(version==CATALOG_USE_LOCAL_GUEST && s->fast && !s->owner && s->own && c==s->ownSize && a==n-20){
+        guest=s->own;
+    }else if(version!=CATALOG_COMPLETE || c!=n-20-a)return 0;
     if(!ZwRecipe_Read(b+20,a,NULL,NULL,s->error,sizeof(s->error)) ||
-       !ZwRecipe_Read(b+20+a,c,NULL,NULL,s->error,sizeof(s->error)))return 0;
-    s->part[0]=b+20;s->size[0]=a;s->part[1]=b+20+a;s->size[1]=c;
+       !ZwRecipe_Read(guest,c,NULL,NULL,s->error,sizeof(s->error)))return 0;
+    s->part[0]=b+20;s->size[0]=a;s->part[1]=guest;s->size[1]=c;
     return 1;
 }
 static ZwSync *make(ZwsSend send,void *ctx){
@@ -125,6 +143,12 @@ ZwSync *Zws_SpectatorOwner(uint32_t epoch,ZwsSend send,void *ctx){
     return s;
 }
 void Zws_SetBalance(ZwSync *s,int enabled){if(s && s->owner && s->phase==1)s->balance=!!enabled;}
+void Zws_ConfigureQuickTransfer(ZwSync *s,int compressed){
+    if(!s)return;
+    s->quick=1;
+    s->fast=compressed;
+    for(int i=0;i<8;i++)Zwt_ConfigureQuickTransfer(s->link[i].t,compressed);
+}
 void Zws_SetTimeouts(ZwSync *s,uint64_t idleNs,uint64_t totalNs){
     s->idleTimeout=idleNs;
     s->totalTimeout=totalNs;
@@ -171,17 +195,25 @@ void Zws_Receive(ZwSync *s,int peer,const uint8_t *b,int n,uint64_t now){
         }
         return;
     }
-    if(type==ZWS_ERROR){fail(s,"The other game could not prepare its characters.");return;}
+    if(type==ZWS_ERROR){
+        switch(ZwRecipe_Get(b+16)){
+        case ZWS_FAILURE_TIMEOUT: fail(s,sharingTimeout);break;
+        case ZWS_FAILURE_TRANSFER: fail(s,transferFailure);break;
+        case ZWS_FAILURE_MISMATCH: fail(s,rosterMismatch);break;
+        default: fail(s,"The other game could not prepare its characters.");break;
+        }
+        return;
+    }
     if(s->owner && peer>0 && peer<s->peers){
         uint64_t h=(uint64_t)ZwRecipe_Get(b+16)|(uint64_t)ZwRecipe_Get(b+20)<<32;
         if(type==ZWS_READY && phase==2 && s->buildDone){
-            if(h!=s->manifest)fail(s,"The reconstructed characters differ between the two games.");
+            if(h!=s->manifest)fail(s,rosterMismatch);
             else s->readyMask|=1u<<peer;
         }
         if(type==ZWS_COMMITTED && phase==2 && s->buildDone && (s->readyMask&(1u<<peer)))s->commitMask|=1u<<peer;
     }else if(!s->owner && peer==0 && type==ZWS_COMMIT && s->buildDone){
         uint64_t h=(uint64_t)ZwRecipe_Get(b+16)|(uint64_t)ZwRecipe_Get(b+20)<<32;
-        if(h!=s->manifest)fail(s,"The reconstructed characters differ between the two games.");
+        if(h!=s->manifest)fail(s,rosterMismatch);
         else {s->state=1;s->committed=1;control(s,0,ZWS_COMMITTED,0,0);}
     }
 }
@@ -198,7 +230,7 @@ void Zws_Tick(ZwSync *s,uint64_t now){
             s->builtSeen=built;
         }
         if(now-s->lastProgress>s->idleTimeout || now-s->since>s->totalTimeout)
-            fail(s,"Sharing characters timed out. No match was started.");
+            fail(s,sharingTimeout);
     }
     if(s->worker && SDL_GetAtomicInt(&s->done)){
         SDL_WaitThread(s->worker,NULL);s->worker=NULL;
@@ -213,7 +245,7 @@ void Zws_Tick(ZwSync *s,uint64_t now){
     }
     for(i=0;i<8;i++)if(s->link[i].t && !s->state){
         Zwt_Tick(s->link[i].t,now/NS_MS);
-        if(Zwt_Failed(s->link[i].t))fail(s,"The character transfer failed. No match was started.");
+        if(Zwt_Failed(s->link[i].t))fail(s,transferFailure);
     }
     if(s->state<0)goto controls;
     if(s->owner && s->phase==1 && s->exportDone){
@@ -234,16 +266,23 @@ void Zws_Tick(ZwSync *s,uint64_t now){
             if(s->size[0]>ZWR_MAX_BYTES-20 || s->size[1]>ZWR_MAX_BYTES-20-s->size[0]){fail(s,"The shared character library exceeds the transfer budget.");goto controls;}
             s->combinedSize=20+s->size[0]+s->size[1];s->combined=malloc(s->combinedSize);
             if(!s->combined){fail(s,"Not enough memory to share characters.");goto controls;}
-            ZwRecipe_Put(s->combined,CATALOG);ZwRecipe_Put(s->combined+4,3);ZwRecipe_Put(s->combined+16,(uint32_t)s->balance);
+            ZwRecipe_Put(s->combined,CATALOG);ZwRecipe_Put(s->combined+4,CATALOG_COMPLETE);ZwRecipe_Put(s->combined+16,(uint32_t)s->balance);
             ZwRecipe_Put(s->combined+8,s->size[0]);ZwRecipe_Put(s->combined+12,s->size[1]);
             memcpy(s->combined+20,s->part[0],s->size[0]);memcpy(s->combined+20+s->size[0],s->part[1],s->size[1]);
+            if(!catalog(s,s->combined,s->combinedSize)){fail(s,"Invalid shared character catalog.");goto controls;}
+            uint32_t sendSize=s->combinedSize;
+            /* Only the Quick Match guest already has the second bundle. */
+            if(s->fast && !s->stock && s->peers==2 && s->p1==0 && s->p2==1){
+                ZwRecipe_Put(s->combined+4,CATALOG_USE_LOCAL_GUEST);
+                sendSize=20+s->size[0];
+            }
             s->phase=2;s->last=0;
             for(i=1;i<s->peers;i++){
                 if(!link_new(s,i)){fail(s,"Not enough memory to share characters.");break;}
                 control(s,i,ZWS_BEGIN,s->replacing,s->stock?STOCK_RESTART:0);
-                if(!Zwt_StartBorrowed(s->link[i].t,s->combined,s->combinedSize,(uint64_t)s->epoch+0x100000000ull,now/NS_MS))fail(s,"Could not send character recipes.");
+                if(!Zwt_StartBorrowed(s->link[i].t,s->combined,sendSize,(uint64_t)s->epoch+0x100000000ull,now/NS_MS))fail(s,"Could not send character recipes.");
             }
-            if(s->state>=0){if(!catalog(s,s->combined,s->combinedSize))fail(s,"Invalid shared character catalog.");else start_job(s,2);}
+            if(s->state>=0)start_job(s,2);
         }
     }else if(!s->owner && s->phase==2 && !s->worker && !s->buildDone){
         uint32_t n;const uint8_t *b=Zwt_Incoming(s->link[0].t,&n);
@@ -252,7 +291,7 @@ void Zws_Tick(ZwSync *s,uint64_t now){
     if(s->owner && s->phase==2 && s->buildDone && s->commitMask==((1u<<s->peers)-1))s->state=1;
     if(s->state==1)drop_payload(s); /* only the small idempotent commit handshake remains */
 controls:
-    if(now-s->last>=200*NS_MS){
+    if(now-s->last>=(s->quick?75:200)*NS_MS){
         s->last=now;
         if(!s->state && s->phase==2 && s->builtSeen){
             if(s->owner){
@@ -260,8 +299,8 @@ controls:
             }else control(s,0,ZWS_BUILD_PROGRESS,s->builtSeen,0);
         }
         if(s->state<0){
-            if(s->owner)for(i=1;i<s->peers;i++)control(s,i,ZWS_ERROR,0,0);
-            else if(s->epoch)control(s,0,ZWS_ERROR,0,0);
+            if(s->owner)for(i=1;i<s->peers;i++)control(s,i,ZWS_ERROR,s->failure,0);
+            else if(s->epoch)control(s,0,ZWS_ERROR,s->failure,0);
         }else if(s->owner){
             for(i=1;i<s->peers;i++){
                 control(s,i,ZWS_BEGIN,s->stock?s->replacing:(uint32_t)(s->phase==1 && (i==s->p1 || i==s->p2)),s->stock?STOCK_RESTART:0);

@@ -1,5 +1,24 @@
 # BT4decomp 0.1.40.0 R4 5.0
 
+## Quick Match
+
+- Z Warriors synchronize faster when both players update. The game compresses the recipes and reuses the guest's local recipes instead of sending them back.
+- Quick Match remains compatible with players on the previous version. If synchronization fails and the match uses the original roster, the game now tells both players.
+
+<!-- bt4-update:en
+Quick Match shares Z Warriors faster when both players update. The game now tells you if it needs to use the original roster.
+-->
+
+<!-- bt4-update:es
+Partida rápida comparte los Z Warriors más rápido cuando ambos jugadores actualizan. El juego ahora avisa si necesita usar el plantel original.
+-->
+
+<!-- bt4-update:pt
+A Partida Rápida compartilha os Z Warriors mais rápido quando os dois jogadores atualizam. O jogo agora avisa se precisar usar o elenco original.
+-->
+
+# BT4decomp 0.1.40.0 R4 4.0
+
 ## Z Warriors and HUD
 
 - Z Warriors keep their clean textures after super blasts and rush attacks, including at low health.

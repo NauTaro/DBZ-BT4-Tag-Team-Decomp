@@ -1458,6 +1458,8 @@ Not enough memory to share characters.	No hay memoria suficiente para compartir 
 Only symbolic fighter references are accepted.	Sólo se admiten referencias de luchadores de la biblioteca.	Só são aceitas referências a lutadores da biblioteca.
 Sharing characters timed out. No match was started.	Se agotó el tiempo para compartir personajes. La partida no comenzó.	O tempo para compartilhar personagens se esgotou. A partida não começou.
 Sharing custom characters...	Compartiendo personajes creados...	Compartilhando personagens criados...
+Using the original roster...	Cargando el plantel original...	Carregando o elenco original...
+Custom characters could not be synchronized. This match uses the original roster.	No se pudieron sincronizar los personajes creados. Esta partida usa el plantel original.	Não foi possível sincronizar os personagens criados. Esta partida usa o elenco original.
 OUTFIT	VESTIMENTA	TRAJE
 LAYER NAME	NOMBRE DE LA CAPA	NOME DA CAMADA
 Rename layer	Renombrar capa	Renomear camada

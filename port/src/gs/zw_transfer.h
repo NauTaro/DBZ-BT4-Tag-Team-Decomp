@@ -8,6 +8,7 @@ typedef void (*ZwtSend)(void *context,const uint8_t *bytes,int size);
 typedef struct ZwTransfer ZwTransfer;
 /* All transfer timestamps are monotonic milliseconds. */
 ZwTransfer *Zwt_New(ZwtSend send,void *context);
+void Zwt_ConfigureQuickTransfer(ZwTransfer *t,int compressed);
 void Zwt_Free(ZwTransfer *t);
 /* A transfer owns a copy, so the caller can discard its export buffer. */
 int Zwt_Start(ZwTransfer *t,const uint8_t *bytes,uint32_t size,uint64_t nonce,uint64_t now);
