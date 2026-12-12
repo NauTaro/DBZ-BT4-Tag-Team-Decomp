@@ -1219,12 +1219,13 @@ static GsTex texture_get(int ctx, int menuHd) {
     uint64_t t0 = gGs.tex0[ctx] & 0x1FFFFFFFFFFFFFFFull, texa = gGs.texa;
     uint32_t tbp = t0 & 0x3FFF, tbw = (t0 >> 14) & 0x3F, psm = (t0 >> 20) & 0x3F, tw = 1u << ((t0 >> 26) & 15), th = 1u << ((t0 >> 30) & 15);
     uint32_t cbp = (t0 >> 37) & 0x3FFF, cpsm = (t0 >> 51) & 15;
-    uint32_t bits = (uint32_t)Gs_PsmBits(psm), gen = 0, pages, i, x, y, *px;
+    uint32_t bits = (uint32_t)Gs_PsmBits(psm), gen = 0, firstPage, lastPage, i, x, y, *px;
     Tex *t;
     uint64_t tex_t0;
     TexPackImage pack;
     uint32_t packMaxAlpha = 255, rw = tw, rh = th;
     int replaced = 0, menuText = 0, sharedText = 0, battleText = 0, hdPending = 0, packWait = -1;
+    const int usePack = !(sPresentationObject & PORT_OBJECT_WARRIOR) && sTexPackOn && TexPack_Count() != 0;
     /* Language labels are composed before a generic HD pack's menu artwork.
      * A pack must not replace Portuguese lettering with its English bitmap. */
     int localizedMenu = gPortMenuMode && getenv("BT4_PTBR_ROOT") != NULL && bits <= 8;
@@ -1239,10 +1240,10 @@ static GsTex texture_get(int ctx, int menuHd) {
     if (th > 1024) { th = 1024; }
     rw = tw; rh = th;
     menuHd = (menuHd || Port_GameProfileMenuActive()) && sMenuHD >= 2 && tw >= 16 && th >= 16;
-    pages = ((tbw ? tbw : 1) * 64 * th * (bits == 24 ? 32 : bits) / 8 + 8191) / 8192;
+    Gs_TexturePages(tbp, tbw, psm, 0, 0, tw, th, &firstPage, &lastPage);
     /* `gen` identifies the CONTENT: a hash over the pages the texture and its palette occupy */
-    for (i = 0; i <= pages; i++) {
-        gen = (gen ^ Gs_PageHash(tbp / 32 + i)) * 16777619u + i;
+    for (i = firstPage; i <= lastPage; i++) {
+        gen = (gen ^ Gs_PageHash(i)) * 16777619u + (i - firstPage);
     }
     if (bits <= 8) {
         gen = (gen ^ clut_hash(cbp, cpsm, bits == 8 ? 256 : 16)) * 16777619u;
@@ -1256,7 +1257,7 @@ static GsTex texture_get(int ctx, int menuHd) {
     gen ^= bits <= 8 ? MenuLabels_ArtKey() : 0; /* the chosen language's menu art ready: decoded again */
     int toonSharp = sToonWanted ? Mods_Look()->shading : 0; /* (a fighter's shading ramp, redrawn: its own copy) */
     if (toonSharp > 0) { gen ^= 0x70017000u + (uint32_t)toonSharp * 0x9E3779B1u; }
-    if (sTexPackOn && TexPack_Count() != 0) {
+    if (usePack) {
         gen ^= 0x5BD1E995u; /* with the pack and without it are different textures: switching it takes effect at once */
     }
     if (menuHd) {
@@ -1316,7 +1317,7 @@ static GsTex texture_get(int ctx, int menuHd) {
     tex_t0 = gpu_now();
     selectedFont = MenuText_WantsTexture((int)tw, (int)th, bits <= 8, (int)tbp, (int)cbp);
     /* a texture pack's replacement for this texture, if there is one (gs_texpack.c) */
-    if (sTexPackOn && TexPack_Count() != 0) {
+    if (usePack) {
         int id = TexPack_Lookup(tbp, tbw, psm, tw, th, (uint32_t)((t0 >> 34) & 1), cbp, cpsm, &packMaxAlpha);
         int got = id >= 0 ? TexPack_Get(id, &pack) : -1;
         if (got > 0 && sBackend->texSlotsLeft() >= pack.levels && pack_budget_take(&pack)) {

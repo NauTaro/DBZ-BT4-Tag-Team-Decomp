@@ -2038,6 +2038,23 @@ void BtlSkill_UpdateTimers(BtlActIChr *chr) {
     }
 }
 
+#ifdef PORT
+s32 BtlChar_WarriorKaioken(s32 objId) {
+    extern BtlActIChr *BtlChar_FindByObjId(s32);
+    extern s32 BtlSuper_GetId(BtlActIChr *, s32);
+    extern s32 BtlCharApi_IsInTechnique(s32);
+    extern s32 PortWarrior_IsBound(const void *);
+    BtlActIChr *chr = BtlChar_FindByObjId(objId);
+    if (chr == NULL || !PortWarrior_IsBound(BtlChar_GetObj(chr))) return 0;
+    if (BtlChar_TestFlag(chr, 0x98)) return 1;
+    if (!BtlCharApi_IsInTechnique(objId)) return 0;
+    const s32 slot = BtlAct_GetCurrentClass(chr);
+    if (slot < 2 || slot > 4) return 0;
+    const s32 id = BtlSuper_GetId(chr, slot);
+    return id == 351 || id == 462 || id == 634; /* Kaioken Attack, x20 Kamehameha, x10 Attack */
+}
+#endif
+
 /*
  * 0xFD / 0xFE: skill of slot 0 / 1, the plain kind: plays the skill animation and applies the skill at the start
  * (or at the end with attribute 0x80), then returns to action 0xB.

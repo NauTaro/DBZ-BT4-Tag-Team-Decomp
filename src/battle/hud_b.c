@@ -1062,8 +1062,18 @@ void HudGauge_DrawSprites(HudBGroup *node) {
 
     for (i = 0; i < node->sprCount; i++) {
 #ifdef PORT
-        if (node->sprList[i] == &gHudGauge->spr[0]) {
-            HudGauge_DrawWideFrame(node->sprList[i], 0);
+        HudBSprite *spr = node->sprList[i];
+        if (spr == &gHudGauge->spr[0]) {
+            HudGauge_DrawWideFrame(spr, 0);
+            continue;
+        }
+        if (spr == &gHudGauge->spr[39] || spr == &gHudGauge->spr[40] ||
+            spr == &gHudGauge->spr[41] || spr == &gHudGauge->spr[42]) {
+            /* The top edge of this atlas region includes the white separator. */
+            HudBSprite frame = *spr;
+            frame.pos[2] += 5;
+            frame.uv[2] += 8;
+            HudSprite_Draw(&frame, gHudGauge->res, 0);
             continue;
         }
 #endif

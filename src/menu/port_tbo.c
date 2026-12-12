@@ -4535,6 +4535,7 @@ static s32 Tb_LobbyNews(void) {
     PortLobbyView *v = &sTbLv;
     s32 back = sTb->ended != Port_NetSessionsEnded();
 
+    if (v->tourContinuing) return 1;
     if (back) {
         extern int Port_NetTakeTournamentExit(void);
         sTb->ended = Port_NetSessionsEnded();

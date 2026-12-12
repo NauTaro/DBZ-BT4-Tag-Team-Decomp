@@ -93,7 +93,7 @@ extern s32 Port_WarriorCount(void);
 extern void Port_WarriorGet(s32 i, PortWarrior *out);
 extern void Port_WarriorInit(PortWarrior *out);
 extern void Port_WarriorError(s32 i, char *out, s32 size);
-extern s32 Port_WarriorSave(s32 i, PortWarrior *in); /* i -1: a new one; returns index, -1 write error, -2 full, -3 not indexed */
+extern s32 Port_WarriorSave(s32 i, const PortWarrior *in); /* i -1: a new one; returns index, -1 write error, -2 full, -3 not indexed */
 extern s32 Port_WarriorPreview(PortWarrior *in); /* the warrior being edited made for the preview: its mod, -1 none */
 /* The next Port_WarriorSave also writes costumes 2..4 of cos[4] (the bits of mask: 1 << k), and takes away the others */
 extern void Port_WarriorCostumesNext(PortWarrior *cos, s32 mask);

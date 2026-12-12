@@ -83,6 +83,10 @@ static s32 requestChara(s32 player, s32 chara, s32 costume, s32 variant, s32 ani
     BtlChangeReq *req = BtlChange_Alloc();
 
     if (req != NULL) {
+#ifdef PORT
+        extern int Port_ZwIsCostume(int);
+        if (Port_ZwIsCostume(costume)) variant = 0;
+#endif
         req->player = player;
         req->chara = chara;
         req->costume = costume;

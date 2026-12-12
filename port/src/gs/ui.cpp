@@ -93,6 +93,7 @@ int Port_NetActive(void);
 int Port_NetMe(void);                          // gs/net.c: this copy's side, 0 or 1
 void *BtlChar_FindByObjId(int objId);          // the game: the fighter of a side, NULL outside a fight
 void Port_NetHudLatency(int *out);
+int Port_NetTournamentSeries(int *left, int *right);
 int Port_NetStats(int *out);                   // gs/net.c: the meter's numbers of an online match
 void Port_NetAutomaticOptions(void);
 int Port_NetTimingStats(int *out);
@@ -4003,6 +4004,9 @@ static bool frame_build(void) {
     static FpState lastFightHud={};
     if(PortPanels_Read(&fightHud))lastFightHud=fightHud;
     const bool onlineHudVisible=!gPortMenuMode&&lastFightHud.gauges;
+    int tournamentLeft = 0, tournamentRight = 0;
+    const int tournamentTarget = onlineHudVisible && !PortHud_Hidden() && gUiPresentW > 0 && gUiPresentH > 0
+        ? Port_NetTournamentSeries(&tournamentLeft, &tournamentRight) : 0;
     const bool combatPreview=getenv("BT4_RENDER_TEST")&&getenv("BT4_PROFILE_COMBAT_PREVIEW");
     Bt4DiosHud replayHud={};
     const bool replayCards=Port_DiosViewerReadHud(&replayHud)!=0;
@@ -4074,7 +4078,7 @@ static bool frame_build(void) {
     sBuilt = false;
     UiA11y_Frame(sReady && sOpen && !sQuit, !sQuit);
     const bool profileFlagAudit=getenv("BT4_RENDER_TEST") && getenv("BT4_PROFILE_FLAG_AUDIT");
-    if (!sReady || (!profileFlagAudit && !sOpen && !sQuit && !sUpdPromptOpen && !sUpdPromptQueued && !notice && !overlay && !meter && !names && !showTagCard && !showTagEncounter && !showRankedToast && !bars && !chat && !banner && !ballNoticeOn && !saving && !tagMenu && !voice && !watched && !updateAvailable && !mods && !rankedPreview && !profileHeaderOn && !emoteWheel)) {
+    if (!sReady || (!profileFlagAudit && !sOpen && !sQuit && !sUpdPromptOpen && !sUpdPromptQueued && !notice && !overlay && !meter && !names && !showTagCard && !showTagEncounter && !showRankedToast && !bars && !chat && !banner && !ballNoticeOn && !saving && !tagMenu && !voice && !watched && !updateAvailable && !mods && !rankedPreview && !profileHeaderOn && !emoteWheel && !tournamentTarget)) {
         return false;
     }
     if (sPadHold && sCapKind != 2) { // a binding was taken: the controller works the window again once nothing is held
@@ -4134,6 +4138,19 @@ static bool frame_build(void) {
     }
     if (profileHeaderOn) profile_header_draw(profileHeader);
     if(mods)ModsUi_Draw(); // The player's Hide HUD choice also hides script overlays.
+    if (tournamentTarget) {
+        const bool swapped = Port_HudSwap() != 0;
+        char score[32];
+        SDL_snprintf(score, sizeof(score), "FT%d   %d - %d", tournamentTarget,
+                     swapped ? tournamentRight : tournamentLeft, swapped ? tournamentLeft : tournamentRight);
+        ImDrawList *draw = ImGui::GetBackgroundDrawList();
+        const ImVec2 size = ImGui::CalcTextSize(score);
+        const float x = gUiPresentX + (gUiPresentW - size.x) * 0.5f;
+        const float y = gUiPresentY + gUiPresentH * 0.12f;
+        draw->AddRectFilled(ImVec2(x - 10.f, y - 4.f), ImVec2(x + size.x + 10.f, y + size.y + 4.f),
+                            IM_COL32(5, 23, 39, 220), 5.f);
+        draw->AddText(ImVec2(x, y), IM_COL32_WHITE, score);
+    }
     if (sOpen) {
         if (hudPlacementOpen) {
             hud_placement_editor();

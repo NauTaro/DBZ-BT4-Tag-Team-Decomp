@@ -84,6 +84,7 @@ static uint32_t sEchoTs, sEchoAtMs;     /* the other side's last send time and w
 static int sPingMs = -1;
 /* Packed in player order so the render thread reads a consistent pair. */
 static SDL_AtomicInt sHudLatency;
+static SDL_AtomicInt sTournamentSeries;
 static unsigned sHudLatencySent;
 static unsigned sHudLatencyHeard;
 static unsigned sHudLatencySequence;
@@ -310,16 +311,20 @@ int Port_NetSideOptions(int *camera, int *shake) {
 int Port_NetRankedSelectTimer(void) { return (sRules & RULE_RANKED_SELECT_TIMER) != 0; }
 #define CAP_Z_WARRIORS 64u /* the single-costume generated roster */
 #define CAP_ZW_STOCK_RESTART 256u
+#define CAP_ZW_OWNER_ROSTER 512u
 #define CAP_WHEELO_THROW_FIX 32u
 static int sWheeloThrowFix;
 
 static ZwSync *sZwDirect;
 static int sZwDirectWanted;
 static int sZwDirectFallback, sZwDirectStock;
+static int sZwOwnerRoster;
+
+int Port_NetZwOwnerRoster(void) { return sZwOwnerRoster; }
 
 static uint32_t zw_quick_offer(void) {
     if (Lobby_Active() || Port_RankedActive()) return 0;
-    return CAP_Z_WARRIORS | CAP_ZW_STOCK_RESTART;
+    return CAP_Z_WARRIORS | CAP_ZW_STOCK_RESTART | CAP_ZW_OWNER_ROSTER;
 }
 
 static void zw_direct_release(void) {
@@ -330,6 +335,7 @@ static void zw_direct_release(void) {
     }
     sZwDirectWanted = 0;
     sZwDirectFallback = sZwDirectStock = 0;
+    sZwOwnerRoster = 0;
 }
 #define TIMING_CONFIG_WORD (8 + NAME_LEN / 4)
 #define NET_SPEED_STANDARD 114
@@ -1912,6 +1918,7 @@ static int receive(void) {
                     const uint32_t offer = zw_quick_offer();
                     sZwDirectWanted = (offer & cap & CAP_Z_WARRIORS) != 0;
                     sZwDirectFallback = (offer & cap & CAP_ZW_STOCK_RESTART) != 0;
+                    sZwOwnerRoster = sZwDirectWanted && (offer & cap & CAP_ZW_OWNER_ROSTER);
                     sWheeloThrowFix = !Port_RankedActive() && (cap & CAP_WHEELO_THROW_FIX) != 0;
                     sAdaptive = sAdaptiveOffer && sOptRoll == -2 && sAutoDelay && (cap & CAP_ADAPTIVE_TIMING);
                     sRankedRequeueSupported = Port_RankedActive() && (cap & CAP_RANKED_REQUEUE);
@@ -1933,6 +1940,7 @@ static int receive(void) {
                 (sRankedRequeueSupported ? CAP_RANKED_REQUEUE : 0) |
                 (sZwDirectWanted ? CAP_Z_WARRIORS : 0) |
                 (sZwDirectFallback ? CAP_ZW_STOCK_RESTART : 0) |
+                (sZwOwnerRoster ? CAP_ZW_OWNER_ROSTER : 0) |
                 (sWheeloThrowFix ? CAP_WHEELO_THROW_FIX : 0);
             net_send(ack, (TIMING_CONFIG_WORD + (ack[TIMING_CONFIG_WORD] != CAP_MARK)) * 4, &sPeer);
         } else if (type == T_HELLO_ACK && sMode == 2 && sFromLobby && n < 20) {
@@ -1967,6 +1975,7 @@ static int receive(void) {
                         sRankedRequeueSupported = Port_RankedActive() && (cap & CAP_RANKED_REQUEUE);
                         sZwDirectWanted = (cap & CAP_Z_WARRIORS) && zw_quick_offer();
                         sZwDirectFallback = sZwDirectWanted && (cap & CAP_ZW_STOCK_RESTART);
+                        sZwOwnerRoster = sZwDirectWanted && (cap & CAP_ZW_OWNER_ROSTER);
                         sWheeloThrowFix = !Port_RankedActive() && (cap & CAP_WHEELO_THROW_FIX) != 0;
                     }
                 }
@@ -3527,6 +3536,7 @@ void Port_NetSessionEnd(void) {
     int wasLobby = Lobby_Active();
     int keepLobby;
 
+    SDL_SetAtomicInt(&sTournamentSeries, 0);
     sSessionsEnded++;
     zw_direct_release();
     sRivalRegion[0] = '\0';
@@ -3564,11 +3574,19 @@ int Port_NetPrepareWarriors(void) {
             ? Zws_Owner(2, 0, 1, (uint32_t)SDL_GetPerformanceCounter() | 1u, zw_direct_send, NULL)
             : Zws_Member(zw_direct_send, NULL);
         const uint64_t began = SDL_GetTicksNS();
+        unsigned shown = 0;
         Port_UiBanner("Sharing custom characters...", 0);
         while (sZwDirect && Zws_State(sZwDirect) != 1 && !sGone && !sDataBad &&
                SDL_GetTicksNS() - began < UINT64_C(125000000000)) {
             receive();
             Zws_Tick(sZwDirect, SDL_GetTicksNS());
+            if (!sZwDirectStock && Zws_Progress(sZwDirect) > shown) {
+                extern const char *PortZw_Localize(const char *);
+                char status[160];
+                shown = Zws_Progress(sZwDirect);
+                snprintf(status, sizeof(status), "%s %u%%", PortZw_Localize("Sharing custom characters..."), shown);
+                Port_UiBanner(status, 0);
+            }
             if (Zws_State(sZwDirect) < 0) {
                 if (!sZwDirectFallback || sZwDirectStock) break;
                 if (sMode == 1) {
@@ -4645,13 +4663,14 @@ uint32_t NetIo_Rules(int type, int dp, int time, int speed) {
 }
 
 void NetIo_Go(int role, const struct sockaddr_in *target, const struct sockaddr_in *alt, const struct sockaddr_in *knock,
-              const struct sockaddr_in *knock2, uint32_t rules, int rollback, int delay) {
+              const struct sockaddr_in *knock2, uint32_t rules, int rollback, int delay, unsigned int series) {
     char text[64] = "";
     struct sockaddr_in local;
     socklen_t len = sizeof(local);
     if (sSock < 0) {
         return;
     }
+    SDL_SetAtomicInt(&sTournamentSeries, rules & LOBBY_TOURNAMENT_MATCH ? (int)(series & 63) : 0);
     if (role == 1) {
         Port_NetOptions(rollback, delay); /* (the lobby's choices: the host's are the match's) */
         sRules = rules;
@@ -4708,4 +4727,16 @@ int Port_NetLobbyOwnerSide(void) {
 
 int Port_NetTournamentResult(void) {
     return Port_NetLobbyOwnerSide() >= 0 && (sRules & LOBBY_TOURNAMENT_RESULT) != 0;
+}
+
+int Port_NetTournamentMatch(void) {
+    return Port_NetLobbyOwnerSide() >= 0 && (sRules & LOBBY_TOURNAMENT_MATCH) != 0;
+}
+
+int Port_NetTournamentSeries(int *left, int *right) {
+    const unsigned score = (unsigned)SDL_GetAtomicInt(&sTournamentSeries);
+    const int target = score >> 4;
+    *left = score & 3;
+    *right = (score >> 2) & 3;
+    return target >= 2 && *left < target && *right < target ? target : 0;
 }

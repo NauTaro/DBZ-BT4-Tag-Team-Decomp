@@ -629,7 +629,10 @@ void EftAura_SetType(EftAuraWork *aura, s32 objId, s32 type, s32 paramFlags) {
     if (paramFlags & PORT_AF_AURA) {
         PortAura_TintBlue(aura);
     }
-    if (objId >= 0 && objId < 2 && Port_SkinAuraOf(objId) > 0) { /* (a warrior's own colour) */
+    extern s32 BtlChar_WarriorKaioken(s32 objId);
+    if (BtlChar_WarriorKaioken(objId)) {
+        PortAura_Tint(aura, 0x2020FF);
+    } else if (objId >= 0 && objId < 2 && Port_SkinAuraOf(objId) > 0) { /* (a warrior's own colour) */
         PortAura_Tint(aura, Port_SkinAuraOf(objId) & 0xFFFFFF);
     }
 #endif

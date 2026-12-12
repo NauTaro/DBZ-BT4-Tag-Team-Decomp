@@ -635,6 +635,12 @@ s32 BtlFx_UpdateAura(FxChr *chr) {
     if (BtlChar_TestFxBit(chr, 0x13)) {
         level = 1.0f;
     }
+#ifdef PORT
+    {
+        extern s32 BtlChar_WarriorKaioken(s32 objId);
+        if (BtlChar_WarriorKaioken(chr->objId)) level = 1.0f;
+    }
+#endif
     if (BtlChar_TestFxBit(chr, 0x14)) {
         level = 0.0f;
         EftAura_Command(chr->objId, 7);

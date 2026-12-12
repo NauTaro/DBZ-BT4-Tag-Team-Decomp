@@ -1507,6 +1507,10 @@ void BtlMember_Init(BattleMember *m, s32 chara, s32 costume, s32 variant, s32 cp
        belongs in setup, before startForm/model loading, not only in the
        live gauge after the intact model has already been loaded. */
     if ((u32)m->ability[3] & (1u << (0x7B - 96))) variant = 1;
+    {
+        extern int Port_ZwIsCostume(int);
+        if (Port_ZwIsCostume(costume)) variant = 0;
+    }
 #endif
     m->variant = variant;
     m->cpuLevel = cpuLevel;

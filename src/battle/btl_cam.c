@@ -601,11 +601,9 @@ static void BtlCam_PortMods(BtlCamView *view,s32 side,s32 objId) {
         Port_NaturalFightCamera(objId,(s32)(u32)&view->pos,(s32)(u32)&view->rot);
         Port_ModsCamera(side, objId, (s32)(u32)&view->pos, (s32)(u32)&view->rot, (Battle_GetWork()->flags & BATTLE_FLAG_PAUSE)!=0);
         sPortZoomView[view->index & 1] = Port_ModsCamZoom(side); /* (the zoom, the stage: what they also asked) */
+        BtlCam_SmoothOnline(view, objId);
         if (Port_ModsCamCollide(side)) {
-            BtlCam_SmoothOnline(view, objId);
             BtlCam_PortCollide(view, objId);
-        } else {
-            sOnlineCamera[k].valid = 0;
         }
         sPortCameraPose[k].valid = 1;
         sPortCameraPose[k].blank = gPortLiveBlanks;
@@ -1165,6 +1163,9 @@ s32 BtlCam_UpdateOverride(void) {
             BtlCam_SelectView(idx);
             ret = 1;
             BtlCam_SetLayout(0, 1);
+            /* A view switch still needs its matrices when it was full-size
+               already. Rollback can leave the other side's matrices loaded. */
+            BtlCam_ApplyView(1);
         }
     }
     if (DemoCam_IsActive() != 0) {

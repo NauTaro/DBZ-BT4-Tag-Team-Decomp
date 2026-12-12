@@ -18,6 +18,7 @@
 #include "imgui_internal.h"
 #include "fight_panels.h"
 #include "bt4_eye_anchors.h"
+extern "C" uint8_t *Port_BankLoad(const char *path, long *size);
 
 extern "C" int Port_HudSwap(void);                         // gs/net.c: the HUD's sides are swapped on this copy
 SDL_GPUTexture *Ui_Texture(uint8_t *pix, uint32_t w, uint32_t h); // ui.cpp (takes pix)
@@ -149,19 +150,25 @@ static int csm1(int i) {
 // The portrait file at path as RGBA (256 x 512 x 4 bytes, the PS2's alpha doubled). 1 = read.
 static int portrait_rgba(const char *path, uint8_t *rgba, uint32_t *signature = NULL) {
     FILE *fp = fopen(path, "rb");
-    if (fp == NULL) {
-        return 0;
-    }
-    fseek(fp, 0, SEEK_END);
-    long len = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-    uint8_t *pk = len > 0 ? (uint8_t *)malloc((size_t)len) : NULL;
-    if (pk == NULL || fread(pk, 1, (size_t)len, fp) != (size_t)len) {
-        free(pk);
+    long len = 0;
+    uint8_t *pk;
+    if (fp != NULL) {
+        fseek(fp, 0, SEEK_END);
+        len = ftell(fp);
+        fseek(fp, 0, SEEK_SET);
+        pk = len > 0 ? (uint8_t *)malloc((size_t)len) : NULL;
+        if (pk != NULL && fread(pk, 1, (size_t)len, fp) != (size_t)len) {
+            free(pk);
+            pk = NULL;
+        }
         fclose(fp);
+    } else {
+        pk = Port_BankLoad(path, &len);
+    }
+    if (pk == NULL || len <= 0) {
+        free(pk);
         return 0;
     }
-    fclose(fp);
     if(signature)*signature=SDL_crc32(0,pk,(size_t)len);
     uint32_t size = 0, f[2];
     uint8_t *raw = bpe_decode(pk, len, &size);

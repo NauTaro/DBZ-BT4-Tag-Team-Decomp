@@ -276,7 +276,7 @@ s32 Battle_Init(void) {
 #ifdef PORT
     if (getenv("BT4_RENDER_TEST") && getenv("BT4_ZW_TEST_FIGHT")) {
         extern s32 BattleSide_GetStartCostume(s32 side);
-        if (BattleSide_GetStartCostume(0) >= 8) {
+        if (BattleSide_GetStartCostume(0) >= 8 || BattleSide_GetStartCostume(1) >= 8) {
             puts("BT4 Z Warriors: custom fighter battle initialized");
             fflush(stdout);
         }
@@ -322,6 +322,7 @@ s32 Battle_Update(void) {
     s32 singleView;
     extern void Heap_TagCheck(s32 phase);
     Heap_TagCheck(0);
+
 
     BtlChars_UpdateInput();
 #ifdef BT4_TAG_TEAM_EXPANDED

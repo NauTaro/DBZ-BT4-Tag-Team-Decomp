@@ -790,11 +790,29 @@ static void transfer_begin(void) {
 
 static uint64_t now_ns(void); /* (below) */
 
+/* The GS advances by swizzled tiles, even for a narrow upload. A tile
+   beginning at a non-aligned TBP can reach the following physical page. */
+void Gs_TexturePages(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y,
+                     uint32_t w, uint32_t h, uint32_t *first, uint32_t *last) {
+    uint32_t tileW = 64, tileH = 32;
+    if (!bw) bw = 1;
+    if (psm == 0x13 || psm == 0x14) {
+        tileW = 128;
+        tileH = psm == 0x14 ? 128 : 64;
+        bw >>= 1;
+    } else if ((psm & 0x0Fu) == 2 || (psm & 0x0Fu) == 0x0A) {
+        tileH = 64;
+    }
+    *first = bp / 32 + y / tileH * bw + x / tileW;
+    *last = (bp + 31) / 32 + (y + h - 1) / tileH * bw + (x + w - 1) / tileW;
+    if (*last - *first >= 512) *last = *first + 511;
+}
+
 static void transfer_data(const uint8_t *p, uint32_t bytes) {
     uint32_t dbp = (gs.bitbltbuf >> 32) & 0x3FFF, dbw = (gs.bitbltbuf >> 48) & 0x3F, dpsm = (gs.bitbltbuf >> 56) & 0x3F;
     uint32_t bits, total, i;
 
-    if (!gs.transfer || gs.tw == 0) {
+    if (!gs.transfer || gs.tw == 0 || gs.th == 0) {
         return;
     }
     /* A picture uploaded straight into a display buffer (the movies: page 0, 512 wide, the second buffer 448 lines
@@ -867,8 +885,8 @@ static void transfer_data(const uint8_t *p, uint32_t bytes) {
     }
     /* which pages changed: every page the rectangle can touch (pages are 8 KB = 32 blocks) */
     {
-        uint32_t rowbytes = (dbw ? dbw : 1) * 64 * bits / 8, first = dbp / 32 + (gs.ty * rowbytes) / 8192;
-        uint32_t last = dbp / 32 + ((gs.ty + gs.th) * rowbytes + 8191) / 8192;
+        uint32_t first, last;
+        Gs_TexturePages(dbp, dbw, dpsm, gs.tx, gs.ty, gs.tw, gs.th, &first, &last);
         for (i = first; i <= last; i++) {
             gGsPageGen[i & 511]++;
         }
@@ -1192,6 +1210,7 @@ static void run_chain(uint32_t tadr, int tte);
 static void run_frozen(void);
 void Port_GsGifChannel(uint32_t addr, uint32_t qwc, int chain);
 static void walk_chain(uint32_t tadr, int tte, void (*block)(const uint32_t *tag, const uint32_t *data, uint32_t qwc, int tte));
+extern int Port_DmaReadable(uint32_t addr, uint32_t bytes);
 static void freeze_block(const uint32_t *tag, const uint32_t *data, uint32_t qwc, int tte);
 static size_t sFrozenUsed; /* (the copy of a frame's list for the render thread: freeze_block) */
 
@@ -1206,6 +1225,7 @@ static void race_walk(uint32_t tadr, int which) {
     int guard;
 
     for (guard = 0; guard < 8192; guard++) {
+        if (!Port_DmaReadable(tadr, 16)) break;
         const uint32_t *tag = (const uint32_t *)Port_Ptr(tadr), *data;
         uint32_t qwc = tag[0] & 0xFFFF, id = (tag[0] >> 28) & 7, addr = tag[1], i;
         uint64_t h = 1469598103934665603ull;
@@ -1220,6 +1240,7 @@ static void race_walk(uint32_t tadr, int which) {
         case 6: data = tag + 4; if (sp > 0) { tadr = stack[--sp]; } else { end = 1; } break;
         default: data = tag + 4; end = 1; break;
         }
+        if (!Port_DmaReadable(Port_Addr(data), qwc * 16)) break;
         for (i = 0; i < 4; i++) {
             h = (h ^ tag[i]) * 1099511628211ull;
         }
@@ -1716,7 +1737,7 @@ static void freeze_block(const uint32_t *tag, const uint32_t *data, uint32_t qwc
     o[0] = qwc;
     o[1] = (uint32_t)tte;
     memcpy(o + 2, tag, 16);
-    memcpy(o + 6, data, (size_t)qwc * 16);
+    if (qwc != 0) memcpy(o + 6, data, (size_t)qwc * 16);
     sFrozenUsed += need;
 }
 
@@ -1736,9 +1757,16 @@ static void run_frozen(void) {
 /* Walks one frame's list, the DMA chain at `tadr` on VIF1, handing each block to `block`. */
 static void walk_chain(uint32_t tadr, int tte, void (*block)(const uint32_t *tag, const uint32_t *data, uint32_t qwc, int tte)) {
     uint32_t stack[2], sp = 0;
+    static unsigned warnings;
     int guard;
 
     for (guard = 0; guard < 100000; guard++) {
+        if (!Port_DmaReadable(tadr, 16)) {
+            if (warnings++ < 8) fprintf(stderr, "gs: invalid VIF1 tag at %08x (frame %u)\n", tadr, sFrame);
+            if (sp == 0) break;
+            tadr = stack[--sp];
+            continue;
+        }
         const uint32_t *tag = (const uint32_t *)Port_Ptr(tadr);
         uint32_t qwc = tag[0] & 0xFFFF, id = (tag[0] >> 28) & 7, addr = tag[1]; /* a game address: all 32 bits */
         const uint32_t *data;
@@ -1749,14 +1777,28 @@ static void walk_chain(uint32_t tadr, int tte, void (*block)(const uint32_t *tag
         case 1: data = tag + 4; tadr += 16 + qwc * 16; break;                             /* CNT */
         case 2: data = tag + 4; tadr = addr; break;                                       /* NEXT */
         case 3: case 4: data = (const uint32_t *)Port_Ptr(addr); tadr += 16; break;      /* REF, REFS */
-        case 5: data = tag + 4; if (sp < 2) { stack[sp++] = tadr + 16 + qwc * 16; } tadr = addr; break; /* CALL */
+        case 5: /* CALL: an invalid model chain must not discard the rest of the frame. */
+            if (sp == 2 || !Port_DmaReadable(addr, 16)) {
+                if (warnings++ < 8) fprintf(stderr, "gs: invalid VIF1 call %08x -> %08x (frame %u)\n", tadr, addr, sFrame);
+                tadr += 16 + qwc * 16;
+                continue;
+            }
+            data = tag + 4;
+            stack[sp++] = tadr + 16 + qwc * 16;
+            tadr = addr;
+            break;
         case 6: data = tag + 4; if (sp > 0) { tadr = stack[--sp]; } else { end = 1; } break;          /* RET */
         default: data = tag + 4; end = 1; break;                                          /* END */
         }
         if (sDumpFrame == (int)sFrame) {
             fprintf(stderr, "  dma tag at %08x: id %u qwc %u addr %08x | %08x %08x (depth %u)\n", (unsigned)Port_Addr(tag), id, qwc, addr, tag[2], tag[3], sp);
         }
-        block(tag, data, qwc, tte);
+        if (Port_DmaReadable(Port_Addr(data), qwc * 16)) {
+            block(tag, data, qwc, tte);
+        } else {
+            if (warnings++ < 8) fprintf(stderr, "gs: invalid VIF1 data at %08x (frame %u)\n", Port_Addr(data), sFrame);
+            if (id == 5) tadr = stack[--sp];
+        }
         if (end) {
             break;
         }

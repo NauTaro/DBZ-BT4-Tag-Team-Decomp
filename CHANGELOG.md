@@ -1,3 +1,30 @@
+# BT4decomp 0.1.40.0 R4 5.0
+
+## Z Warriors and HUD
+
+- Z Warriors keep their clean textures after super blasts and rush attacks, including at low health.
+- Custom fighters are available after roster sharing in Quick Match and private rooms.
+- The Modern HUD loads fighter portraits from the compressed game data.
+
+## Online Tournament
+
+- The third-place match is played before the final.
+- Players see the live FT2 or FT3 series score during combat.
+- When a series needs another game, players return directly to fighter selection.
+- Falling out of the ring on World Tournament stages no longer awards a loss in Online Tournament.
+
+<!-- bt4-update:en
+Keeps Z Warriors textures intact, restores the shared roster in Quick Match and private rooms, and fixes Modern HUD portraits. Online Tournament plays third place first, shows the series score, returns to fighter selection between games, and removes ring-out losses.
+-->
+
+<!-- bt4-update:es
+Corrige las texturas de Z Warriors, recupera los luchadores creados en partida rápida y salas privadas, y restaura los retratos del HUD moderno. Torneo online juega el tercer puesto antes de la final, muestra el marcador de la serie, vuelve al selector entre combates y desactiva la derrota por caída del ring.
+-->
+
+<!-- bt4-update:pt
+Corrige as texturas dos Z Warriors, recupera os lutadores criados nas partidas rápidas e salas privadas e restaura os retratos da interface moderna. No Torneio Online, o terceiro lugar é disputado antes da final, o placar da série aparece na luta, a seleção volta entre partidas e cair fora da arena não causa derrota.
+-->
+
 # BT4decomp 0.1.40.0 R1 3.0
 
 - Restored the native-style Z Warriors menu label and fitted the reserve fighter portrait to its HUD frame.

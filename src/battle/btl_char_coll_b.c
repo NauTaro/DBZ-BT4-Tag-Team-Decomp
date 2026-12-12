@@ -60,6 +60,12 @@ extern f32 BtlAnim_GetFrame(BtlCollChr *chr);
 extern f32 BtlAnim_GetLength(BtlCollChr *chr);
 extern f32 BtlAnim_GetStep(BtlCollChr *chr);
 static void Bt4_UpdateDamageTextures(BtlCollChr *chr) {
+#ifdef PORT
+    extern s32 BtlMember_GetActiveIndex(BtlCollChr *);
+    extern s32 BattleSide_GetMemberCostume(s32, s32), Port_SkinIsWarrior(s32);
+    const s32 costume = BattleSide_GetMemberCostume(chr->side, BtlMember_GetActiveIndex(chr));
+    if (costume >= 8 && Port_SkinIsWarrior((costume - 8) / 4)) return;
+#endif
     u8 *obj = (u8 *)BtlChar_GetObj(chr);
     extern BtlCollGauge *BtlMember_GetActiveGauge(BtlCollChr *chr);
     u32 *state = (u32 *)((u8 *)BtlMember_GetActiveGauge(chr) + 0x24);
@@ -1738,8 +1744,8 @@ void BtlColl_UpdateGround(BtlCollChr *chr) {
         }
         s32 allowRingOut = 1;
 #ifdef PORT
-        extern int Port_RankedActive(void);
-        allowRingOut = !Port_RankedActive();
+        extern int Port_RankedActive(void), Port_NetTournamentMatch(void);
+        allowRingOut = !Port_RankedActive() && !Port_NetTournamentMatch();
 #endif
         if (allowRingOut &&
             (((obj->work->hitFlags & 0x20) && !(obj->work->unk18060 & 0xC0)) ||

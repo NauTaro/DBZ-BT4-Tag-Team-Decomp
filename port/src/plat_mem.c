@@ -605,6 +605,42 @@ void Port_HeapRegion(uint8_t **base, uint32_t *size) {
     *size = HEAP_END - HEAP_BASE;
 }
 
+/* DMA lists normally live in the game heap or the port's asset arena. Check
+   other regions for static packets and stage data before following a link. */
+int Port_DmaReadable(uint32_t addr, uint32_t bytes) {
+    uint64_t end = (uint64_t)addr + bytes;
+    if (bytes == 0) return 1;
+    if (addr == 0 || end > UINT64_C(0x100000000)) return 0;
+    if (addr >= sHeapEnd - (HEAP_END - HEAP_BASE) && end <= sHeapEnd) return 1;
+#if PORT_LOW_REGION
+    if (sLowArena != NULL && addr >= Port_Addr(sLowArena) && end <= Port_Addr(sLowNext)) return 1;
+#endif
+#ifdef _WIN32
+    MEMORY_BASIC_INFORMATION region;
+    uintptr_t start = (uintptr_t)Port_Ptr(addr);
+    return VirtualQuery((void *)start, &region, sizeof(region)) != 0 &&
+           region.State == MEM_COMMIT && !(region.Protect & (PAGE_GUARD | PAGE_NOACCESS)) &&
+           bytes <= (uintptr_t)region.BaseAddress + region.RegionSize - start;
+#else
+    if (addr >= 0x70000000u && end <= 0x70004000u) return 1;
+#if PORT_LOW_REGION
+    if (addr >= STACK_BASE && end <= STACK_BASE + STACK_SIZE) return 1;
+#endif
+    const uintptr_t pageSize = (uintptr_t)getpagesize();
+    const uintptr_t start = (uintptr_t)Port_Ptr(addr);
+    size_t span = (size_t)(start & (pageSize - 1)) + bytes;
+    /* A DMA tag has a 16-bit quadword count. Even on 4 KB pages it can
+       cover at most 257 pages, including its initial offset. */
+    unsigned char pages[257];
+    if (span > sizeof(pages) * pageSize) return 0;
+#ifdef __APPLE__
+    return mincore((void *)(start & ~(pageSize - 1)), span, (char *)pages) == 0;
+#else
+    return mincore((void *)(start & ~(pageSize - 1)), span, pages) == 0;
+#endif
+#endif
+}
+
 #if PORT_LOW_REGION
 static void low_region_take(void);
 #endif

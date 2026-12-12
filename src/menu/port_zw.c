@@ -155,19 +155,22 @@ static const ZwRow kRowsForms[] = {
     {ROW_FUSION + 2, "Fusion 3"}, {ROW_FUSIONPARTNER + 2, "  Partner"}, {ROW_FUSIONTYPE + 2, "  Type"}, {ROW_FUSIONCOST + 2, "  Ki cost"},
 };
 static const ZwRow kRowsParts[] = {
-    {ROW_SECTION, "TOOLS"}, {ROW_WORKSHOP, "Sculpt"}, {ROW_COLOURS, "Colours"}, {ROW_SHADING, "Shading"}, {ROW_TEXTURES, "Paint textures"}, {ROW_SHADEFROM, "Borrowed shading"}, {ROW_DYNSHADE, "Super Saiyan glow"}, {ROW_SURPRISE, "Randomize"}, {ROW_WHOLEHEAD, "Whole head"}, {ROW_OUTFIT, "Whole outfit"},
-    {ROW_RESETPARTS, "Reset all parts"},
+    {ROW_SECTION, "FACE"}, {ROW_WHOLEHEAD, "Whole head"}, {ROW_PART + 1, "Head"},
+    {ROW_PART + 2, "Face"}, {ROW_SIZE + 0, "Head size"},
+    {ROW_SECTION, "HAIR"}, {ROW_PART + 0, "Hair"}, {ROW_SIZE + 1, "Hair size"},
+    {ROW_SECTION, "BODY"}, {ROW_SIZE + 5, "Torso build"}, {ROW_SIZE + 4, "Arm build"},
+    {ROW_SIZE + 6, "Leg build"}, {ROW_SIZE + 2, "Hand size"}, {ROW_SIZE + 3, "Foot size"},
+    {ROW_SECTION, "OUTFIT"}, {ROW_OUTFIT, "Whole outfit"}, {ROW_PART + 3, "Chest"},
+    {ROW_PART + 4, "Waist"}, {ROW_PART + 5, "Upper arms"},
+    {ROW_PART + 6, "Forearms"}, {ROW_PART + 7, "Hands"}, {ROW_PART + 8, "Hips & thighs"},
+    {ROW_PART + 9, "Shins"}, {ROW_PART + 10, "Feet"},
+    {ROW_SECTION, "ACCESSORIES"}, {ROW_PART + 11, "Accessories"},
+    {ROW_SECTION, "EXTRA LAYERS"}, {ROW_XL + 0, "Extra layer 1"}, {ROW_XL + 1, "Extra layer 2"},
+    {ROW_XL + 2, "Extra layer 3"}, {ROW_XL + 3, "Extra layer 4"},
     {ROW_SECTION, "SHAPES"}, {ROW_OBJ + 0, "Shape 1"}, {ROW_OBJ + 1, "Shape 2"}, {ROW_OBJ + 2, "Shape 3"},
-    {ROW_SECTION, "EXTRA LAYERS"}, {ROW_XL + 0, "Extra layer 1"}, {ROW_XL + 1, "Extra layer 2"}, {ROW_XL + 2, "Extra layer 3"},
-    {ROW_XL + 3, "Extra layer 4"},
-    {ROW_SECTION, "BUILD"}, {ROW_SIZE + 5, "Torso build"}, {ROW_SIZE + 4, "Arm build"}, {ROW_SIZE + 6, "Leg build"},
-    {ROW_SECTION, "HEAD"}, {ROW_PART + 0, "Hair"}, {ROW_PART + 1, "Head"}, {ROW_PART + 2, "Face"}, {ROW_SIZE + 0, "Head size"},
-    {ROW_SIZE + 1, "Hair size"},
-    {ROW_SECTION, "UPPER BODY"}, {ROW_PART + 3, "Chest"}, {ROW_PART + 4, "Waist"}, {ROW_PART + 5, "Upper arms"},
-    {ROW_PART + 6, "Forearms"}, {ROW_PART + 7, "Hands"}, {ROW_SIZE + 2, "Hand size"},
-    {ROW_SECTION, "LOWER BODY"}, {ROW_PART + 8, "Hips & thighs"}, {ROW_PART + 9, "Shins"}, {ROW_PART + 10, "Feet"},
-    {ROW_SIZE + 3, "Foot size"},
-    {ROW_SECTION, "EXTRAS"}, {ROW_PART + 11, "Accessories"},
+    {ROW_SECTION, "TOOLS"}, {ROW_WORKSHOP, "Sculpt"}, {ROW_COLOURS, "Colours"}, {ROW_SHADING, "Shading"},
+    {ROW_TEXTURES, "Paint textures"}, {ROW_SHADEFROM, "Borrowed shading"}, {ROW_DYNSHADE, "Super Saiyan glow"},
+    {ROW_SURPRISE, "Randomize"}, {ROW_RESETPARTS, "Reset all parts"},
 };
 #define ROWS_W ((s32)(sizeof(kRowsWarrior) / sizeof(kRowsWarrior[0])))
 #define ROWS_P ((s32)(sizeof(kRowsParts) / sizeof(kRowsParts[0])))
@@ -193,6 +196,7 @@ typedef struct Zw {
     s32 dirty;
     s32 tab, row[4], rowTop[4], tabT; /* tabs: WARRIOR, PARTS, MOVES, FORMS */
     f32 rowY;
+    s32 cameraDrag, cameraMouse[2];
     s32 saving;              /* frames until the save runs (one frame shows "saving") */
     s32 viewGen;             /* (each new preview or save reads the model again) */
     s32 previewDue;          /* frames until the preview is made, -1 none due */
@@ -208,6 +212,8 @@ typedef struct Zw {
     s32 pickRest, tried;                       /* frames the cursor has rested; 1 once something was tried on */
     /* the keyboard */
     s32 nameWhich;
+    s32 renameLayerKey, renameLayerIndex;
+    char paintLayerName[32];
     char text[160];
     s32 keyCur, keyPage;
     /* the colours: the regions ({key, 0xBBGGRR, size | ZW_REG_*, parts | own parts << 16}), the list (headings < 0),
@@ -543,7 +549,7 @@ static const ZwRow *Zw_Rows(s32 tab, s32 *count) {
 
 /* The editor's sections folded (a bit per section of each tab; kept while the game runs): a folded section shows its
    heading only. Headings take the cursor: X folds or opens them. */
-static s32 sZwFold[4];
+static s32 sZwFold[4] = { [1] = 0xFF };
 
 static s32 Zw_SecOf(const ZwRow *rows, s32 r) { /* (the section row r is in: its number in the tab) */
     s32 i, sec = -1;
@@ -1238,6 +1244,8 @@ static void Zw_Stage(s32 key, s32 chara, s32 mod, f32 cx, f32 feet, f32 height, 
             Mx_Text(x, y, i == 3 && sZw->tpose ? "Stance" : labels[i], hintSize, 0.0f, MX_LAV, 0);
             x += Mx_TextW(i == 3 && sZw->tpose ? "Stance" : labels[i], hintSize) + 12.0f;
         }
+        if (sZw->mode == ZW_EDIT)
+            Mx_Text(700.0f, 198.0f, "Right-drag to turn. Wheel to zoom.", 15.0f, 580.0f, MX_LAV, 0);
     }
     if (making || (chara >= 0 && Mm_ViewKey() != key)) {
         f32 a = (f32)(sZw->frames % 40) / 40.0f;
@@ -1269,9 +1277,27 @@ static void Zw_EditStage(f32 cx, f32 feet, f32 height) {
 /* The viewer's camera by hand (the library, the editor, the colours): the right stick turns the model and moves the
    camera up and down it, L2 / R2 zoom, R3 puts it back, SELECT the T-pose. It eases to where it is put. */
 static void Zw_CameraInput(s32 live) {
+    extern void Port_MouseState(s32 *out);
     Pad *pad = &gPad[0];
     f32 x = pad->right[0];
     f32 y = pad->right[1];
+    if (sZw->mode == ZW_EDIT || sZw->mode == ZW_COLOUR || sZw->mode == ZW_WORK || sZw->mode == ZW_POSE) {
+        s32 mouse[5];
+        Port_MouseState(mouse);
+        const s32 overPreview = mouse[0] >= 4900 && mouse[0] <= 10000 && mouse[1] >= 2200 && mouse[1] <= 8250;
+        const s32 dragging = live && (mouse[2] & 4) && (sZw->cameraDrag || overPreview);
+        if (dragging && sZw->cameraDrag) {
+            sZw->camYaw += (mouse[0] - sZw->cameraMouse[0]) * 0.0008f;
+            sZw->camV -= (mouse[1] - sZw->cameraMouse[1]) * 0.00045f;
+        }
+        if (live && overPreview && mouse[3] != 0)
+            sZw->camZoom *= powf(1.10f, (f32)mouse[3]);
+        sZw->cameraDrag = dragging;
+        sZw->cameraMouse[0] = mouse[0];
+        sZw->cameraMouse[1] = mouse[1];
+    } else {
+        sZw->cameraDrag = 0;
+    }
 
     if (live) {
         if (pad->gameHeld & PADG_RSTICK_LEFT) {
@@ -1289,8 +1315,8 @@ static void Zw_CameraInput(s32 live) {
         }
         if (y * y > 0.04f) {
             sZw->camV -= y * 0.03f;
-            sZw->camV = sZw->camV < -1.0f ? -1.0f : sZw->camV > 1.0f ? 1.0f : sZw->camV;
         }
+        sZw->camV = sZw->camV < -1.0f ? -1.0f : sZw->camV > 1.0f ? 1.0f : sZw->camV;
         if (sZw->mode != ZW_WSHOP && (pad->gameHeld & PADG_R2)) {
             sZw->camZoom *= 1.03f;
         }
@@ -4879,7 +4905,9 @@ static void Kb_Draw(void) {
     s32 i;
     char shown[170];
 
-    if (sZw->nameWhich == 9) { /* (the Workshop bio) */
+    if (sZw->nameWhich == 10) {
+        Zw_Title("LAYER NAME");
+    } else if (sZw->nameWhich == 9) { /* (the Workshop bio) */
         Zw_Title("WORKSHOP BIO");
     } else if (sZw->nameWhich >= 2) { /* (a technique's name) */
         Zw_Title("TECHNIQUE NAME");
@@ -4927,7 +4955,8 @@ static void Kb_Draw(void) {
     }
     Zw_Prompt(7, "OK");
     Zw_Prompt(2, "Cancel");
-    Zw_Talk(sZw->nameWhich >= 2 ? "Name your technique! Shout it loud! (Leave it empty for its own name.)"
+    Zw_Talk(sZw->nameWhich == 10 ? "Name this picture layer." :
+            sZw->nameWhich >= 2 ? "Name your technique! Shout it loud! (Leave it empty for its own name.)"
                                 : "Every great warrior needs a great name! Heh heh. (Your keyboard works too.)");
 }
 
@@ -4941,6 +4970,14 @@ static void Kb_Add(s32 c) {
 }
 
 static void Kb_Keep(void) {
+    if (sZw->nameWhich == 10) {
+        extern s32 Port_LayerName(s32 key, s32 i, char *name, s32 cap, s32 renameLayer);
+        if (Port_LayerName(sZw->renameLayerKey, sZw->renameLayerIndex, sZw->text, sizeof(sZw->text), 1))
+            Ps_Copy(sZw->paintLayerName, sZw->text, sizeof(sZw->paintLayerName));
+        else
+            Zw_Note("Could not rename the layer.");
+        return;
+    }
     if (sZw->nameWhich == 9) { /* (the Workshop bio) */
         Ps_Copy(sZw->wkBio, sZw->text, sizeof(sZw->wkBio));
         return;
@@ -4966,7 +5003,7 @@ static void Kb_Keep(void) {
 }
 
 static void Kb_Back(void) { /* (where the keyboard was opened from) */
-    Zw_SetMode(sZw->nameWhich == 9 ? ZW_WSUPLOAD : ZW_EDIT);
+    Zw_SetMode(sZw->nameWhich == 10 ? ZW_TEXTURE : sZw->nameWhich == 9 ? ZW_WSUPLOAD : ZW_EDIT);
 }
 
 static void Kb_Done(void) {
@@ -8274,6 +8311,7 @@ static void Tx_Store(void);
 
 /* Picture layer i of this texture taken up to be moved, sized, turned (or taken off) again. 1 done. */
 static s32 Tx_LayerOpen(s32 i) {
+    extern s32 Port_LayerName(s32 key, s32 i, char *name, s32 cap, s32 renameLayer);
     s32 o[5];
 
     if (sTxN <= 0 || sZw->picW <= 0) {
@@ -8285,6 +8323,8 @@ static s32 Tx_LayerOpen(s32 i) {
         return 0;
     }
     sTxLayer = i;
+    sZw->paintLayerName[0] = 0;
+    Port_LayerName(sTxKey[sTxCur], i, sZw->paintLayerName, sizeof(sZw->paintLayerName), 0);
     sTxPlace = 1;
     sTxPX = (f32)o[0] / 100.0f;
     sTxPY = (f32)o[1] / 100.0f;
@@ -8399,6 +8439,18 @@ static void Tx_Update(s32 live) {
     if (sTxPlace) { /* a picture being placed: moved (D-pad, stick, a mouse drag), sized (L1 / R1, the wheel), turned (Square) */
         s32 done = 0, stop = 0;
         f32 ax = pad->left[0], ay = pad->left[1], step = (f32)sZw->picW / 128.0f;
+
+        if (sTxLayer >= 0 && (pad->gamePressed & PADG_SELECT)) {
+            extern s32 Port_LayerName(s32 key, s32 i, char *name, s32 cap, s32 renameLayer);
+            sZw->renameLayerKey = sTxKey[sTxCur];
+            sZw->renameLayerIndex = sTxLayer;
+            if (Port_LayerName(sZw->renameLayerKey, sTxLayer, sZw->text, sizeof(sZw->text), 0)) {
+                sZw->nameWhich = 10;
+                sZw->keyCur = sZw->keyPage = 0;
+                Zw_SetMode(ZW_NAME);
+                return;
+            }
+        }
 
         if (pad->gameHeld & PADG_LEFT) sTxPX -= step;
         if (pad->gameHeld & PADG_RIGHT) sTxPX += step;
@@ -8819,6 +8871,10 @@ static void Tx_Draw(void) {
         Mx_TextA(510.0f, 649.0f, "Put it on", 16.0f, 170.0f, MX_DARK, 1, a);
         Mx_Bar(ZW_PILL_STEEL, 620.0f, 634.0f, 800.0f, 664.0f, a);
         Mx_TextA(710.0f, 649.0f, "Cancel", 16.0f, 170.0f, MX_WHITE, 1, a);
+        if (sTxLayer >= 0) {
+            Mx_TextLiteral(918.0f, 631.0f, sZw->paintLayerName, 20.0f, 420.0f, MX_WHITE, 0, a);
+            Zw_Prompt(13, "Rename layer");
+        }
     }
     for (i = 0; i < 16 && !sTxPlace; i++) { /* its colours, the brush's lit */
         Zw_Swatch(sZw->picPal[i] & 0xFFFFFF, 362.0f + (f32)i * 33.0f, 648.0f, i == sZw->picBrush ? 30.0f : 21.0f, i == sZw->picBrush);
@@ -10131,6 +10187,8 @@ s32 PortZw_Run(void) {
         if (sZw->ask == ASK_NONE && (sZw->mode == ZW_LIBRARY || sZw->mode == ZW_EDIT || sZw->mode == ZW_COLOUR || sZw->mode == ZW_WORK ||
                                      sZw->mode == ZW_POSE || sZw->mode == ZW_WSHOP || sZw->mode == ZW_WSDETAIL)) {
             Zw_CameraInput(live && !sZwLanguageOpen);
+        } else {
+            sZw->cameraDrag = 0;
         }
         Mx_Begin();
         Mx_Pic(ZW_BG, 0.0f, 0.0f, MX_W, MX_H, 0x80);

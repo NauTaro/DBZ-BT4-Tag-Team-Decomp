@@ -115,7 +115,7 @@ static int warrior_voice_install(const char *dir, int slot, const char *staged) 
 }
 
 int Port_WarriorVoiceImport(int mod, int slot, uint32_t sourceAddr) {
-    const char *source = (const char *)(uintptr_t)sourceAddr;
+    const char *source = (const char *)Port_Ptr(sourceAddr);
     char dir[640], staged[720];
     SDL_IOStream *input;
     FILE *output;

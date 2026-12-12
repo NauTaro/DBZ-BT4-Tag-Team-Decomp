@@ -35,7 +35,7 @@ uint32_t NetIo_Rules(int type, int dp, int time, int speed); /* the rules word a
 int NetIo_HostPunch(const struct sockaddr_in *from, const struct sockaddr_in *candidates, int count, int relay);
 #endif
 void NetIo_Go(int role, const struct sockaddr_in *target, const struct sockaddr_in *alt, const struct sockaddr_in *knock,
-              const struct sockaddr_in *knock2, uint32_t rules, int rollback, int delay);
+              const struct sockaddr_in *knock2, uint32_t rules, int rollback, int delay, unsigned int series);
 /* Ends the session this copy is in at its next look at the socket: 3 back to the lobby, 4 the lobby was closed,
    5 this player left the lobby. `note` is what the screen says. */
 void NetIo_End(int why, const char *note);
@@ -122,6 +122,7 @@ typedef struct PortLobbyView {
     int tourChamp;              /* the champion (an entrant), -1 none yet */
     int tourChoose;             /* the match whose winner the owner chooses (its two games disagreed twice), -1 none */
     int tourReadySides, tourReadySeconds;
+    int tourContinuing;
     int readyCount;             /* places marked ready */
     int entrants;               /* the player places: 2 in versus, up to LOBBY_TOUR in tournament */
     int entrantCount;           /* of them taken (a tournament started now has these) */
@@ -136,6 +137,7 @@ enum { LOBBY_RULE_BATTLE = 0, LOBBY_RULE_TIME, LOBBY_RULE_SPEED, LOBBY_RULE_ROLL
 #define LOBBY_LONG_BEAM_CLASH (1u << 28)
 #define LOBBY_TOURNAMENT_RESULT (1u << 29)
 #define NET_RULE_RESTRICT_ITEMS (1u << 30)
+#define LOBBY_TOURNAMENT_MATCH (1u << 13)
 
 int Port_LobbyView(PortLobbyView *out);   /* 0: no lobby (state 0) */
 int Port_LobbyExportBracket(void);

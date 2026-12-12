@@ -656,7 +656,7 @@ s32 BtlSeq_Call(BtlSeqFunc func, s32 state) {
 s32 BtlSeq_Reset(void) {
     memset(gBtlSeq, 0, sizeof(BtlSeq));
     BtlSeq_ResetClocks();
-    switch (Battle_GetMode()) {
+    switch (TagBattle_Active() ? 0 : Battle_GetMode()) {
     case 1:
         gBtlSeq->table = gBtlSeqTblMode1;
         break;
@@ -885,6 +885,13 @@ s32 BtlSeqIntroTalk_Setup(BtlSeqTalkCtx *ctx) {
 
 /* State 1 enter: prepares the entrance lines; mode 1 has none and waits for the skip request. */
 s32 BtlSeqIntroTalk_Enter(BtlSeqTalkCtx *ctx) {
+#ifdef PORT
+    if (TagBattle_Active()) {
+        ctx->step = 0;
+        Battle_GetWork()->flags |= BATTLE_FLAG_DEMO;
+        return 1;
+    }
+#endif
     if (Battle_GetMode() == 1) {
         BtlFacade_SetCtrl10D(0);
         BtlFacade_SetCtrl10D(1);
@@ -899,6 +906,29 @@ s32 BtlSeqIntroTalk_Enter(BtlSeqTalkCtx *ctx) {
 
 /* State 1 preUpdate: at steps 0 and 2 starts a speaker's pose, camera cut, voice line and talk animation. */
 s32 BtlSeqIntroTalk_PreUpdate(BtlSeqTalkCtx *ctx) {
+#ifdef PORT
+    if (TagBattle_Active()) {
+        const s32 actor = ctx->step / 2;
+        if (actor < TagBattle_Count() && !(ctx->step & 1)) {
+            const s32 objId = BattleSide_GetObjId(actor);
+            BtlSeqObj *obj = BtlObj_Get(objId);
+            if (obj == NULL) {
+                ctx->step += 2;
+                return 1;
+            }
+            BtlCtrl_StartEntrance(actor);
+            DemoCam_Stop();
+            DemoCam_PlayObjAnim(objId, 0);
+            Voice_PlayChara(0, obj->chara, 0);
+            BtlObj_SetSubState(obj, 2, 0);
+            if (getenv("BT4_RENDER_TEST") && getenv("BT4_TAG_TEST_FINISH"))
+                fprintf(stderr, "Tag Team intro: actor=%d character=%d\n", actor, obj->chara);
+            Ramp_Start(&ctx->timer, 3.0f, 0.0f, 1.0f);
+            ctx->step++;
+        }
+        return 1;
+    }
+#endif
     switch (ctx->step) {
     case 0:
         BtlCtrl_StartEntrance(ctx->side[0]);
@@ -924,6 +954,18 @@ s32 BtlSeqIntroTalk_PreUpdate(BtlSeqTalkCtx *ctx) {
 
 /* State 1 update: waits for each line to end (voice stopped or 10 s), or for the skip; then goes to state 2. */
 s32 BtlSeqIntroTalk_Update(BtlSeqTalkCtx *ctx) {
+#ifdef PORT
+    if (TagBattle_Active()) {
+        const s32 actor = ctx->step / 2;
+        if (actor >= TagBattle_Count() || (ctx->poll != NULL && ctx->poll())) return 2;
+        if ((ctx->step & 1) && Ramp_Step(&ctx->timer)) {
+            BtlCtrl_EndEntrance(actor);
+            Voice_Stop(0);
+            ctx->step++;
+        }
+        return 1;
+    }
+#endif
     switch (ctx->step) {
     case 0:
     case 1:
@@ -978,6 +1020,14 @@ done:
 
 /* State 1 exit: stops the camera cut and ends both entrance poses (not in mode 1). */
 s32 BtlSeqIntroTalk_Exit(BtlSeqTalkCtx *ctx) {
+#ifdef PORT
+    if (TagBattle_Active()) {
+        DemoCam_Stop();
+        Voice_Stop(0);
+        for (s32 actor = 0; actor < TagBattle_Count(); actor++) BtlCtrl_EndEntrance(actor);
+        return 1;
+    }
+#endif
     if (Battle_GetMode() != 1) {
         DemoCam_Stop();
         BtlCtrl_EndEntrance(ctx->side[0]);
@@ -999,6 +1049,24 @@ s32 BtlSeqIntroTalk_Skip(BtlSeqTalkCtx *ctx) {
 /* Chooses the speaker, line and announcement of the winner scene. */
 s32 BtlSeqWinTalk_Setup(BtlSeqTalkCtx *ctx) {
     s32 winner = BattleResult_GetWinnerSide();
+#ifdef PORT
+    if (TagBattle_Active()) {
+        extern s32 TagBattle_FreeForAll(void), TagBattle_WinningActor(void);
+        s32 actor = TagBattle_FreeForAll() ? TagBattle_WinningActor() : -1;
+        if (actor < 0) {
+            for (actor = 0; actor < TagBattle_Count(); actor++) {
+                if (TagBattle_Team(actor) == winner && BtlCharApi_GetHp(actor) > 0) break;
+            }
+        }
+        if (actor >= TagBattle_Count()) actor = winner;
+        BtlSeqObj *obj = BtlObj_Get(BattleSide_GetObjId(actor));
+        ctx->side[0] = actor;
+        ctx->line[0] = 3;
+        ctx->chara[0] = obj != NULL ? obj->chara : 0;
+        ctx->step = obj != NULL ? 0 : 4;
+        return 1;
+    }
+#endif
     s32 loser = winner == 0;
     BtlSeqObj *winObj = BtlObj_Get(BattleSide_GetObjId(winner));
     u8 *winTbl = winObj->talkTbl;
@@ -1077,7 +1145,7 @@ s32 BtlSeqWinTalk_PreUpdate(BtlSeqTalkCtx *ctx) {
     case 0:
         if (BattleResult_IsPlayerWin()) {
             BtlCtrl_StartWinPose(ctx->side[0]);
-            DemoCam_PlayObjAnim(ctx->side[0], 1);
+            DemoCam_PlayObjAnim(BattleSide_GetObjId(ctx->side[0]), 1);
 #ifdef PORT
             {
                 extern s32 BtlCharApi_GetChara(s32), BtlCharApi_GetCostume(s32);
@@ -1093,8 +1161,8 @@ s32 BtlSeqWinTalk_PreUpdate(BtlSeqTalkCtx *ctx) {
             BtlCtrl_StartLosePose(ctx->side[0]);
             DemoCam_PlayObjAnim(ctx->side[0], 2);
         }
-        Ramp_Start(&ctx->timer, 10.0f, 0.0f, 1.0f);
-        Voice_PlayChara(ctx->side[0], ctx->chara[0], ctx->line[0]);
+        Ramp_Start(&ctx->timer, TagBattle_Active() ? 3.0f : 10.0f, 0.0f, 1.0f);
+        Voice_PlayChara(TagBattle_Active() ? 0 : ctx->side[0], ctx->chara[0], ctx->line[0]);
         BtlObj_SetSubState(BtlObj_Get(BattleSide_GetObjId(ctx->side[0])), 2, ctx->line[0]);
         ctx->step++;
         break;
@@ -1113,6 +1181,12 @@ s32 BtlSeqWinTalk_Update(BtlSeqTalkCtx *ctx) {
     switch (ctx->step) {
     case 0:
     case 1:
+#ifdef PORT
+        if (TagBattle_Active()) {
+            if (Ramp_Step(&ctx->timer)) ctx->step = 2;
+            break;
+        }
+#endif
         if (BtlCtrl_IsPoseReached(ctx->side[0])) {
             if (Voice_IsStopped(ctx->side[0]) || Ramp_Step(&ctx->timer)) {
                 ctx->step = 2;
@@ -1145,6 +1219,15 @@ done:
 
 /* State 5 exit: stops the talk (not in mode 1). */
 s32 BtlSeqWinTalk_Exit(BtlSeqTalkCtx *ctx) {
+#ifdef PORT
+    if (TagBattle_Active()) {
+        BtlSeqObj *obj = BtlObj_Get(BattleSide_GetObjId(ctx->side[0]));
+        if (obj != NULL) BtlObj_SetSubState(obj, 0, -1);
+        Voice_Stop(0);
+        DemoCam_Stop();
+        return 1;
+    }
+#endif
     if (Battle_GetMode() != 1) {
         BtlSeq_StopTalk();
     }
@@ -1548,7 +1631,10 @@ s32 BtlSeqFight_Update(BtlSeqWaitCtx *ctx) {
             Battle_GetWork()->flags &= ~BATTLE_FLAG_PAUSE_MENU;
         }
 #endif
-        if (Battle_GetMode() == 7 || TagBattle_Active()) {
+        if (TagBattle_Active()) {
+            return BattleResult_IsAborted() || !(Battle_GetResult()->winner & 3) ? 6 : 5;
+        }
+        if (Battle_GetMode() == 7) {
             return 6;
         }
         return BattleResult_IsAborted() ? 6 : 4;

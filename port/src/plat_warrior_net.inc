@@ -307,6 +307,7 @@ typedef struct ZwNetEntry {
     char name[64];
     char label[64];
     int enabled, built; /* 0 pending, 1 ready, -1 unavailable */
+    unsigned owners;
 } ZwNetEntry;
 static ZwNetEntry sZnEntry[MAX_MODS];
 static int sZnCount,sZnActive,sZnPending;
@@ -492,7 +493,24 @@ static int zwn_equal(const ZwNetLibrary *left,unsigned first,const ZwNetLibrary 
     return 1;
 }
 
+static const char *zwn_cache_reference(void *context,const char *name) {
+    *(int *)context=1;
+    return name;
+}
+
+/* An independent recipe can keep its generated files across opponents.
+   Linked recipes still use the full catalog because aliases depend on it. */
+static int zwn_independent(const ZwNetInput *input) {
+    int linked=0;
+    for(int i=0;i<5;i++){
+        if(input->recipe[i] &&
+           !zwn_text(zwn_cache_reference,&linked,input->recipe[i],input->recipeSize[i],NULL,NULL,sZnBalance)) return 0;
+    }
+    return !linked;
+}
+
 static int zwn_assign_slots(ZwNetPlan *plan,int peers,int limit,const char *tag) {
+    extern int Port_NetZwOwnerRoster(void);
     const ZwNetLibrary *owners[MAX_MODS];
     unsigned positions[MAX_MODS];
     int peer;
@@ -509,14 +527,22 @@ static int zwn_assign_slots(ZwNetPlan *plan,int peers,int limit,const char *tag)
             input->duplicate=slot<sZnCount;
             if(input->duplicate) {
                 sZnEntry[slot].enabled|=input->enabled;
+                if(input->enabled)sZnEntry[slot].owners|=1u<<peer;
                 continue;
             }
             if(sZnCount>=limit)return 0;
             owners[slot]=library;
             positions[slot]=i;
-            snprintf(sZnEntry[slot].name,sizeof(sZnEntry[slot].name),".zwnet-%s-%03d",tag,slot);
+            if(Port_NetZwOwnerRoster() && zwn_independent(input)){
+                char digest[25];
+                for(int byte=0;byte<12;byte++) snprintf(digest+2*byte,3,"%02x",input->digest[byte]);
+                snprintf(sZnEntry[slot].name,sizeof(sZnEntry[slot].name),".zwnet-s%d-%s",sZnBalance,digest);
+            } else {
+                snprintf(sZnEntry[slot].name,sizeof(sZnEntry[slot].name),".zwnet-%s-%03d",tag,slot);
+            }
             snprintf(sZnEntry[slot].label,sizeof(sZnEntry[slot].label),"%s",input->name);
             sZnEntry[slot].enabled=input->enabled;
+            sZnEntry[slot].owners=input->enabled ? 1u<<peer : 0;
             sZnEntry[slot].built=0;
             sZnCount++;
         }
@@ -631,6 +657,12 @@ static int zwn_dependencies_ready(int i){
 }
 int PortZw_NetRemaining(void){int i,n=0;for(i=0;sZnPending && i<sZnCount;i++)n+=!sZnEntry[i].built;return n;}
 int PortZw_NetActive(void){return sZnActive;}
+int PortZw_NetSkinOwned(int skin,int peer){
+    const Mod *mod=skin_mod(skin);
+    if(!sZnActive || !mod || !mod->warrior || peer<0 || peer>=8)return 0;
+    const int entry=mod->rank-100000;
+    return entry>=0 && entry<sZnCount && (sZnEntry[entry].owners & (1u<<peer));
+}
 int PortZw_NetBusy(void){return sZnActive || sZnPending;}
 int PortZw_NetCatalog(uint8_t **out,uint32_t *size){
     FILE *fp;long n;uint8_t *p;*out=NULL;*size=0;

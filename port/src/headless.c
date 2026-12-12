@@ -315,7 +315,19 @@ int __wrap_Progress_Main(int arg) {
         }
         if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TEST_OPP_CHARA")){
             extern void BattleSetup_Finish(void);
-            BattleSide_GetMember(1,0)->chara=atoi(getenv("BT4_TEST_OPP_CHARA"));BattleSide_GetMember(1,0)->costume=0;BattleSide_GetMember(1,0)->variant=0;BattleSetup_Finish();
+            extern int Port_SkinChara(int skin), Port_SkinIsWarrior(int skin);
+            const char *opponentCostume = getenv("BT4_TEST_OPP_COSTUME");
+            int costume = opponentCostume ? atoi(opponentCostume) : 0;
+            int chara = atoi(getenv("BT4_TEST_OPP_CHARA"));
+            if (chara == -1 && costume >= 8) {
+                const int skin = (costume - 8) / 4;
+                if (!Port_SkinIsWarrior(skin)) exit(4);
+                chara = Port_SkinChara(skin);
+            }
+            BattleSide_GetMember(1, 0)->chara = chara;
+            BattleSide_GetMember(1, 0)->costume = costume;
+            BattleSide_GetMember(1, 0)->variant = 0;
+            BattleSetup_Finish();
         }
         if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TRAINING_MAP_TEST")){
             extern unsigned char GAME_PTR Battle_GetSetup(void);
@@ -914,15 +926,41 @@ void Port_Trace(unsigned vblanks) {
         unsigned char GAME_PTR other = simultaneous?BtlChar_Get(support):chr;
         int tick = BtlSeq_GetClock()[0];
         const int bodyTest = getenv("BT4_RENDER_TEST") && getenv("BT4_BODY_CHANGE_TRACE");
+        const int kaiokenTest = getenv("BT4_RENDER_TEST") && getenv("BT4_ZW_KAIOKEN_AUDIT");
         extern int Bt4BodyChange_Active(int), Port_NetActive(void);
         extern int BtlCharApi_GetChara(int), BattleSide_GetObjId(int);
+        if (kaiokenTest) {
+            extern int BtlChar_WarriorKaioken(int);
+            extern int BtlMember_SpendKi(void *, int, int);
+            static int last = -1;
+            static int drained;
+            const int active = BtlChar_WarriorKaioken(BattleSide_GetObjId(actor));
+            if (active != last) {
+                fprintf(stderr, "Z Warriors Kaioken: active=%d tick=%d\n", active, tick);
+                if (last == 1 && active == 0) exit(0);
+                last = active;
+            }
+            if (active && tick >= 700 && !drained) {
+                BtlMember_SpendKi(chr, BtlMember_GetActiveGauge(chr)[3], 1);
+                drained = 1;
+            }
+            if (tick > 1000) exit(7);
+        }
         if (getenv("BT4_RENDER_TEST") && getenv("BT4_ZW_DAMAGE_STATUS_AUDIT")) {
             extern void *BtlChar_GetObj(void *);
             extern void BtlObj_SetColorMode(void *, int, int);
             extern int BtlObj_GetColorMode(void *);
+            extern int BtlMember_Damage(void *, int, int);
+            extern int PortWarrior_IsBound(const void *);
             static int phase;
             void *obj = BtlChar_GetObj(chr);
             if (obj && tick >= 240 && phase == 0) {
+                int objId = BattleSide_GetObjId(actor);
+                if (PortWarrior_IsBound(obj)) {
+                    int hp = BtlCharApi_GetHp(objId);
+                    if (hp > 8000) BtlMember_Damage(chr, hp - 8000, 0x3C1);
+                    fprintf(stderr, "Z Warriors damage audit: low HP=%d\n", BtlCharApi_GetHp(objId));
+                }
                 BtlObj_SetColorMode(obj, 2, 1);
                 fprintf(stderr, "Z Warriors damage audit: special lighting mode=%d\n", BtlObj_GetColorMode(obj));
                 phase = 1;
@@ -1126,7 +1164,7 @@ void Port_Trace(unsigned vblanks) {
             }
             fprintf(stderr,"bt4: tech end action=%x tick=%d\n",*(int GAME_PTR)(chr+0x948),tick);
             if(simultaneous)fprintf(stderr,"bt4: concurrent tech complete actors=0,2\n");
-            exit(0);
+            if (!kaiokenTest) exit(0);
         }
         if (started && (vblanks-began)%120 == 0) {
             unsigned char GAME_PTR opp=BtlChar_Get(victim);
@@ -1135,7 +1173,7 @@ void Port_Trace(unsigned vblanks) {
             fprintf(stderr,"bt4: tech state actor=%d freeze=%d loading=%d anim-frame=%.2f/%.2f step=%.3f\n",actor,*(int GAME_PTR)(chr+0x1320),TagBattle_IsActorLoading(actor),BtlAnim_GetFrame(chr),BtlAnim_GetLength(chr),BtlAnim_GetStep(chr));
             fprintf(stderr, "bt4: tech trace vb=%u tick=%d action=%x anim=%x opponent=%x/%x\n",vblanks,tick,*(int GAME_PTR)(chr+0x948),*(int GAME_PTR)(chr+0x974),*(int GAME_PTR)(opp+0x948),*(int GAME_PTR)(opp+0x974));
         }
-        if(started && vblanks-began>1800) {
+        if(started && !kaiokenTest && vblanks-began>1800) {
             int action=*(int GAME_PTR)(chr+0x948);
             fprintf(stderr,"bt4: tech end action=%x tick=%d\n",action,tick);
             exit((action>=0xFD && action<=0x13B) || (simultaneous && *(int GAME_PTR)(other+0x948)>=0xFD && *(int GAME_PTR)(other+0x948)<=0x13B) ? 3 : 0);

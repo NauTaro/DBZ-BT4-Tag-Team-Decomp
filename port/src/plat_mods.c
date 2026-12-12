@@ -33,6 +33,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include "port_asset_bank.h"
+#include "port_addr.h"
 #define fopen Port_BankFopen
 #include <stdlib.h>
 #include <string.h>
@@ -3792,10 +3793,10 @@ static int warrior_pieces_cached(const int32_t *w) {
 }
 
 int Port_WarriorPieces(uint32_t warriorAddr, uint32_t outAddr, int max) {
-    int32_t *out = (int32_t *)(uintptr_t)outAddr;
+    int32_t *out = (int32_t *)Port_Ptr(outAddr);
     int i;
 
-    if (!warrior_pieces_cached((const int32_t *)(uintptr_t)warriorAddr)) {
+    if (!warrior_pieces_cached((const int32_t *)Port_Ptr(warriorAddr))) {
         return 0;
     }
     for (i = 0; i < sPieces.n && i < max; i++) {
@@ -3815,8 +3816,8 @@ static int sShapeTouched; /* the model on screen has had edits made on it (so it
 static uint32_t sShapeModel;
 
 int Port_WarriorShapeLive(uint32_t warriorAddr, uint32_t mdlAddr, int extraNode, int extraPiece) {
-    const int32_t *w = (const int32_t *)(uintptr_t)warriorAddr;
-    uint8_t *m = (uint8_t *)(uintptr_t)mdlAddr;
+    const int32_t *w = (const int32_t *)Port_Ptr(warriorAddr);
+    uint8_t *m = (uint8_t *)Port_Ptr(mdlAddr);
     static WpRec a[WP_MAX_RECS * 2], b[WP_MAX_RECS * 2];
     static int32_t edit[(WARRIOR_EDITS + 1) * WP_EDIT_WORDS];
     int na, nb, i, k, edits;
@@ -3912,7 +3913,7 @@ int Port_FighterMoveFx(int chara, int slot) {
    up to `max` records of {key, average colour 0xBBGGRR, palette colours | flags << 16 (1 the face's own, 2 skin, 4
    hair), the parts using it (1 << slot)}. */
 int Port_WarriorRegions(uint32_t warriorAddr, uint32_t outAddr, int max) {
-    const int32_t *w = (const int32_t *)(uintptr_t)warriorAddr;
+    const int32_t *w = (const int32_t *)Port_Ptr(warriorAddr);
 
     int groups[WP_SPLIT_GROUPS], ng;
 
@@ -3920,15 +3921,15 @@ int Port_WarriorRegions(uint32_t warriorAddr, uint32_t outAddr, int max) {
         return 0;
     }
     ng = warrior_groups_of(w, groups);
-    return warrior_regions(sLookTex, sLookTexSize, sLookMdl, sLookMdlSize, (int32_t *)(uintptr_t)outAddr, max, NULL, groups, ng);
+    return warrior_regions(sLookTex, sLookTexSize, sLookMdl, sLookMdlSize, (int32_t *)Port_Ptr(outAddr), max, NULL, groups, ng);
 }
 
 /* Which palette colours of a warrior's look are in region `key`: mask[p * 16 + k] = 1 for colour k of palette p (the
    palettes in the texture file's order, PSMT4 ones only, as the game's file of the made warrior has them). Returns
    how many palettes. */
 int Port_WarriorZoneMask(uint32_t warriorAddr, int key, int own, uint32_t maskAddr) {
-    const int32_t *w = (const int32_t *)(uintptr_t)warriorAddr;
-    uint8_t *mask = (uint8_t *)(uintptr_t)maskAddr;
+    const int32_t *w = (const int32_t *)Port_Ptr(warriorAddr);
+    uint8_t *mask = (uint8_t *)Port_Ptr(maskAddr);
     static int32_t reg[WARRIOR_ZONES * 4];
     static int8_t which[64 * 16];
     uint32_t at[64];
@@ -3957,8 +3958,8 @@ static uint8_t *sPaintBefore;      /* the texture file on screen as it was befor
 static const uint8_t *sPaintAfter; /* (and that file, painted) */
 
 int Port_WarriorPaintLive(uint32_t warriorAddr, uint32_t texAddr) {
-    const int32_t *w = (const int32_t *)(uintptr_t)warriorAddr;
-    uint8_t *d = (uint8_t *)(uintptr_t)texAddr;
+    const int32_t *w = (const int32_t *)Port_Ptr(warriorAddr);
+    uint8_t *d = (uint8_t *)Port_Ptr(texAddr);
     static int keys[WARRIOR_COLOURS], parts[WARRIOR_COLOURS];
     static uint32_t rgbs[WARRIOR_COLOURS];
     uint32_t n, i;
@@ -4070,7 +4071,7 @@ static void warrior_expr_orig(void) {
    made to follow the look's colours to the painted ones, as the builder does (warrior_recolour_follow). Never from
    the last paint (that drifted: the brows came and went as the eyes blinked). */
 int Port_WarriorPaintFollow(uint32_t exprAddr) {
-    uint8_t *e = (uint8_t *)(uintptr_t)exprAddr;
+    uint8_t *e = (uint8_t *)Port_Ptr(exprAddr);
     uint32_t n, i, size;
     int j;
 
@@ -5964,6 +5965,7 @@ static uint64_t warrior_shape_stamp(uint64_t stamp, const char *dir) {
 }
 
 static uint64_t warrior_recipe_stamp(const char *dir) {
+    extern int Port_GameProfileEnglish(void);
     /* Rebuild cached packs that were composed with alternate damage textures. */
     const uint64_t seed = 14695981039346656037ull ^ UINT64_C(0x5A57434C45414E01);
     char path[700];
@@ -5993,7 +5995,8 @@ static uint64_t warrior_recipe_stamp(const char *dir) {
         closedir(dp);
     }
     /* Invalidate generated files that predate the BT4 camera and facial fixes. */
-    return stamp ^ paint ^ UINT64_C(0x6ed2b402721da5e3);
+    return stamp ^ paint ^ UINT64_C(0x6ed2b402721da5e3) ^
+           (Port_GameProfileEnglish() ? UINT64_C(0x656e2d7761727269) : 0);
 }
 
 static int warrior_generated_path(const char *name) {
@@ -6766,7 +6769,7 @@ static void warrior_init(PortWarrior *w) {
 }
 
 void Port_WarriorInit(uint32_t outAddr) {
-    PortWarrior *w = (PortWarrior *)(uintptr_t)outAddr;
+    PortWarrior *w = (PortWarrior *)Port_Ptr(outAddr);
 
     warrior_init(w);
     w->body = 3;
@@ -7016,7 +7019,7 @@ static void warrior_read(const char *folder, PortWarrior *w) {
 }
 
 void Port_WarriorGet(int i, uint32_t outAddr) {
-    PortWarrior *w = (PortWarrior *)(uintptr_t)outAddr;
+    PortWarrior *w = (PortWarrior *)Port_Ptr(outAddr);
     char path[600];
     struct stat st;
 
@@ -7033,7 +7036,7 @@ void Port_WarriorGet(int i, uint32_t outAddr) {
 
 /* What went wrong when its files were made (warrior_error.txt), "" nothing. */
 void Port_WarriorError(int i, uint32_t outAddr, int size) {
-    char *out = (char *)(uintptr_t)outAddr, path[600];
+    char *out = (char *)Port_Ptr(outAddr), path[600];
     FILE *fp;
 
     out[0] = '\0';
@@ -7163,7 +7166,7 @@ static void paint_copy_dir(const char *from, const char *to) { /* (to: emptied, 
 
 /* The editor opens a warrior (folder "": a new one): its drawings to be worked on. */
 void Port_PaintBegin(uint32_t folderAddr) {
-    const char *folder = (const char *)(uintptr_t)folderAddr;
+    const char *folder = (const char *)Port_Ptr(folderAddr);
     char from[600], to[600];
 
     ensure();
@@ -7221,9 +7224,9 @@ int Port_PaintSave(int key, uint32_t idxAddr, int w, int h, uint32_t palAddr) {
     hd[2] = (uint32_t)h;
     hd[3] = palAddr != 0 || keepPal;
     fwrite(hd, 4, 4, fp);
-    fwrite((const void *)(uintptr_t)idxAddr, 1, (size_t)(w * h), fp);
+    fwrite((const void *)Port_Ptr(idxAddr), 1, (size_t)(w * h), fp);
     if (palAddr != 0) {
-        fwrite((const void *)(uintptr_t)palAddr, 4, 16, fp);
+        fwrite((const void *)Port_Ptr(palAddr), 4, 16, fp);
     } else if (keepPal) {
         fwrite(oldPal, 4, 16, fp);
     }
@@ -7259,7 +7262,7 @@ static void paint_undo_put(int s, const uint8_t *idx, int n) {
 }
 
 int Port_PaintUndo(int op, uint32_t idxAddr, int w, int h) {
-    uint8_t *idx = (uint8_t *)(uintptr_t)idxAddr;
+    uint8_t *idx = (uint8_t *)Port_Ptr(idxAddr);
     int n = w * h, from = op == 1 ? 0 : 1;
 
     if (op == 3 || w != sUndoW || h != sUndoH) {
@@ -7310,7 +7313,7 @@ int Port_DecalLoad(uint32_t pathAddr, uint32_t idxAddr, int w, int h, uint32_t p
     int y;
 
     Port_DecalEnd();
-    if (w <= 0 || h <= 0 || w > 1024 || h > 1024 || (src = SDL_LoadSurface((const char *)(uintptr_t)pathAddr)) == NULL) {
+    if (w <= 0 || h <= 0 || w > 1024 || h > 1024 || (src = SDL_LoadSurface((const char *)Port_Ptr(pathAddr))) == NULL) {
         return 0;
     }
     c = SDL_ConvertSurface(src, SDL_PIXELFORMAT_RGBA32);
@@ -7334,8 +7337,8 @@ int Port_DecalLoad(uint32_t pathAddr, uint32_t idxAddr, int w, int h, uint32_t p
         memcpy(sDecal + (size_t)y * (size_t)c->w * 4, (const uint8_t *)c->pixels + (size_t)y * (size_t)c->pitch, (size_t)c->w * 4);
     }
     SDL_DestroySurface(c);
-    memcpy(sDecalBase, (const void *)(uintptr_t)idxAddr, (size_t)(w * h));
-    memcpy(sDecalPal, (const void *)(uintptr_t)palAddr, sizeof(sDecalPal));
+    memcpy(sDecalBase, (const void *)Port_Ptr(idxAddr), (size_t)(w * h));
+    memcpy(sDecalPal, (const void *)Port_Ptr(palAddr), sizeof(sDecalPal));
     sDecalTW = w;
     sDecalTH = h;
     return sDecalW | sDecalH << 16;
@@ -7351,7 +7354,7 @@ static void decal_stamp(uint8_t *idx, int tw, int th, const uint8_t *img, int iw
 /* The texture (into idxAddr) with the picture on it: its middle at (cx, cy), `size` texture pixels across (hundredths),
    turned `turn` quarter turns. */
 void Port_DecalShow(int cx100, int cy100, int size100, int turn, uint32_t idxAddr) {
-    uint8_t *idx = (uint8_t *)(uintptr_t)idxAddr;
+    uint8_t *idx = (uint8_t *)Port_Ptr(idxAddr);
     int i;
 
     if (sDecal == NULL || sDecalBase == NULL) {
@@ -7438,6 +7441,7 @@ static void decal_stamp(uint8_t *idx, int tw, int th, const uint8_t *img, int iw
 static int png_write(const char *path, const uint8_t *rgba, int w, int h);
 typedef struct PaintLayer {
     char file[64];
+    char name[32];
     int x, y, w, turn;
 } PaintLayer;
 
@@ -7455,7 +7459,11 @@ static int layers_read(int key, PaintLayer *l) {
         return 0;
     }
     while (n < LAYERS_MAX && fgets(line, sizeof(line), fp) != NULL) {
-        if (sscanf(line, "%63s %d %d %d %d", l[n].file, &l[n].x, &l[n].y, &l[n].w, &l[n].turn) == 5) {
+        int offset = 0;
+        if (sscanf(line, "%63s %d %d %d %d%n", l[n].file, &l[n].x, &l[n].y, &l[n].w, &l[n].turn, &offset) == 5) {
+            const char *name = line + offset;
+            if (*name == '\t') name++;
+            snprintf(l[n].name, sizeof(l[n].name), "%.*s", (int)strcspn(name, "\r\n"), name);
             n++;
         }
     }
@@ -7463,7 +7471,7 @@ static int layers_read(int key, PaintLayer *l) {
     return n;
 }
 
-static void layers_write(int key, const PaintLayer *l, int n) {
+static int layers_write(int key, const PaintLayer *l, int n) {
     char path[700];
     FILE *fp;
     int i;
@@ -7471,15 +7479,28 @@ static void layers_write(int key, const PaintLayer *l, int n) {
     layer_path(key, "_layers.txt", path, sizeof(path));
     if (n <= 0) {
         remove(path);
-        return;
+        return 1;
     }
     if ((fp = fopen(path, "w")) == NULL) {
-        return;
+        return 0;
     }
     for (i = 0; i < n; i++) {
-        fprintf(fp, "%s %d %d %d %d\n", l[i].file, l[i].x, l[i].y, l[i].w, l[i].turn & 3);
+        fprintf(fp, "%s %d %d %d %d\t%s\n", l[i].file, l[i].x, l[i].y, l[i].w, l[i].turn & 3, l[i].name);
     }
-    fclose(fp);
+    return fclose(fp) == 0;
+}
+
+int Port_LayerName(int key, int i, char *name, int cap, int renameLayer) {
+    PaintLayer layers[LAYERS_MAX];
+    int count = layers_read(key, layers);
+    if (name == NULL || cap <= 0 || i < 0 || i >= count) return 0;
+    PaintLayer *layer = &layers[i];
+    if (!renameLayer) {
+        snprintf(name, (size_t)cap, "%s", layer->name);
+        return 1;
+    }
+    snprintf(layer->name, sizeof(layer->name), "%.*s", (int)strcspn(name, "\r\n\t"), name);
+    return layers_write(key, layers, count);
 }
 
 /* A layer's picture as RGBA (malloc'ed). */
@@ -7561,8 +7582,8 @@ int Port_LayerCount(int key) {
    the texture as it is, pal its colours): out = {x, y, width (hundredths), turn, its width | height << 16}. 1 done. */
 int Port_LayerEdit(int key, int i, uint32_t idxAddr, int w, int h, uint32_t palAddr, uint32_t outAddr) {
     static PaintLayer l[LAYERS_MAX];
-    int32_t *out = (int32_t *)(uintptr_t)outAddr;
-    uint8_t *idx = (uint8_t *)(uintptr_t)idxAddr, *all;
+    int32_t *out = (int32_t *)Port_Ptr(outAddr);
+    uint8_t *idx = (uint8_t *)Port_Ptr(idxAddr), *all;
     int n = layers_read(key, l), k, iw, ih;
 
     Port_DecalEnd();
@@ -7578,7 +7599,7 @@ int Port_LayerEdit(int key, int i, uint32_t idxAddr, int w, int h, uint32_t palA
         Port_DecalEnd();
         return 0;
     }
-    memcpy(sDecalPal, (const void *)(uintptr_t)palAddr, sizeof(sDecalPal));
+    memcpy(sDecalPal, (const void *)Port_Ptr(palAddr), sizeof(sDecalPal));
     memcpy(all, sDecalBase, (size_t)(w * h));
     layers_compose(l, n, -1, all, w, h, sDecalPal);
     for (k = 0; k < w * h; k++) { /* (drawn over the pictures since: kept on top) */
@@ -7603,7 +7624,7 @@ int Port_LayerEdit(int key, int i, uint32_t idxAddr, int w, int h, uint32_t palA
 int Port_LayerKeep(int key, int i, uint32_t pathAddr, int x100, int y100, int w100, int turn) {
     static PaintLayer l[LAYERS_MAX];
     int n = layers_read(key, l);
-    PaintLayer e;
+    PaintLayer e = {0};
 
     if (i >= 0 && i < n) {
         e = l[i];
@@ -7611,7 +7632,7 @@ int Port_LayerKeep(int key, int i, uint32_t pathAddr, int x100, int y100, int w1
         n--;
     } else {
         char to[700], base[700];
-        const char *from = (const char *)(uintptr_t)pathAddr;
+        const char *from = (const char *)Port_Ptr(pathAddr);
         int k;
 
         if (n >= LAYERS_MAX || from == NULL || sDecalBase == NULL) {
@@ -7655,7 +7676,7 @@ int Port_LayerKeep(int key, int i, uint32_t pathAddr, int x100, int y100, int w1
    over the pictures kept. 1 done. */
 int Port_LayerRemove(int key, int i, uint32_t idxAddr, int w, int h, uint32_t palAddr) {
     static PaintLayer l[LAYERS_MAX];
-    uint8_t *idx = (uint8_t *)(uintptr_t)idxAddr, *all, *base;
+    uint8_t *idx = (uint8_t *)Port_Ptr(idxAddr), *all, *base;
     int n = layers_read(key, l), k;
     char path[760];
 
@@ -7670,8 +7691,8 @@ int Port_LayerRemove(int key, int i, uint32_t idxAddr, int w, int h, uint32_t pa
         return 0;
     }
     memcpy(all, base, (size_t)(w * h));
-    layers_compose(l, n, -1, all, w, h, (const uint32_t *)(uintptr_t)palAddr);
-    layers_compose(l, n, i, base, w, h, (const uint32_t *)(uintptr_t)palAddr);
+    layers_compose(l, n, -1, all, w, h, (const uint32_t *)Port_Ptr(palAddr));
+    layers_compose(l, n, i, base, w, h, (const uint32_t *)Port_Ptr(palAddr));
     for (k = 0; k < w * h; k++) {
         idx[k] = idx[k] != all[k] ? idx[k] : base[k];
     }
@@ -7708,9 +7729,9 @@ void Port_PaintClear(int key) {
 /* Picture file pathAddr put on texture `key` (w x h): fitted to it, in 16 colours of its own (the most used ones,
    merged), see-through where it is. Its colour numbers and colours to idxAddr / palAddr too. 1 done. */
 int Port_PaintImport(int key, uint32_t pathAddr, int w, int h, uint32_t idxAddr, uint32_t palAddr) {
-    const char *file = (const char *)(uintptr_t)pathAddr;
-    uint8_t *idx = (uint8_t *)(uintptr_t)idxAddr;
-    uint32_t *pal = (uint32_t *)(uintptr_t)palAddr;
+    const char *file = (const char *)Port_Ptr(pathAddr);
+    uint8_t *idx = (uint8_t *)Port_Ptr(idxAddr);
+    uint32_t *pal = (uint32_t *)Port_Ptr(palAddr);
     SDL_Surface *src, *c;
     static uint32_t px[1024 * 1024];
     static int hist[4096];
@@ -7842,8 +7863,8 @@ static void remove_tree(const char *path, int depth);
 int PortTbo_SetPicture(const unsigned int *rgba, int w, int h);
 
 int Port_PictureIndexed(uint32_t idxAddr, int w, int h, uint32_t palAddr) {
-    const uint8_t *idx = (const uint8_t *)(uintptr_t)idxAddr;
-    const uint32_t *pal = (const uint32_t *)(uintptr_t)palAddr;
+    const uint8_t *idx = (const uint8_t *)Port_Ptr(idxAddr);
+    const uint32_t *pal = (const uint32_t *)Port_Ptr(palAddr);
     static uint32_t *buf;
     int f, x, y, i, ok;
 
@@ -7875,13 +7896,13 @@ int Port_PictureIndexed(uint32_t idxAddr, int w, int h, uint32_t palAddr) {
 }
 
 void Port_WarriorCostumesNext(uint32_t cosAddr, int mask) {
-    sSaveCos = (const PortWarrior *)(uintptr_t)cosAddr;
+    sSaveCos = (const PortWarrior *)Port_Ptr(cosAddr);
     sSaveCosMask = mask;
 }
 
 int Port_WarriorCostumeRead(uint32_t folderAddr, int k, uint32_t outAddr) {
-    const char *folder = (const char *)(uintptr_t)folderAddr;
-    PortWarrior *out = (PortWarrior *)(uintptr_t)outAddr;
+    const char *folder = (const char *)Port_Ptr(folderAddr);
+    PortWarrior *out = (PortWarrior *)Port_Ptr(outAddr);
     static PortWarrior w;
     char sub[160];
 
@@ -7914,8 +7935,7 @@ int Port_WarriorCostumeRead(uint32_t folderAddr, int k, uint32_t outAddr) {
     return 1;
 }
 
-int Port_WarriorSave(int i, uint32_t inAddr) {
-    const PortWarrior *w = (const PortWarrior *)(uintptr_t)inAddr;
+int Port_WarriorSave(int i, const PortWarrior *w) {
     const PortWarrior *costumes = sSaveCos;
     char folder[64], path[600];
 
@@ -8147,7 +8167,7 @@ int Port_WarriorRampShort(void) {
 }
 
 int Port_WarriorPreview(uint32_t inAddr) {
-    const PortWarrior *w = (const PortWarrior *)(uintptr_t)inAddr;
+    const PortWarrior *w = (const PortWarrior *)Port_Ptr(inAddr);
     static PortWarrior bare;
     char path[600];
     DIR *dp;
@@ -8210,7 +8230,7 @@ int Port_WarriorPreview(uint32_t inAddr) {
 /* Only the colours changed since the preview was made: its model file painted again. 1 done (the screen reads it
    again), 0 the preview must be made again (something else changed). */
 int Port_WarriorPreviewPaint(uint32_t inAddr) {
-    const PortWarrior *w = (const PortWarrior *)(uintptr_t)inAddr;
+    const PortWarrior *w = (const PortWarrior *)Port_Ptr(inAddr);
     Port_CrashWarrior(ZW_CRASH_REPAINT, w->body, w->colours);
     static PortWarrior bare;
 
@@ -8264,8 +8284,8 @@ static int warrior_tinted(const int32_t *w) {
    eyedropper's key with colour 16), its most drawn colour now (0xBBGGRR), width | height << 12 | kind << 24 (1 the
    face texture, 2 the hair's), the parts drawing it}; each picture once, the ones drawn nowhere left out. */
 int Port_WarriorTextures(uint32_t warriorAddr, uint32_t outAddr, int max) {
-    const int32_t *w = (const int32_t *)(uintptr_t)warriorAddr;
-    int32_t *out = (int32_t *)(uintptr_t)outAddr;
+    const int32_t *w = (const int32_t *)Port_Ptr(warriorAddr);
+    int32_t *out = (int32_t *)Port_Ptr(outAddr);
     static WcTexInfo ti;
     static uint32_t hairKey[32];
     static WpRec recs[WP_MAX_RECS * 2];
@@ -8352,9 +8372,9 @@ int Port_WarriorTextures(uint32_t warriorAddr, uint32_t outAddr, int max) {
    pixel, row after row, into idxAddr (capacity bytes); its 16 colours now and the 16 it had (0xAABBGGRR) into
    palAddr. Returns width | height << 16, 0 none. */
 int Port_WarriorTexturePicture(uint32_t warriorAddr, int key, uint32_t idxAddr, int capacity, uint32_t palAddr) {
-    const int32_t *w = (const int32_t *)(uintptr_t)warriorAddr;
-    uint8_t *idx = (uint8_t *)(uintptr_t)idxAddr;
-    uint32_t *pal = (uint32_t *)(uintptr_t)palAddr;
+    const int32_t *w = (const int32_t *)Port_Ptr(warriorAddr);
+    uint8_t *idx = (uint8_t *)Port_Ptr(idxAddr);
+    uint32_t *pal = (uint32_t *)Port_Ptr(palAddr);
     static WcTexInfo ti;
     int t, k;
 
@@ -8424,7 +8444,7 @@ int Port_WarriorTexturePicture(uint32_t warriorAddr, int key, uint32_t idxAddr, 
 
 /* (Z Warriors: a line in the log, its test without hands) */
 void Port_ZwLogLine(uint32_t lineAddr) {
-    fprintf(stderr, "bt3: %s\n", (const char *)(uintptr_t)lineAddr);
+    fprintf(stderr, "bt3: %s\n", (const char *)Port_Ptr(lineAddr));
     fflush(stderr);
 }
 
@@ -8681,7 +8701,7 @@ int Port_WarriorCopy(int i) {
     if (strlen(w.name) + 7 < sizeof(w.name)) {
         strcat(w.name, " (copy)");
     }
-    return Port_WarriorSave(-1, (uint32_t)(uintptr_t)&w);
+    return Port_WarriorSave(-1, &w);
 }
 
 /* Takes warrior i out (its folder goes to <data>/mods_removed, as the Mod Manager's removing does). */
@@ -8718,8 +8738,7 @@ int Port_WarriorRemove(int i) {
 
 /* The name of a fighter's move in slot 0..4 (Blast 1 x2, Blast 2 x2, Ultimate): its line in the English move list
    of the disc's model file, "" when there is none. */
-void Port_FighterMove(int chara, int slot, uint32_t outAddr, int size) {
-    char *out = (char *)(uintptr_t)outAddr;
+void Port_FighterMove(int chara, int slot, char *out, int size) {
     static char cache[CHARA_COUNT + MOD_REF_MAX][5][40];
     static unsigned char have[CHARA_COUNT + MOD_REF_MAX];
     WarriorPak p;
@@ -9380,7 +9399,7 @@ static void fill_info(const Mod *m, PortModInfo *out, int index) {
 /* The maker's lines of mod i's mod.txt: author (32 bytes), version (16), description (200) at outAddr, one after
    the other. */
 void Port_ModAbout(int i, uint32_t outAddr) {
-    char *out = (char *)(uintptr_t)outAddr;
+    char *out = (char *)Port_Ptr(outAddr);
 
     memset(out, 0, 248);
     if (i >= 0 && i < sModCount) {
@@ -9449,7 +9468,7 @@ void Port_ModShowFolder(int i) {
 }
 
 void Port_ModGetInfo(int i, uint32_t outAddr) {
-    PortModInfo *out = (PortModInfo *)(uintptr_t)outAddr;
+    PortModInfo *out = (PortModInfo *)Port_Ptr(outAddr);
 
     ensure();
     if (i < 0 || i >= sModCount) {
@@ -9527,7 +9546,7 @@ void Port_ModSet(int i, int field, int value) {
 
 /* which: 0 the white name, 1 the yellow one, 2 the author, 3 the version, 4 the description */
 void Port_ModSetText(int i, int which, uint32_t strAddr) {
-    const char *s = (const char *)(uintptr_t)strAddr;
+    const char *s = (const char *)Port_Ptr(strAddr);
 
     if (i < 0 || i >= sModCount) {
         return;
@@ -9547,7 +9566,7 @@ void Port_ModSetText(int i, int which, uint32_t strAddr) {
 }
 
 void Port_CharaName(int chara, uint32_t outAddr, int size) {
-    char *out = (char *)(uintptr_t)outAddr;
+    char *out = (char *)Port_Ptr(outAddr);
     const char *s = warrior_who_shown(chara);
 
     snprintf(out, (size_t)size, "%s", s != NULL ? s : "?");
@@ -9567,7 +9586,7 @@ void Port_RosterMove(int skin, int dir) {
 }
 
 int Port_ReadFile(uint32_t pathAddr, uint32_t bufAddr, int max) {
-    FILE *fp = fopen((const char *)(uintptr_t)pathAddr, "rb");
+    FILE *fp = fopen((const char *)Port_Ptr(pathAddr), "rb");
     long size;
     int got;
 
@@ -9581,7 +9600,7 @@ int Port_ReadFile(uint32_t pathAddr, uint32_t bufAddr, int max) {
         fclose(fp);
         return 0;
     }
-    got = (int)fread((void *)(uintptr_t)bufAddr, 1, (size_t)size, fp);
+    got = (int)fread((void *)Port_Ptr(bufAddr), 1, (size_t)size, fp);
     fclose(fp);
     return got;
 }
@@ -9647,7 +9666,7 @@ int Port_RemovedList(void) {
 }
 
 void Port_RemovedName(int i, uint32_t outAddr) {
-    snprintf((char *)(uintptr_t)outAddr, 64, "%s", i >= 0 && i < sGoneCount ? sGone[i] : "");
+    snprintf((char *)Port_Ptr(outAddr), 64, "%s", i >= 0 && i < sGoneCount ? sGone[i] : "");
 }
 
 /* Puts removed mod i back into the library (off); returns its index there, -1 when it could not be moved. */
@@ -9836,12 +9855,12 @@ static void trans_get(int who, PortTrans *out) {
    part is set here). */
 void Port_TransGet(int who, uint32_t outAddr) {
     ensure();
-    trans_get(who, (PortTrans *)(uintptr_t)outAddr);
+    trans_get(who, (PortTrans *)Port_Ptr(outAddr));
 }
 
 /* Keeps what the FORMS screen made; in->set 0 / fuseSet 0: that part goes back to the fighter's own. */
 void Port_TransSet(int who, uint32_t inAddr) {
-    const PortTrans *in = (const PortTrans *)(uintptr_t)inAddr;
+    const PortTrans *in = (const PortTrans *)Port_Ptr(inAddr);
     int k;
 
     if (who >= REF_MOD && who - REF_MOD < sModCount) {
@@ -9997,7 +10016,7 @@ int Port_WarriorFusionPartner(uint32_t param, int index) {
    Called when a character pack has been bound, with the id of the model file it came from. */
 void Port_TransApplyFile(int modelFile, uint32_t paramAddr) {
     static int none[7] = {-1, -1, -1, -1, -1, -1, -1};
-    uint8_t *p = (uint8_t *)(uintptr_t)paramAddr;
+    uint8_t *p = (uint8_t *)Port_Ptr(paramAddr);
     PortTrans t, ref;
     int skins[7], partners[3] = {-2, -2, -2}, who, k, j;
 
@@ -10106,8 +10125,8 @@ static void sk_utf16(const char *text, uint16_t *out, int max) {
 }
 
 void Port_CharRefLabel(uint32_t textAddr, uint32_t outAddr, int capacity) {
-    const char *text = (const char *)(uintptr_t)textAddr;
-    uint16_t *out = (uint16_t *)(uintptr_t)outAddr;
+    const char *text = (const char *)Port_Ptr(textAddr);
+    uint16_t *out = (uint16_t *)Port_Ptr(outAddr);
     if (capacity < 2) return;
     out[0] = 0xFEFF;
     sk_utf16(text, out + 1, capacity - 1);
@@ -10219,7 +10238,7 @@ static void sk_entries(const PortTrans *t, const PortTrans *ref, int self) {
 /* Writes the fighter of a model file a skill list of its own when its transformations or fusions are set here:
    scriptSlot is the object's pointer to its list (object + 0xBC), buf / words a buffer of the game's to write it in. */
 void Port_SkillRewrite(int modelFile, uint32_t scriptSlot, uint32_t bufAddr, int words) {
-    uint32_t *slot = (uint32_t *)(uintptr_t)scriptSlot;
+    uint32_t *slot = (uint32_t *)Port_Ptr(scriptSlot);
     const uint16_t *src;
     PortTrans t, ref;
     int skins[7], who, self, n, at, skip = 0, done = 0;
@@ -10232,7 +10251,7 @@ void Port_SkillRewrite(int modelFile, uint32_t scriptSlot, uint32_t bufAddr, int
         return;
     }
     self = Port_CharaOfFile(modelFile);
-    src = (const uint16_t *)(uintptr_t)*slot;
+    src = (const uint16_t *)Port_Ptr(*slot);
     for (n = 1; n < SK_MAX - 3; n++) { /* start after the byte-order mark */
         if (src[n] == 0) {
             return;
@@ -10244,7 +10263,7 @@ void Port_SkillRewrite(int modelFile, uint32_t scriptSlot, uint32_t bufAddr, int
     if (n >= SK_MAX - 3) {
         return;
     }
-    sk_out = (uint16_t *)(uintptr_t)bufAddr;
+    sk_out = (uint16_t *)Port_Ptr(bufAddr);
     sk_cap = words - 64;
     sk_len = 1;
     sk_out[0] = src[0];
@@ -11303,7 +11322,7 @@ static void default_square(const uint8_t *idx, const uint8_t *pal, int *x0, int 
 /* The names of mod i's blasts, from the move list of its first costume (the first language that has one): up to `max`
    lines of 40 bytes at outAddr. Returns how many there are. */
 int Port_ModMoves(int i, uint32_t outAddr, int max) {
-    char (*out)[40] = (char (*)[40])(uintptr_t)outAddr;
+    char (*out)[40] = (char (*)[40])Port_Ptr(outAddr);
     char path[700];
     uint8_t *d;
     long len;
@@ -11542,7 +11561,7 @@ static int mod_chip(int i, uint32_t outAddr, int max, int allowStock) {
             memcpy(o + 0x60 + 0x1080 + 0x60 + csm1(k) * 4, &pal[k * 4], 4);
         }
     }
-    memcpy((void *)(uintptr_t)outAddr, m->chipData, 5504);
+    memcpy((void *)Port_Ptr(outAddr), m->chipData, 5504);
     return 5504;
 }
 
@@ -11567,7 +11586,7 @@ static int dir_cmp(const void *a, const void *b) {
 
 /* Lists a folder ("" = the drives): folders first, then the files a mod is made of. Returns the number of entries. */
 int Port_DirOpen(uint32_t pathAddr) {
-    const char *path = (const char *)(uintptr_t)pathAddr;
+    const char *path = (const char *)Port_Ptr(pathAddr);
     DirEnt *ents;
     int n, k;
 
@@ -11617,7 +11636,7 @@ int Port_DirOpen(uint32_t pathAddr) {
 
 /* Keeps of the folder listed last the entries whose name has `text` in it (any case; "" = all). Returns the count. */
 int Port_DirFilter(uint32_t textAddr) {
-    const char *text = (const char *)(uintptr_t)textAddr;
+    const char *text = (const char *)Port_Ptr(textAddr);
     char want[64], name[128];
     int i;
 
@@ -11633,7 +11652,7 @@ int Port_DirFilter(uint32_t textAddr) {
 }
 
 void Port_DirGet(int i, uint32_t outAddr) {
-    PortDirEntry *out = (PortDirEntry *)(uintptr_t)outAddr;
+    PortDirEntry *out = (PortDirEntry *)Port_Ptr(outAddr);
 
     memset(out, 0, sizeof(*out));
     out->chara = -1;
@@ -11648,7 +11667,7 @@ void Port_DirGet(int i, uint32_t outAddr) {
    (Port_ModPreview(-2)) and the chip (Port_ModChip(-2)). Returns 1 when it holds a character mod, 2 when it holds
    mods of several fighters (a batch: info.charas says how many; adding it adds a mod per fighter), 0 neither. */
 int Port_DirLook(uint32_t pathAddr, uint32_t outAddr) {
-    const char *path = (const char *)(uintptr_t)pathAddr;
+    const char *path = (const char *)Port_Ptr(pathAddr);
     const char *base = strrchr(path, '/');
     int is;
 
@@ -11665,7 +11684,7 @@ int Port_DirLook(uint32_t pathAddr, uint32_t outAddr) {
     }
     sBrowseMod.chipData = NULL;
     if (outAddr != 0) {
-        fill_info(&sBrowseMod, (PortModInfo *)(uintptr_t)outAddr, -1);
+        fill_info(&sBrowseMod, (PortModInfo *)Port_Ptr(outAddr), -1);
     }
     return is;
 }
@@ -12261,7 +12280,7 @@ int Port_ModImport(uint32_t pathAddr) {
     int n;
 
     import_reset();
-    n = import_path((const char *)(uintptr_t)pathAddr, 0);
+    n = import_path((const char *)Port_Ptr(pathAddr), 0);
     Port_ModRescan();
     return n > 0 || sImportSkipped > 0 ? Port_ModImportInfo(0) : -1;
 }
@@ -12270,7 +12289,7 @@ int Port_ModImportAll(uint32_t pathAddr) {
     int n;
 
     import_reset();
-    n = import_path((const char *)(uintptr_t)pathAddr, 1);
+    n = import_path((const char *)Port_Ptr(pathAddr), 1);
     Port_ModRescan();
     return n;
 }
@@ -12279,7 +12298,7 @@ int Port_ModImportAll(uint32_t pathAddr) {
    (when not 0) how many it left out because the library has them already. */
 int Port_ModImportInfo(uint32_t skippedAddr) {
     if (skippedAddr != 0) {
-        *(int32_t *)(uintptr_t)skippedAddr = sImportSkipped;
+        *(int32_t *)Port_Ptr(skippedAddr) = sImportSkipped;
     }
     if (sImportSelf) {
         return -2;
@@ -12299,7 +12318,7 @@ int Port_DropTake(uint32_t outAddr) {
         return 0;
     }
     if (outAddr != 0) {
-        memcpy((void *)(uintptr_t)outAddr, sDropped, sizeof(sDropped));
+        memcpy((void *)Port_Ptr(outAddr), sDropped, sizeof(sDropped));
     }
     sDropped[0] = '\0';
     return 1;
@@ -12335,7 +12354,7 @@ int Port_ModPortrait(int i, uint32_t outAddr, int max) {
         free(d);
         return 0;
     }
-    memcpy((void *)(uintptr_t)outAddr, d, (size_t)len);
+    memcpy((void *)Port_Ptr(outAddr), d, (size_t)len);
     free(d);
     return (int)len;
 }
@@ -12391,13 +12410,13 @@ void Port_WarriorPickAsset(int voice) {
 
 int Port_WarriorAssetTake(uint32_t outAddr) {
     int result = SDL_GetAtomicInt(&sWarriorAssetChoice);
-    if (result > 0) memcpy((void *)(uintptr_t)outAddr, sWarriorAssetPath, sizeof(sWarriorAssetPath));
+    if (result > 0) memcpy((void *)Port_Ptr(outAddr), sWarriorAssetPath, sizeof(sWarriorAssetPath));
     return result;
 }
 
 int Port_WarriorObjImport(uint32_t warriorAddr, int slot, uint32_t pathAddr) {
-    PortWarrior *w = (PortWarrior *)(uintptr_t)warriorAddr;
-    const char *path = (const char *)(uintptr_t)pathAddr;
+    PortWarrior *w = (PortWarrior *)Port_Ptr(warriorAddr);
+    const char *path = (const char *)Port_Ptr(pathAddr);
     char id[17];
     WarriorObj *obj;
     FILE *fp;
@@ -12861,7 +12880,7 @@ int Port_ModArtBase(int i, uint32_t outAddr, int max) {
         free(raw);
         return 0;
     }
-    memcpy((void *)(uintptr_t)outAddr, raw, size);
+    memcpy((void *)Port_Ptr(outAddr), raw, size);
     free(raw);
     return (int)size;
 }
@@ -12966,7 +12985,7 @@ void Port_ModArtReset(int i) {
 
 /* A picture file (PNG or BMP) as what mod i's portrait is made from: copied into the mod's folder. */
 int Port_ModArtSource(int i, uint32_t pathAddr) {
-    const char *path = (const char *)(uintptr_t)pathAddr;
+    const char *path = (const char *)Port_Ptr(pathAddr);
     Mod *m = art_mod(i);
     const char *ext = strrchr(path, '.');
     char to[700], name[64];
@@ -13298,7 +13317,7 @@ static TextList *text_list(int n) {
 
 /* Line i of a list (1 moves, 2 items, 3 maps, 4 songs): 48 bytes at outAddr. 1 = there is one. */
 int Port_ModListName(int list, int i, uint32_t outAddr) {
-    char *out = (char *)(uintptr_t)outAddr;
+    char *out = (char *)Port_Ptr(outAddr);
     TextList *l;
 
     out[0] = '\0';
@@ -13350,7 +13369,7 @@ int Port_SkinVoice(int chara, int code) {
 
 /* The Z-items a costume code's fighter always has (4 ids into outAddr, 0 none); how many. */
 int Port_SkinItems(int code, uint32_t outAddr) {
-    int32_t *out = (int32_t *)(uintptr_t)outAddr;
+    int32_t *out = (int32_t *)Port_Ptr(outAddr);
     Mod *m;
     int k, n = 0;
 
@@ -13499,7 +13518,7 @@ int Port_ModImportStart(uint32_t pathAddr, int all) {
         return 0;
     }
     ensure();
-    snprintf(sJobPath, sizeof(sJobPath), "%s", (const char *)(uintptr_t)pathAddr);
+    snprintf(sJobPath, sizeof(sJobPath), "%s", (const char *)Port_Ptr(pathAddr));
     sJobAll = all;
     import_reset();
     sJobFiles = 0;
@@ -13525,7 +13544,7 @@ int Port_ModImportStart(uint32_t pathAddr, int all) {
    the library has been read again and Port_ModImportResult / Port_ModImportInfo say what came of it. */
 int Port_ModImportPoll(uint32_t progAddr) {
     if (progAddr != 0) {
-        int32_t *p = (int32_t *)(uintptr_t)progAddr;
+        int32_t *p = (int32_t *)Port_Ptr(progAddr);
         p[0] = sJobFiles;
         p[1] = sJobTotal;
         p[2] = sJobPhase;
@@ -13554,7 +13573,7 @@ typedef struct WarriorDraftHead {
 /* The warrior being edited kept as it is while unsaved (a crash or a quit loses nothing): op 0 writes it, 1 reads
    the draft into it when there is one of the same warrior (1 read), 2 removes the draft. */
 int Port_WarriorDraft(uint32_t warriorAddr, int op) {
-    PortWarrior *w = (PortWarrior *)(uintptr_t)warriorAddr;
+    PortWarrior *w = (PortWarrior *)Port_Ptr(warriorAddr);
     static PortWarrior got;
     WarriorDraftHead h;
     char path[600];
@@ -13611,7 +13630,7 @@ int Port_WarriorDraft(uint32_t warriorAddr, int op) {
 
 /* "r<release>", and the suite's version when the beta installer put one (suite_version.txt). */
 void Port_SuiteVersion(uint32_t outAddr, int size) {
-    char *out = (char *)(uintptr_t)outAddr, v[64] = "";
+    char *out = (char *)Port_Ptr(outAddr), v[64] = "";
     FILE *fp = fopen("suite_version.txt", "r");
 
     if (fp != NULL) {
@@ -13629,7 +13648,7 @@ void Port_SuiteVersion(uint32_t outAddr, int size) {
    1 = made. */
 int Port_MakeReport(uint32_t folderAddr) {
 #ifdef _WIN32
-    const char *folder = (const char *)(uintptr_t)folderAddr;
+    const char *folder = (const char *)Port_Ptr(folderAddr);
     char cmd[4000], sys[300], name[80], shot[300] = "", best[64] = "", path[700];
     const char *maybe[3] = {"bt3_log.txt", "bt3_crash.txt", "suite_version.txt"};
     STARTUPINFOA si;
@@ -13711,7 +13730,7 @@ int Port_MakeReport(uint32_t folderAddr) {
    its layer): out = {what it stands for's count, its own count, then 8 x 4 colours of each (0xBBGGRR)}; its own count.
    e = -1: out[0..23] each entry's own count. */
 int Port_WarriorShades(int e, uint32_t outAddr) {
-    int32_t *out = (int32_t *)(uintptr_t)outAddr;
+    int32_t *out = (int32_t *)Port_Ptr(outAddr);
     int s, q, c;
 
     if (e < 0) {
@@ -13738,7 +13757,7 @@ int Port_WarriorShades(int e, uint32_t outAddr) {
 /* The warrior's shading textures read for the workshop (Port_WarriorShades then has them): its model made once, even
    with nothing swapped, and let go. 1 made. */
 int Port_WarriorShadeScan(uint32_t warriorAddr) {
-    const int32_t *w = (const int32_t *)(uintptr_t)warriorAddr;
+    const int32_t *w = (const int32_t *)Port_Ptr(warriorAddr);
     static uint8_t keepFrom[WP_MAX_BATCHES];
     uint8_t *m = NULL, *t = NULL;
     uint32_t mn = 0, tn = 0;
@@ -13979,7 +13998,7 @@ int Port_WarriorMotion(int i, int anim, uint32_t outAddr, int max) {
         }
         free(mp.d);
     }
-    memcpy((void *)(uintptr_t)outAddr, raw, size);
+    memcpy((void *)Port_Ptr(outAddr), raw, size);
     free(raw);
     return (int)size;
 }
@@ -14493,7 +14512,7 @@ static void ws_line(char *out, const char *label, int who) {
 
 /* Entry i of the last scan, with what it has (from its recipe). 1 given. */
 int Port_WsGet(int i, uint32_t outAddr) {
-    PortWsEntry *e = (PortWsEntry *)(uintptr_t)outAddr;
+    PortWsEntry *e = (PortWsEntry *)Port_Ptr(outAddr);
     PortWarrior w;
     char folder[200], v[32];
     int k, n, f;
@@ -14601,7 +14620,7 @@ int Port_WsGet(int i, uint32_t outAddr) {
             if (w.moveName[k][0] != '\0') {
                 PortZw_Format(mv, sizeof(mv), "%s", w.moveName[k]);
             } else if (who >= 0) {
-                Port_FighterMove(who, (k < 2 ? 0 : 2) + from, (uint32_t)(uintptr_t)mv, sizeof(mv));
+                Port_FighterMove(who, (k < 2 ? 0 : 2) + from, mv, sizeof(mv));
             }
             PortZw_Format(e->line[2][k], 56, "%s: %s", label[k], mv[0] ? mv : "-");
         }
@@ -14674,11 +14693,11 @@ static int ws_cover(const char *path, const char *target) {
 }
 
 int Port_WsCloudPublish(uint32_t folderAddr, uint32_t bioAddr, uint32_t tagsAddr, uint32_t coverAddr, uint32_t idAddr) {
-    const char *folder = (const char *)(uintptr_t)folderAddr;
-    const char *bio = (const char *)(uintptr_t)bioAddr;
-    const char *tags = (const char *)(uintptr_t)tagsAddr;
-    const char *coverPath = (const char *)(uintptr_t)coverAddr;
-    const char *id = (const char *)(uintptr_t)idAddr;
+    const char *folder = (const char *)Port_Ptr(folderAddr);
+    const char *bio = (const char *)Port_Ptr(bioAddr);
+    const char *tags = (const char *)Port_Ptr(tagsAddr);
+    const char *coverPath = (const char *)Port_Ptr(coverAddr);
+    const char *id = (const char *)Port_Ptr(idAddr);
     ZwCloudEntry entry = {0};
     PortWarrior warrior;
     char recipe[64];
@@ -14710,13 +14729,13 @@ int Port_WsCloudPublish(uint32_t folderAddr, uint32_t bioAddr, uint32_t tagsAddr
 int Port_WsCloudEdit(int index, uint32_t bioAddr, uint32_t tagsAddr, uint32_t coverAddr) {
     char path[800];
     unsigned char cover[ZW_CLOUD_COVER_V2_SIZE];
-    const char *image = (const char *)(uintptr_t)coverAddr;
+    const char *image = (const char *)Port_Ptr(coverAddr);
     FILE *fp;
     size_t n;
     if (index < 0 || index >= sWsN || !sCloudEntries[index].mine || !ZwCloud_SignedIn()) return 0;
     ZwCloudEntry entry = sCloudEntries[index];
-    snprintf(entry.bio, sizeof(entry.bio), "%s", (const char *)(uintptr_t)bioAddr);
-    snprintf(entry.tags, sizeof(entry.tags), "%s", (const char *)(uintptr_t)tagsAddr);
+    snprintf(entry.bio, sizeof(entry.bio), "%s", (const char *)Port_Ptr(bioAddr));
+    snprintf(entry.tags, sizeof(entry.tags), "%s", (const char *)Port_Ptr(tagsAddr));
     if (!entry.cover && !image[0]) return ZwCloud_Publish(&entry, NULL, NULL, 0, NULL, 0);
     if (image[0]) {
         n = (size_t)ws_cover_pixels(image, cover, 1);
@@ -14732,8 +14751,8 @@ int Port_WsCloudEdit(int index, uint32_t bioAddr, uint32_t tagsAddr, uint32_t co
 }
 
 int Port_WsPublish(uint32_t folderAddr, uint32_t bioAddr, uint32_t tagsAddr, uint32_t coverAddr) {
-    const char *folder = (const char *)(uintptr_t)folderAddr, *bio = (const char *)(uintptr_t)bioAddr;
-    const char *tags = (const char *)(uintptr_t)tagsAddr, *cover = (const char *)(uintptr_t)coverAddr;
+    const char *folder = (const char *)Port_Ptr(folderAddr), *bio = (const char *)Port_Ptr(bioAddr);
+    const char *tags = (const char *)Port_Ptr(tagsAddr), *cover = (const char *)Port_Ptr(coverAddr);
     char dir[700], from[700], to[760], id[16], day[16];
     char entry[740];
     PortWarrior w;
@@ -15037,8 +15056,8 @@ int Port_Bt3AppearancePortrait(int who) {
 /* Technique t (0, 1 the Blast 1s, 2..4 the Blast 2s and the Ultimate) of warrior w as it is without the Lab: its numbers in
    the Lab's units (LAB_), out[15] its effect type, out[14] the fighter * 4 + technique it is. 1 given. */
 int Port_WarriorLabBase(uint32_t warriorAddr, int t, uint32_t outAddr) {
-    const PortWarrior *w = (const PortWarrior *)(uintptr_t)warriorAddr;
-    int32_t *out = (int32_t *)(uintptr_t)outAddr;
+    const PortWarrior *w = (const PortWarrior *)Port_Ptr(warriorAddr);
+    int32_t *out = (int32_t *)Port_Ptr(outAddr);
     WarriorPak p;
     uint32_t n;
     const uint8_t *q;
@@ -15134,7 +15153,7 @@ int Port_WarriorLabLike(int fx, int k) {
 /* Texture `key` (its picture hash) of the model made last (the preview, or Port_WarriorShadeScan): the shading ramps it
    is drawn with, out = {count, then 4 colours (0xBBGGRR, light to dark) of each}; the count. */
 int Port_WarriorTexShade(int key, uint32_t outAddr) {
-    int32_t *out = (int32_t *)(uintptr_t)outAddr;
+    int32_t *out = (int32_t *)Port_Ptr(outAddr);
     int i, r, c;
 
     out[0] = 0;
@@ -15175,7 +15194,7 @@ int Port_SkinChara(int skin) {
 
 /* The skins a warrior skin powers up into (its transformations: warriors, by name), up to 4; their count. */
 int Port_SkinForms(int skin, uint32_t outAddr) {
-    int32_t *out = (int32_t *)(uintptr_t)outAddr;
+    int32_t *out = (int32_t *)Port_Ptr(outAddr);
     Mod *m;
     int k, n = 0;
 
@@ -15223,7 +15242,7 @@ int Port_ModChipReel(int i, uint32_t outAddr, int max) {
     int got = mod_chip(i, outAddr, max, 0);
 
     if (got >= 5504) {
-        uint8_t *o = (uint8_t *)(uintptr_t)outAddr, *e = o + 0x60 + 0x1080 + 0x60;
+        uint8_t *o = (uint8_t *)Port_Ptr(outAddr), *e = o + 0x60 + 0x1080 + 0x60;
 
         chip_to_reel(o);
         if (i >= 0 && i < sModCount && e[csm1(253) * 4 + 3] == 0x01 && e[csm1(253) * 4] == 0x48 && e[csm1(254) * 4 + 3] == 0x02 &&
@@ -15273,7 +15292,7 @@ int Port_ZwCustomChip(uint32_t outAddr, int max) {
     free(sBrowseMod.chipData);
     sBrowseMod = keep;
     if (got >= 5504) {
-        chip_to_reel((uint8_t *)(uintptr_t)outAddr);
+        chip_to_reel((uint8_t *)Port_Ptr(outAddr));
     }
     return got;
 }
@@ -15316,6 +15335,52 @@ static uint64_t mods_int(uint64_t h, int32_t value) {
     uint32_t v = (uint32_t)value;
     uint8_t b[4] = {(uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24)};
     return mods_fnv(h, b, sizeof(b));
+}
+
+/* The rebuilt pack's section 44 contains the localized skill-menu text.
+   Its length shifts later offsets. Compare the other sections by size and
+   contents, preserving local skill names on both clients. */
+static uint64_t mods_warrior_model(uint64_t h, const char *dir, const char *rel) {
+    char path[700];
+    long len;
+    uint32_t modelParts, size;
+    const uint8_t *meta, *text;
+    snprintf(path, sizeof(path), "%s/%s", dir, rel);
+    uint8_t *pack = read_all(path, &len);
+    if (!pack || len < 8) goto raw;
+    modelParts = ZwRecipe_Get(pack);
+    if (!warrior_model_parts(modelParts) || modelParts <= WARRIOR_META_PART) goto raw;
+    meta = warrior_sub(pack, (uint32_t)len, WARRIOR_META_PART, &size);
+    if (!meta || size < 8 || memcmp(meta, "BT3WARRI", 8) != 0) goto raw;
+    text = warrior_sub(pack, (uint32_t)len, 44, &size);
+    if (!text || size < 2 || text[0] != 0xFF || text[1] != 0xFE) goto raw;
+
+    uint32_t pos = ZwRecipe_Get(pack + 4);
+    if (pos < 4 + 4 * (modelParts + 1) || pos > (uint32_t)len) goto raw;
+    for (uint32_t i = 0; i < modelParts; i++) {
+        uint32_t next = ZwRecipe_Get(pack + 8 + 4 * i);
+        if (next < pos || next > (uint32_t)len) goto raw;
+        pos = next;
+    }
+    if (pos != (uint32_t)len) goto raw;
+
+    h = mods_fnv(h, rel, strlen(rel) + 1);
+    h = mods_int(h, modelParts);
+    pos = ZwRecipe_Get(pack + 4);
+    for (uint32_t i = 0; i < modelParts; i++) {
+        uint32_t next = ZwRecipe_Get(pack + 8 + 4 * i);
+        if (i != 44) {
+            h = mods_int(h, next - pos);
+            h = mods_fnv(h, pack + pos, next - pos);
+        }
+        pos = next;
+    }
+    free(pack);
+    return h;
+
+raw:
+    free(pack);
+    return mods_file(h, dir, rel);
 }
 
 static uint64_t mods_ref(uint64_t h, int32_t ref) {
@@ -15382,12 +15447,14 @@ static uint64_t mods_stamp_file(uint64_t h, const char *dir, const char *rel) {
 }
 
 static uint64_t mods_fingerprint(int baseOnly) {
+    extern int PortZw_NetActive(void), Port_NetZwOwnerRoster(void);
     static uint64_t keptSig[2], kept[2];
     static int have[2];
     int order[MAX_MODS], n = 0, i, j, k;
     uint64_t sig = 0xCBF29CE484222325ull, h;
 
     ensure();
+    const int compareGameplay = !baseOnly && PortZw_NetActive() && Port_NetZwOwnerRoster();
     for (i = 0; i < sModCount; i++) { /* those that are on, in their order (the rank) */
         if (sMod[i].on && !(baseOnly && sMod[i].warrior)) {
             for (j = n; j > 0 && sMod[order[j - 1]].rank > sMod[i].rank; j--) {
@@ -15423,7 +15490,7 @@ static uint64_t mods_fingerprint(int baseOnly) {
         h = mods_int(h, m->rawCount);
         for (k = 0; k < m->rawCount && k < 64; ++k) h = mods_int(h, m->rawIndex[k]);
     }
-    sig = h;
+    sig = mods_int(h, compareGameplay);
     for (i = 0; i < n; ++i) {
         const Mod *m = &sMod[order[i]];
         for (k = 0; k < KIND_COUNT - 1; ++k)
@@ -15440,7 +15507,8 @@ static uint64_t mods_fingerprint(int baseOnly) {
         h = mods_fnv(h, m->name, strlen(m->name) + 1);
         for (k = 0; k < KIND_COUNT - 1; k++) { /* (not the portrait) */
             if (m->file[k][0] != '\0') {
-                h = mods_file(h, m->dir, m->file[k]);
+                h = compareGameplay && m->warrior && k < 8 ? mods_warrior_model(h, m->dir, m->file[k])
+                                                           : mods_file(h, m->dir, m->file[k]);
             }
         }
         for (k = 0; k < m->rawCount && k < 64; k++) {

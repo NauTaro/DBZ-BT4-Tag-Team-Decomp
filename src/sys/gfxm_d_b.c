@@ -31,9 +31,13 @@ extern void ObjShadow_Draw(BtlObj *obj, void *view);
 extern void ObjShadow_ResetEnv(void);
 
 #ifdef PORT
+#include "port_render_markers.h"
 extern void Port_GsMarker(int effect);
+extern s32 PortWarrior_IsBound(const void *obj);
 static void ObjDraw_PortIdentity(BtlObj *obj) {
-    Port_GsMarker(0x40000000 | (obj ? ((obj->id+1)&15) | (((obj->chara+1)&0xFFFF)<<4) : 0));
+    u32 identity = obj ? ((obj->id + 1) & 15) | (((obj->chara + 1) & 0xFFFF) << 4) : 0;
+    if (obj && PortWarrior_IsBound(obj)) identity |= PORT_OBJECT_WARRIOR;
+    Port_GsMarker(0x40000000 | identity);
 }
 #else
 #define ObjDraw_PortIdentity(obj) ((void)0)

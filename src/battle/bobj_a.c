@@ -402,6 +402,10 @@ static struct {
     const u8 *grab;
 } sPortWarrior[PORT_WARRIOR_OBJS];
 
+void PortWarrior_ClearBindings(void) {
+    memset(sPortWarrior, 0, sizeof(sPortWarrior));
+}
+
 static void PortWarrior_Bind(void *obj, const u8 *part, const u8 *grab) {
     s32 i, slot = -1;
 

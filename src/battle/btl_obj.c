@@ -617,6 +617,10 @@ void BtlObj_Term(void) {
     s32 actor;
     extern u8 *gTagCharaWork[10];
     extern void Bt4_FreeCharaPacks(void);
+#ifdef PORT
+    extern void PortWarrior_ClearBindings(void);
+    PortWarrior_ClearBindings();
+#endif
     Bt4_FreeCharaPacks();
     BtlObj_TermDraw();
     BtlObj_TermNop();
@@ -774,6 +778,7 @@ void BtlObj_CalcViewColor(BtlObj *obj, BtlObjView *view) {
 #ifdef PORT
     { /* PC: a warrior's technique glow (Z Warriors, plat_mods.c Port_SkinTechGlow): the body lit in its colour while it
          does the technique - a Blast 1 for as long as its effect lasts (its time), like the Kaio-ken */
+        extern s32 BtlChar_WarriorKaioken(s32 objId);
         extern s32 Port_SkinTechGlow(s32 player, s32 cls);
         extern void *BtlChar_FindByObjId(s32 objId);
         extern s32 BtlAct_GetCurrentClass(void *chr);
@@ -781,6 +786,13 @@ void BtlObj_CalcViewColor(BtlObj *obj, BtlObjView *view) {
         static s32 sLeft[2], sBgr[2], sCount[2];
         s32 id = obj->id;
 
+        if (obj->type == BTL_OBJ_TYPE_CHARA && BtlChar_WarriorKaioken(id)) {
+            if (id >= 0 && id < 2) sLeft[id] = 0;
+            view->color.x = view->color.x * 0.7f + 76.0f;
+            view->color.y *= 0.57f;
+            view->color.z *= 0.51f;
+            return;
+        }
         if (id >= 0 && id < 2) {
             void *chr = BtlChar_FindByObjId(id);
             s32 cls = chr != NULL ? BtlAct_GetCurrentClass(chr) : -1;
@@ -1104,7 +1116,7 @@ void BtlObj_FillAlphaRow(u8 *table, BtlObj *obj) {
             table[row + i] = 0xFF;
         }
     } else if (obj->state.flags & BTL_OBJ_FLAG_COLOR_B) {
-        Vec4 value;
+        Vec4 value = {0};
         u8 alpha;
 
         BtlObjFade_Get(obj, &value);
