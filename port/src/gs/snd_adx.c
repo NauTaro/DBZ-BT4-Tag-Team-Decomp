@@ -635,6 +635,30 @@ static const char *voice_own_path(const char *path, char *buf, size_t size) {
     return buf;
 }
 
+static int sOnlineMusicLoop;
+
+int PortSongs_OnlineSelection(const char *setting) {
+    if (!strncmp(setting,"disc:",5)) {
+        char *end;
+        const long offset = strtol(setting+5,&end,10);
+        if (end != setting+5 && !*end && offset >= 0 && offset <= PORT_NATIVE_SONG_LAST && PortSongs_NativeAvailable((int)offset))
+            return PORT_BGM_FILE((int)offset);
+    } else if (!strncmp(setting,"local:",6) || !strncmp(setting,"song:",5)) {
+        for (int i=0;i<PortSongs_Count();++i) {
+            char key[24];
+            snprintf(key,sizeof(key),"local:%08x",PortSongs_Key(i));
+            if (!strcmp(setting,key) || (!strncmp(setting,"song:",5) && !strcmp(setting+5,PortSongs_Name(i))))
+                return PORT_BGM_FILE(PortSongs_Offset(i));
+        }
+    }
+    return PORT_BGM_FILE(2);
+}
+
+/* The game thread sets this only around the Online menu's Bgm_Play call. */
+void Port_AdxOnlineMusicLoop(int enabled) {
+    sOnlineMusicLoop = enabled;
+}
+
 static void start(Player *p, const char *path) {
     SDL_AudioSpec spec;
     FILE *fp;
@@ -708,7 +732,7 @@ static void start(Player *p, const char *path) {
            the fight does; a file made from an mp3 has none and stopped after one play, leaving the rest of the fight
            silent. It is played again from its start. (A file that has loop points keeps them.) */
         extern int PortSongs_IsFile(const char *path); /* plat_songs.c */
-        if (PortSongs_IsFile(path)) {
+        if ((p == sPlayers && sOnlineMusicLoop) || PortSongs_IsFile(path)) {
             p->loopStart = 0;
             p->loopEnd = p->total & ~31u; /* (whole frames) */
             p->loop = 1;

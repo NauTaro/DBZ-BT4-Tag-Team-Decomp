@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include "bt4_version.h"
 #include <time.h>
 #include <mutex>
 #include <atomic>
@@ -71,6 +72,7 @@ void Port_NetNameSet(const char *name);         // gs/net.c: this player's name 
 int Port_IsWide(void);                         // plat_stub.c: the picture is wider than 4:3
 int Port_AspectMilli(void);
 extern "C" int gPortTboTyping;                     // gs_input.c: a keypad of Tenkaichi Budokai Online takes text
+extern "C" int Port_EscRoute(void);
 extern "C" int PortInput_TboEvent(const SDL_Event *ev);
 extern "C" void PortInput_TboClipboard(void);      // ... and its "Copy Code": onto the clipboard, from this thread
 int Port_GameMode(void);                       // a11y_game.c: the game's progress mode (4 the main menu, 80 the port's screens)
@@ -170,12 +172,53 @@ extern "C" int Port_ModernHudActive(void);
 extern "C" int Mods_HudActive(void);            // gs/mods.c: they drew something at the last blank
 static const char *spec_view_name(int view);
 static int sForceTab = -1;                     // BT3_UI_OPEN=<tab>: open at start on that tab (testing)
+static int sTab;                               // the settings tab that is open
+#ifdef BT4_SETTINGS_REDESIGN
+static int sOptionsCategory = -1;
+static Uint64 sOptionsOpened, sOptionsChanged;
+static SDL_AtomicInt sOptionsSound;
+extern "C" int Ui_TakeOptionsSound(void) { return SDL_SetAtomicInt(&sOptionsSound,0)-1; }
+
+static void options_sound(int cue) {
+    SDL_SetAtomicInt(&sOptionsSound,cue+1);
+}
+
+static void options_category(int category,int tab) {
+    if (category == sOptionsCategory) return;
+    sOptionsCategory = category;
+    sForceTab = tab;
+    sTab = tab;
+    sOptionsChanged = SDL_GetTicks();
+    options_sound(category<0 ? 2 : 0);
+}
+static constexpr int kOptionsTabCategory[] = {0, 0, 1, 3, 2, 5, 5, 4, 4, 5, 0, 5};
+struct OptionsPalette {
+    const char *name[3];
+    ImU32 accent;
+};
+static constexpr OptionsPalette kOptionsPalettes[] = {
+    {{"Naranja", "Orange", "Laranja"}, IM_COL32(255,173,92,255)},
+    {{"Verde lima", "Lime", "Verde-lima"}, IM_COL32(195,226,111,255)},
+    {{"Celeste", "Sky blue", "Azul-claro"}, IM_COL32(124,210,248,255)},
+    {{"Violeta", "Violet", "Violeta"}, IM_COL32(193,168,252,255)},
+    {{"Rosa", "Pink", "Rosa"}, IM_COL32(244,158,196,255)},
+    {{"Marfil", "Ivory", "Marfim"}, IM_COL32(246,241,217,255)},
+};
+
+static int options_palette_index() {
+    const int index = Port_Setting("options_palette", 0);
+    return index >= 0 && index < IM_ARRAYSIZE(kOptionsPalettes) ? index : 0;
+}
+
+static ImU32 options_accent(int alpha = 255) {
+    return (kOptionsPalettes[options_palette_index()].accent & ~IM_COL32_A_MASK) | (ImU32(alpha) << IM_COL32_A_SHIFT);
+}
+#endif
 static int sCapKind, sCapPlayer, sCapAction;   // waiting for a key (1) or a controller button (2) to bind
 static Uint64 sCapUntil;                       // ... until then: a controller has no button that is not a binding, so the wait ends by itself
 static bool sQuit;                             // the question before the game closes is up
 static bool sQuitNo;                           // ... and Esc answered it: no
 static bool sPadHold;                          // the controller does not work the window: a binding is waited for, or its button is still down
-static int sTab;                               // the settings tab that is open (the shoulder buttons go to its neighbours)
 static bool sPadTab;                           // the shoulder buttons changed the tab this frame
 static SDL_GPUDevice *sDevice;
 
@@ -210,11 +253,23 @@ static const char *f1_text(const char *english) {
         {"Fighters %d / %d | Frames %d | Memory slot %d", "Luchadores %d / %d | Fotogramas %d | Memoria %d", "Lutadores %d / %d | Quadros %d | Memória %d"},
         {"Rate adjustments %d / %d / %d | Level change %+d", "Ajustes de respuesta %d / %d / %d | Cambio de nivel %+d", "Ajustes de resposta %d / %d / %d | Mudança de nível %+d"},
         {"Last saved (UTC): %s", "Último guardado (UTC): %s", "Último salvamento (UTC): %s"},
-        {"Settings", "Ajustes", "Configurações"},
+        {"Settings", "Configuración", "Configurações"},
+        {"Enabled", "Activado", "Ativado"},
+        {"Disabled", "Desactivado", "Desativado"},
+        {"Settings color", "Color de Configuración", "Cor da Configuração"},
+        {"Q / E or L1 / R1: section", "Q / E o L1 / R1: sección", "Q / E ou L1 / R1: seção"},
         {"Video", "Vídeo", "Vídeo"},
         {"Effects", "Efectos", "Efeitos"},
         {"Audio", "Audio", "Áudio"},
         {"Anime soundtrack", "Música original del anime", "Trilha sonora do anime"},
+        {"Online menu music", "Música del menú Online", "Música do menu Online"},
+        {"Voice chat", "Chat de voz", "Chat de voz"},
+        {"Default BT4 track", "Tema habitual de BT4", "Tema padrão de BT4"},
+        {"Fukkatsu title theme", "Tema de Fukkatsu", "Tema de Fukkatsu"},
+        {"Game soundtrack", "Banda sonora del juego", "Trilha sonora do jogo"},
+        {"Game track %03d", "Pista del juego %03d", "Faixa do jogo %03d"},
+        {"Imported songs", "Canciones importadas", "Faixas importadas"},
+        {"Loops in Online. Changes apply when you re-enter. Put MP3 files in the songs folder next to the game, then restart.", "Se repite en bucle. Los cambios se aplican al volver a Online. Para añadir MP3, colócalos en la carpeta songs junto al juego y reinícialo.", "Toca em loop. A mudança se aplica ao voltar ao Online. Para adicionar MP3, coloque os arquivos na pasta songs ao lado do jogo e reinicie."},
         {"Install the Spanish game profile to use its soundtrack with English text and voices.", "Instala el perfil en español para usar su música con los textos y las voces en inglés.", "Instale o perfil em espanhol para usar sua trilha sonora com textos e vozes em inglês."},
         {"Applies from the next music track.", "Se aplica a partir de la próxima pista.", "Vale a partir da próxima faixa."},
         {"UI", "Interfaz", "Interface"},
@@ -807,7 +862,7 @@ static SDL_GPUTexture *bar_texture(const char *file, const unsigned char *png, s
     SDL_Surface *s = SDL_LoadPNG(file), *rgba; // the player's own picture, if there is one
     if (s != NULL) {
         fprintf(stderr, "bt3: side bars: %s, %d x %d\n", file, s->w, s->h);
-    } else {
+    } else if (png && size) {
         s = SDL_LoadPNG_IO(SDL_IOFromConstMem(png, size), true);
     }
     uint8_t *pix;
@@ -1105,6 +1160,16 @@ int Ui_Init(SDL_Window *window, SDL_GPUDevice *device, void *gl_context, const c
         sOpen = !sQuit;
         gPortOverlayOpen = 1;
     }
+#ifdef BT4_DEVELOPMENT_BUILD
+    if (getenv("BT4_RENDER_TEST") && getenv("BT4_OPTIONS_ESCAPE_TEST")) {
+        SDL_Event escape{};
+        escape.type = SDL_EVENT_KEY_DOWN;
+        escape.key.windowID = SDL_GetWindowID(window);
+        escape.key.scancode = SDL_SCANCODE_ESCAPE;
+        escape.key.key = SDLK_ESCAPE;
+        SDL_PushEvent(&escape);
+    }
+#endif
     return 1;
 }
 
@@ -1165,6 +1230,17 @@ static void set_open(bool open) {
     if (open && sChat) {
         chat_close();
     }
+#ifdef BT4_SETTINGS_REDESIGN
+    if (open != sOpen) {
+        options_sound(open ? 1 : 2);
+        if (open) {
+            sOptionsCategory = 0;
+            sForceTab = 0;
+            sTab = 0;
+            sOptionsOpened = sOptionsChanged = SDL_GetTicks();
+        }
+    }
+#endif
     sOpen = open;
     sNet = false;
     sCapKind = 0;
@@ -1800,6 +1876,14 @@ int Ui_Event(const SDL_Event *ev) {
         gPortSpecMenuAsk = 1; // a spectator's own pause menu (the game's, over the match: only on this screen)
         return 1;
     }
+    if (!sOpen && !sQuit && !sChat && ev->type == SDL_EVENT_KEY_DOWN && ev->key.scancode == SDL_SCANCODE_ESCAPE) {
+        if (!ev->key.repeat && !gPortTboTyping && !gPortInputCapture && !Port_EscRoute()) {
+            set_open(true);
+            if (getenv("BT4_RENDER_TEST") && getenv("BT4_OPTIONS_ESCAPE_TEST"))
+                fprintf(stderr,"Options Escape audit: opened settings\n");
+        }
+        return 1;
+    }
     if (!sOpen && !sQuit && Port_NetSpectating() &&
         ((ev->type == SDL_EVENT_KEY_DOWN && !ev->key.repeat && ev->key.scancode == SDL_SCANCODE_V) ||
          (ev->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && ev->gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER))) {
@@ -1849,6 +1933,11 @@ int Ui_Event(const SDL_Event *ev) {
             return 1;
         }
     } else if (ev->type == SDL_EVENT_KEY_DOWN && ev->key.scancode == SDL_SCANCODE_ESCAPE) {
+        if (ev->key.repeat) return 1;
+        if (ImGui::IsPopupOpen("",ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel)) {
+            ImGui_ImplSDL3_ProcessEvent(ev);
+            return 1;
+        }
         set_open(false);
         return 1;
     }
@@ -1875,6 +1964,7 @@ static const char *pad_source_name(int src, int player) {
     return other;
 }
 
+#ifndef BT4_SETTINGS_REDESIGN
 static bool tab(const char *label, int index) {
     char stable[192];
     snprintf(stable, sizeof(stable), "%s###settings-tab-%d", label, index);
@@ -1885,17 +1975,59 @@ static bool tab(const char *label, int index) {
     }
     return on;
 }
+#endif
+
+static const char *options_value_label(const char *key) {
+#ifdef BT4_SETTINGS_REDESIGN
+    const ImVec2 start=ImGui::GetCursorScreenPos();
+    const float width=ImGui::GetContentRegionAvail().x;
+    const float height=ImGui::GetFrameHeight();
+    ImDrawList *draw=ImGui::GetWindowDrawList();
+    const bool hover = ImGui::IsMouseHoveringRect(start, ImVec2(start.x+width,start.y+height));
+    if (hover) {
+        const ImU32 lit = options_accent(46), clear = options_accent(0);
+        draw->AddRectFilledMultiColor(start,ImVec2(start.x+width,start.y+height),lit,clear,clear,lit);
+    }
+    draw->AddLine(ImVec2(start.x,start.y+height),ImVec2(start.x+width,start.y+height),
+                  hover ? options_accent(170) : IM_COL32(166,208,225,65));
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(f1_text(key));
+    const float valueX=ImGui::GetCursorPosX()+width*.56f;
+    ImGui::SameLine(valueX);
+    ImGui::SetNextItemWidth(-ImGui::GetStyle().FramePadding.x);
+    static char id[128];
+    snprintf(id,sizeof(id),"##config-value-%s",key);
+    return id;
+#else
+    return f1_text(key);
+#endif
+}
+
+static bool options_toggle(const char *key, bool *value) {
+#ifdef BT4_SETTINGS_REDESIGN
+    const char *id = options_value_label(key);
+    const char *state = f1_text(*value ? "Enabled" : "Disabled");
+    char button[160];
+    snprintf(button, sizeof(button), "%s###%s", state, id);
+    if (!ImGui::Button(button)) return false;
+    *value = !*value;
+    options_sound(0);
+    return true;
+#else
+    return ImGui::Checkbox(f1_text(key), value);
+#endif
+}
 
 static void video_tab(PortVideo &v) {
     const char *hudLabel=PortHud_Hidden() ? f1_text("Show HUD") : f1_text("Hide HUD");
     if(ImGui::Button(hudLabel))PortHud_Toggle();
     ImGui::Separator();
     bool performance = v.performance != 0;
-    if (ImGui::Checkbox(f1_text("Performance mode"), &performance)) v.performance = performance;
+    if (options_toggle("Performance mode", &performance)) v.performance = performance;
     ImGui::SetItemTooltip(f1_text("Reduces resolution, post-processing and weather. Attack effects stay visible. Disable it to restore your previous quality settings."));
 #ifdef _WIN32
     bool stutteringFix = Port_Setting("stuttering_fix", 0) != 0;
-    if (ImGui::Checkbox("Stuttering Fix", &stutteringFix)) {
+    if (options_toggle("Stuttering Fix", &stutteringFix)) {
         Port_SettingSave("stuttering_fix", stutteringFix);
         Port_SettingsWrite();
     }
@@ -1906,7 +2038,7 @@ static void video_tab(PortVideo &v) {
     int best = 0, count = 0;
 
     snprintf(label, sizeof(label), "%gx  (%d x %d)", (double)v.scale, (int)(512 * v.scale), (int)(448 * v.scale));
-    if (ImGui::BeginCombo(f1_text("Internal resolution"), label)) {
+    if (ImGui::BeginCombo(options_value_label("Internal resolution"), label)) {
         static const float scales[] = {.5f, .75f, 1, 2, 3, 4, 5, 6, 7, 8};
         for (float n : scales) {
             snprintf(label, sizeof(label), "%gx  (%d x %d)", (double)n, (int)(512 * n), (int)(448 * n));
@@ -1918,7 +2050,7 @@ static void video_tab(PortVideo &v) {
     ImGui::BeginDisabled(v.fullscreen != 0);
     const char *sizes[] = {f1_text("Keep current size"), "50%", "75%", "100%"};
     int output = v.windowPercent == 50 ? 1 : v.windowPercent == 75 ? 2 : v.windowPercent == 100 ? 3 : 0;
-    if (ImGui::Combo(f1_text("Window resolution"), &output, sizes, 4)) {
+    if (ImGui::Combo(options_value_label("Window resolution"), &output, sizes, 4)) {
         static const int percent[] = {0, 50, 75, 100}; v.windowPercent = percent[output];
     }
     ImGui::SetItemTooltip(f1_text("Window size relative to the desktop height. Available in windowed mode; the desktop display mode is unchanged."));
@@ -1941,7 +2073,7 @@ static void video_tab(PortVideo &v) {
             if (api == 4) { api = 2; }
             if (api < 0 || api >= count) { api = 0; }
         }
-        if (ImGui::Combo(f1_text("Renderer"), &api, kApi, count)) {
+        if (ImGui::Combo(options_value_label("Renderer"), &api, kApi, count)) {
             Port_SettingSave("gpu_api", api);
             Port_SettingsWrite();
         }
@@ -1960,7 +2092,7 @@ static void video_tab(PortVideo &v) {
         const char *kSmooth[] = {f1_text("Off (30, as the console)"), f1_text("60 pictures a second"), f1_text("120 pictures a second"), f1_text("240 pictures a second"), f1_text("Unlimited (no FPS cap)")};
         int smooth = gsInterp < 0 ? 4 : gsInterp > 4 ? 4 : gsInterp;
         ImGui::SetNextItemWidth(U(416.0f));
-        if (ImGui::Combo(f1_text("Smooth motion"), &smooth, kSmooth, 5)) {
+        if (ImGui::Combo(options_value_label("Smooth motion"), &smooth, kSmooth, 5)) {
             gsInterp = smooth;
             Port_SettingSave("interp", gsInterp);
             Port_SettingsWrite();
@@ -1970,14 +2102,14 @@ static void video_tab(PortVideo &v) {
     for (int i = 1; i < (int)(sizeof(aspects) / sizeof(aspects[0])); i++) {
         if (abs(aspects[i].milli - v.aspectMilli) < abs(aspects[best].milli - v.aspectMilli)) { best = i; }
     }
-    if (ImGui::BeginCombo(f1_text("Aspect ratio"), f1_text(aspects[best].name))) {
+    if (ImGui::BeginCombo(options_value_label("Aspect ratio"), f1_text(aspects[best].name))) {
         for (int i = 0; i < (int)(sizeof(aspects) / sizeof(aspects[0])); i++) {
             if (ImGui::Selectable(f1_text(aspects[i].name), i == best)) { v.aspectMilli = aspects[i].milli; }
         }
         ImGui::EndCombo();
     }
     ImGui::SetItemTooltip(f1_text("Wider than 4:3 shows more of the fight to the sides. Menus are stretched."));
-    if (ImGui::BeginCombo(f1_text("2D filtering"), f1_text(v.smooth2d ? "Smooth" : "Sharp (console)"))) {
+    if (ImGui::BeginCombo(options_value_label("2D filtering"), f1_text(v.smooth2d ? "Smooth" : "Sharp (console)"))) {
         if (ImGui::Selectable(f1_text("Sharp (console)"), !v.smooth2d)) { v.smooth2d = 0; }
         if (ImGui::Selectable(f1_text("Smooth"), v.smooth2d != 0)) { v.smooth2d = 1; }
         ImGui::EndCombo();
@@ -1986,21 +2118,21 @@ static void video_tab(PortVideo &v) {
                           "Sharp: each of the PlayStation 2's pixels is a block. Smooth: as an emulator shows them.\n"
                           "No difference at 1x."));
     bool full = v.fullscreen != 0;
-    if (ImGui::Checkbox(f1_text("Full screen"), &full)) { v.fullscreen = full; }
+    if (options_toggle("Full screen", &full)) { v.fullscreen = full; }
     ImGui::SameLine();
     ImGui::TextDisabled("(F11)");
     {
         bool vs = v.vsync != 0, fs = v.frameSkip != 0;
-        if (ImGui::Checkbox(f1_text("V-sync"), &vs)) { v.vsync = vs; }
+        if (options_toggle("V-sync", &vs)) { v.vsync = vs; }
         ImGui::SetItemTooltip(f1_text("Each picture waits for the display's refresh. Turn it on if the picture tears.\n"
                               "Off is the default: it adds a little delay."));
-        if (ImGui::Checkbox(f1_text("Skip pictures instead of slowing down"), &fs)) { v.frameSkip = fs; }
+        if (options_toggle("Skip pictures instead of slowing down", &fs)) { v.frameSkip = fs; }
         ImGui::SetItemTooltip(f1_text("When this machine cannot show a picture in time, the game normally runs slower.\n"
                               "With this on it stays at full speed and leaves pictures out instead (choppier,\n"
                               "not slower). It helps where the graphics chip is the slow part. On by default."));
         {
             bool late = Port_LateInput() != 0;
-            if (ImGui::Checkbox(f1_text("Low input lag"), &late)) { Port_LateInputSet(late); }
+            if (options_toggle("Low input lag", &late)) { Port_LateInputSet(late); }
             ImGui::SetItemTooltip(f1_text("The game reads the controller, computes, and then waits before the picture is shown:\n"
                                   "about 33 ms in a fight. With this on the wait comes first, so the picture follows\n"
                                   "your press by the few milliseconds the machine needs. The game itself is unchanged.\n"
@@ -2012,7 +2144,7 @@ static void video_tab(PortVideo &v) {
             extern int Port_Setting(const char *name, int def);
             extern void Port_SettingSave(const char *name, int value);
             bool thr = Port_Setting("render_thread", 1) != 0;
-            if (ImGui::Checkbox(f1_text("Render on a second processor core (restart required)"), &thr)) {
+            if (options_toggle("Render on a second processor core (restart required)", &thr)) {
                 Port_SettingSave("render_thread", thr ? 1 : 0);
                 Port_SettingsWrite(); /* (kept outside the window's own values: written here, or it was lost at the end) */
             }
@@ -2025,7 +2157,7 @@ static void video_tab(PortVideo &v) {
     SDL_DisplayID *displays = SDL_GetDisplays(&count);
     if (v.display > count) { v.display = 0; }
     snprintf(label, sizeof(label), "%s", v.display == 0 ? f1_text("Chosen by the desktop") : SDL_GetDisplayName(displays[v.display - 1]));
-    if (ImGui::BeginCombo(f1_text("Display"), label)) {
+    if (ImGui::BeginCombo(options_value_label("Display"), label)) {
         if (ImGui::Selectable(f1_text("Chosen by the desktop"), v.display == 0)) { v.display = 0; }
         for (int i = 0; i < count; i++) {
             snprintf(label, sizeof(label), "%d: %s", i + 1, SDL_GetDisplayName(displays[i]));
@@ -2041,7 +2173,7 @@ static void video_tab(PortVideo &v) {
         char shown[16];
         snprintf(shown, sizeof(shown), "%d%%%%", steps * 5);
         ImGui::SetNextItemWidth(U(416.0f));
-        ImGui::SliderInt(f1_text("Menu size"), &steps, 10, 40, shown, ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderInt(options_value_label("Menu size"), &steps, 10, 40, shown, ImGuiSliderFlags_AlwaysClamp);
         int pct = steps * 5;
         if (ImGui::IsItemDeactivatedAfterEdit()) { // (applied on letting go: the slider would move under the pointer)
             sUiScalePct = pct;
@@ -2583,6 +2715,26 @@ static void update_prompt_draw(void) {
 }
 
 static void ui_tab(PortVideo &v) {
+#ifdef BT4_SETTINGS_REDESIGN
+    const int palette = options_palette_index();
+    const int language = f1_language();
+    if (ImGui::BeginCombo(options_value_label("Settings color"), kOptionsPalettes[palette].name[language])) {
+        for (int i=0;i<IM_ARRAYSIZE(kOptionsPalettes);++i) {
+            ImGui::PushID(i);
+            if (ImGui::Selectable(kOptionsPalettes[i].name[language], i==palette) && i!=palette) {
+                Port_SettingSave("options_palette",i);
+                Port_SettingsWrite();
+                options_sound(0);
+            }
+            if (i==palette) ImGui::SetItemDefaultFocus();
+            const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+            const float radius = (hi.y-lo.y)*.22f;
+            ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(hi.x-2*radius,(lo.y+hi.y)*.5f),radius,kOptionsPalettes[i].accent);
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+#endif
     if (ImGui::Button(profile_label("Customize HUD","Personalizar HUD","Personalizar HUD")))
         hudPlacementOpen=true;
     bool showCards=Port_Setting("hud_online_cards",1)!=0;
@@ -2688,10 +2840,82 @@ static void ui_tab(PortVideo &v) {
 extern "C" int gPortMusicFollows; // snd_adx.c: 1 = looping music is sped up or slowed down with the game
 
 #include "voice_ui.inc"
+extern "C" int Port_TitleEventPath(int asset, int japanese, char *path, int size);
+#include "../../../include/menu/bt4_title_event.h"
+extern "C" {
+#include "plat_songs.h"
+}
+
+static const char *online_disc_track_name(int offset, char *fallback, size_t capacity) {
+    const char *name = PortSongs_NativeName(offset);
+    if (name) return name;
+    snprintf(fallback,capacity,f1_text("Game track %03d"),offset);
+    return fallback;
+}
+
+static void online_menu_music() {
+    char saved[96], titlePath[512], discName[96], key[24];
+    Port_SettingText("online_menu_music","default",saved,sizeof(saved));
+    const char *standard = f1_text("Default BT4 track");
+    const char *title = f1_text("Fukkatsu title theme");
+    const bool titleAvailable = Port_TitleEventPath(BT4_TITLE_OST,0,titlePath,sizeof(titlePath)) != 0;
+    const char *preview = standard;
+    if (titleAvailable && !strcmp(saved,"fukkatsu")) preview = title;
+    const int count = PortSongs_Count();
+    for (int i=0;i<count && (!strncmp(saved,"song:",5) || !strncmp(saved,"local:",6));++i) {
+        snprintf(key,sizeof(key),"local:%08x",PortSongs_Key(i));
+        if (!strcmp(saved,key) || (!strncmp(saved,"song:",5) && !strcmp(saved+5,PortSongs_Name(i)))) {
+            preview = PortSongs_Name(i);
+            break;
+        }
+    }
+    if (!strncmp(saved,"disc:",5)) {
+        char *end;
+        const long offset = strtol(saved+5,&end,10);
+        if (end != saved+5 && !*end && offset >= 0 && offset <= PORT_NATIVE_SONG_LAST)
+            preview = online_disc_track_name((int)offset,discName,sizeof(discName));
+    }
+
+    if (ImGui::BeginCombo(options_value_label("Online menu music"),preview,ImGuiComboFlags_HeightLarge)) {
+        auto select = [&](const char *name,const char *value) {
+            if (ImGui::Selectable(name,!strcmp(saved,value))) {
+                Port_SettingTextSave("online_menu_music",value);
+                Port_SettingsWrite();
+            }
+        };
+        select(standard,"default");
+        if (titleAvailable) select(title,"fukkatsu");
+        static bool catalogueReady;
+        static bool available[PORT_NATIVE_SONG_LAST+1];
+        if (!catalogueReady) {
+            for (int i=0;i<=PORT_NATIVE_SONG_LAST;++i) available[i] = PortSongs_NativeAvailable(i) != 0;
+            catalogueReady = true;
+        }
+        ImGui::SeparatorText(f1_text("Game soundtrack"));
+        for (int i=0;i<=PORT_NATIVE_SONG_LAST;++i) {
+            if (!available[i]) continue;
+            char track[96];
+            snprintf(key,sizeof(key),"disc:%d",i);
+            ImGui::PushID(i);
+            select(online_disc_track_name(i,track,sizeof(track)),key);
+            ImGui::PopID();
+        }
+        if (count) ImGui::SeparatorText(f1_text("Imported songs"));
+        for (int i=0;i<count;++i) {
+            snprintf(key,sizeof(key),"local:%08x",PortSongs_Key(i));
+            ImGui::PushID(i+PORT_NATIVE_SONG_LAST+1);
+            select(PortSongs_Name(i),key);
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("%s",f1_text("Loops in Online. Changes apply when you re-enter. Put MP3 files in the songs folder next to the game, then restart."));
+}
+
 static void audio_tab(PortVideo &v) {
-    voice_settings_draw();
     ImGui::SeparatorText(f1_text("Game Audio"));
-    ImGui::SliderInt(f1_text("Music"), &v.music, 0, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderInt(options_value_label("Music"), &v.music, 0, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+    online_menu_music();
     if(Port_GameProfileLanguage()==1){
         const bool available=Port_GameProfileAvailable(0)!=0;
         bool anime=Port_Setting("anime_music",0)!=0;
@@ -2705,11 +2929,11 @@ static void audio_tab(PortVideo &v) {
             ImGui::SetTooltip("%s",f1_text(available?"Applies from the next music track.":
                 "Install the Spanish game profile to use its soundtrack with English text and voices."));
     }
-    ImGui::SliderInt(f1_text("Sound effects"), &v.effects, 0, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderInt(options_value_label("Sound effects"), &v.effects, 0, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SetItemTooltip(f1_text("Hits, blasts, menu sounds. Takes effect with the next sound that starts."));
-    ImGui::SliderInt(f1_text("Voices"), &v.voices, 0, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderInt(options_value_label("Voices"), &v.voices, 0, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SetItemTooltip(f1_text("The fighters' voices in a fight and the spoken lines outside one."));
-    ImGui::SliderInt(f1_text("Stage sounds"), &v.stage, 0, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderInt(options_value_label("Stage sounds"), &v.stage, 0, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SetItemTooltip(f1_text("A stage's background sound (wind, water) and its own effects."));
     {
         bool follows = gPortMusicFollows > 0;
@@ -2723,6 +2947,8 @@ static void audio_tab(PortVideo &v) {
                               "off, the music plays as it is; on, it is sped up or slowed down with the game,\n"
                               "at its own pitch, as an emulator does. Spoken lines always follow the game."));
     }
+    ImGui::Spacing();
+    if (ImGui::CollapsingHeader(f1_text("Voice chat"))) voice_settings_draw();
 }
 
 // Cheats. "Unlock everything" is the game's own leftover debug function (Save_UnlockAll, which nothing in the game
@@ -3154,10 +3380,88 @@ static void controls_tab(void) {
     }
 }
 
+#ifdef BT4_SETTINGS_REDESIGN
+#include "options_dev_home.inc"
+#endif
+
+static void settings_page(int index, PortVideo &v) {
+    switch (index) {
+    case 0: video_tab(v); break;
+    case 1: effects_tab(v); break;
+    case 2: audio_tab(v); break;
+    case 3: ui_tab(v); break;
+    case 4: {
+        bool stickClash = Port_ClashStick() != 0;
+        if (ImGui::Checkbox(f1_text("Use stick rotation in clashes"), &stickClash)) Port_ClashStickSet(stickClash);
+        ImGui::TextWrapped("%s", f1_text("Rotate the left stick during beam or melee clashes. Button controls remain available."));
+        ImGui::Separator();
+        controls_tab();
+        break;
+    }
+    case 5: cheats_tab(); break;
+    case 6: misc_tab(); break;
+    case 7: online_tab(); break;
+    case 8: spectator_tab(); break;
+    case 9: ModsUi_Tab(); break;
+    case 10: tech_tab(); break;
+    case 11: updates_tab(); break;
+    }
+}
+
 static void build(void) {
     PortVideo v, was;
     ImGuiIO &io = ImGui::GetIO();
     bool open = true;
+#ifdef BT4_SETTINGS_REDESIGN
+    if (sOptionsCategory < 0 && sForceTab >= 0 && sForceTab < IM_ARRAYSIZE(kOptionsTabCategory)) {
+        sOptionsCategory = kOptionsTabCategory[sForceTab];
+        sTab = sForceTab;
+    }
+    if (sOptionsCategory < 0) sOptionsCategory = 0;
+    if (!ImGui::IsAnyItemActive() && sCapKind == 0 &&
+        !ImGui::IsPopupOpen("",ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel)) {
+        const bool previous=pad_pressed(ImGuiKey_GamepadL1)||ImGui::IsKeyPressed(ImGuiKey_Q,false);
+        const bool next=pad_pressed(ImGuiKey_GamepadR1)||ImGui::IsKeyPressed(ImGuiKey_E,false);
+        if (previous!=next) options_dev_step(previous?-1:1);
+    }
+    const float scale = ImClamp(io.DisplaySize.y/760.f,.75f,1.5f);
+    const float width = ImMin(io.DisplaySize.x*.94f,io.DisplaySize.y*1.56f);
+    const float indexWidth = ImMin((width-36*scale)*.36f,283*scale);
+    const float gutter = 24*scale;
+    options_dev_backdrop(io.DisplaySize,(io.DisplaySize.x-width)*.5f+indexWidth+18*scale+gutter*.5f);
+    const float lift = (1.f-options_dev_motion(sOptionsOpened))*23*scale;
+    ImGui::SetNextWindowPos(ImVec2((io.DisplaySize.x-width)*.5f,io.DisplaySize.y*.052f+lift));
+    ImGui::SetNextWindowSize(ImVec2(width,io.DisplaySize.y*.90f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(18*scale,9*scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,0);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize,0);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,ImVec2(7*scale,5*scale));
+    const struct { ImGuiCol slot; ImU32 color; } colors[] = {
+        {ImGuiCol_Text,IM_COL32(245,245,237,255)},
+        {ImGuiCol_TextDisabled,IM_COL32(165,195,208,255)},
+        {ImGuiCol_Border,IM_COL32(137,192,213,110)},
+        {ImGuiCol_Separator,IM_COL32(137,192,213,88)},
+        {ImGuiCol_FrameBg,IM_COL32(95,153,174,29)},
+        {ImGuiCol_FrameBgHovered,options_accent(65)},
+        {ImGuiCol_FrameBgActive,options_accent(95)},
+        {ImGuiCol_Button,IM_COL32(73,148,174,0)},
+        {ImGuiCol_ButtonHovered,IM_COL32(73,148,174,99)},
+        {ImGuiCol_ButtonActive,IM_COL32(98,181,203,125)},
+        {ImGuiCol_Header,IM_COL32(78,148,172,61)},
+        {ImGuiCol_HeaderHovered,IM_COL32(78,148,172,114)},
+        {ImGuiCol_HeaderActive,IM_COL32(78,148,172,151)},
+        {ImGuiCol_CheckMark,options_accent()},
+        {ImGuiCol_ScrollbarBg,IM_COL32(0,0,0,0)},
+        {ImGuiCol_ScrollbarGrab,IM_COL32(132,180,198,150)},
+        {ImGuiCol_ScrollbarGrabHovered,IM_COL32(151,211,227,195)},
+        {ImGuiCol_ScrollbarGrabActive,IM_COL32(174,240,246,235)},
+        {ImGuiCol_SliderGrab,options_accent()},
+        {ImGuiCol_SliderGrabActive,IM_COL32(255,247,223,255)},
+        {ImGuiCol_NavCursor,options_accent()},
+        {ImGuiCol_PopupBg,IM_COL32(13,28,43,254)},
+    };
+    for (const auto &entry : colors) ImGui::PushStyleColor(entry.slot,entry.color);
+#endif
 
     GsGpu_GetSettings(&v);
     was = v;
@@ -3168,8 +3472,10 @@ static void build(void) {
     if (pad_pressed(ImGuiKey_GamepadFaceRight)) { // Circle / B: out of the window
         open = false;
     }
+#ifndef BT4_SETTINGS_REDESIGN
     if (sForceTab < 0 && (pad_pressed(ImGuiKey_GamepadL1) || pad_pressed(ImGuiKey_GamepadR1))) {
-        sForceTab = (sTab + (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) ? 11 : 1)) % 12;
+        const int step = ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) ? 11 : 1;
+        sForceTab = (sTab + step) % 12;
         sPadTab = true;
     }
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
@@ -3179,9 +3485,14 @@ static void build(void) {
         ImGui::SetNextWindowSize(ImVec2(sw < io.DisplaySize.x * 0.96f ? sw : io.DisplaySize.x * 0.96f,
                                         sh < io.DisplaySize.y * 0.94f ? sh : io.DisplaySize.y * 0.94f), ImGuiCond_Appearing);
     }
+#endif
     char title[128];
     snprintf(title, sizeof(title), "%s###settings", f1_text("Settings"));
-    if (ImGui::Begin(title, &open, ImGuiWindowFlags_NoCollapse)) {
+    int settingsFlags = ImGuiWindowFlags_NoCollapse;
+#ifdef BT4_SETTINGS_REDESIGN
+    settingsFlags |= ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoBackground;
+#endif
+    if (ImGui::Begin(title, &open, settingsFlags)) {
         PortLobbyView lv;
         bool inLobby = Port_LobbyView(&lv) && lv.inMatch;
         if (inLobby) { // a lobby's match: the ways back (the owner: for everyone) and out
@@ -3221,28 +3532,47 @@ static void build(void) {
             ImGui::TextDisabled(f1_text("View: %s"), f1_text(spec_view_name(Port_NetSpecView())));
             ImGui::Separator();
         }
-        // the tabs in a region of their own, above a last line that is always there
+#ifdef BT4_SETTINGS_REDESIGN
+        const ImVec2 room = ImGui::GetContentRegionAvail();
+        const float contentHeight = ImMax(40.f, room.y - 44*scale - ImGui::GetFrameHeightWithSpacing());
+        ImGui::BeginChild("section-index",ImVec2(indexWidth,contentHeight),ImGuiChildFlags_NavFlattened,ImGuiWindowFlags_NoBackground);
+        options_dev_index(scale);
+        ImGui::EndChild();
+        ImGui::SameLine(0,gutter);
+        ImGui::BeginChild("section",ImVec2(0,contentHeight),ImGuiChildFlags_NavFlattened,ImGuiWindowFlags_NoBackground);
+        options_dev_page_links(scale);
+        ImGui::Dummy(ImVec2(0,12*scale));
+        ImGui::PushID(sTab);
+        ImGui::BeginChild("settings-page",ImVec2(0,0),ImGuiChildFlags_NavFlattened,ImGuiWindowFlags_NoBackground);
+        ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.46f);
+        ImGui::PushFont(nullptr,ImClamp(22*scale,16.f,30.f));
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, .72f+.28f*options_dev_motion(sOptionsChanged));
+        settings_page(sTab,v);
+        ImGui::PopStyleVar();
+        ImGui::PopFont();
+        ImGui::PopItemWidth();
+        ImGui::EndChild();
+        ImGui::PopID();
+        ImGui::EndChild();
+        sForceTab = -1;
+        options_dev_help(scale);
+        if (ImGui::Button(f1_text("Back"))) open=false;
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s",f1_text("Q / E or L1 / R1: section"));
+        if (sOptionsCategory == 5) {
+            ImGui::SameLine();
+            if (ImGui::Button(f1_text("Exit game"))) Ui_QuitAsk();
+        }
+#else
+        const char *const labels[] = {"Video", "Effects", "Audio", "UI", "Controls", "Cheats", "Misc", "Online", "Spectator", "Mods", "Tech", "Updates"};
         ImGui::BeginChild("body", ImVec2(0.0f, -ImGui::GetFrameHeightWithSpacing() - ImGui::GetStyle().ItemSpacing.y), ImGuiChildFlags_NavFlattened);
         if (ImGui::BeginTabBar("tabs")) {
-            if (tab(f1_text("Video"), 0)) { video_tab(v); ImGui::EndTabItem(); }
-            if (tab(f1_text("Effects"), 1)) { ImGui::BeginDisabled(false); effects_tab(v); ImGui::EndDisabled(); ImGui::EndTabItem(); }
-            if (tab(f1_text("Audio"), 2)) { audio_tab(v); ImGui::EndTabItem(); }
-            if (tab(f1_text("UI"), 3)) { ui_tab(v); ImGui::EndTabItem(); }
-            if (tab(f1_text("Controls"), 4)) {
-                bool stickClash=Port_ClashStick()!=0;
-                if(ImGui::Checkbox(f1_text("Use stick rotation in clashes"),&stickClash))Port_ClashStickSet(stickClash);
-                ImGui::TextWrapped("%s", f1_text("Rotate the left stick during beam or melee clashes. Button controls remain available."));
-                ImGui::Separator();
-                controls_tab();
-                ImGui::EndTabItem();
+            for (int i=0;i<IM_ARRAYSIZE(labels);++i) {
+                if (tab(f1_text(labels[i]),i)) {
+                    settings_page(i,v);
+                    ImGui::EndTabItem();
+                }
             }
-            if (tab(f1_text("Cheats"), 5)) { cheats_tab(); ImGui::EndTabItem(); }
-            if (tab(f1_text("Misc"), 6)) { misc_tab(); ImGui::EndTabItem(); }
-            if (tab(f1_text("Online"), 7)) { online_tab(); ImGui::EndTabItem(); }
-            if (tab(f1_text("Spectator"), 8)) { spectator_tab(); ImGui::EndTabItem(); }
-            if (tab(f1_text("Mods"), 9)) { ModsUi_Tab(); ImGui::EndTabItem(); }
-            if (tab(f1_text("Tech"), 10)) { tech_tab(); ImGui::EndTabItem(); }
-            if (tab(f1_text("Updates"), 11)) { updates_tab(); ImGui::EndTabItem(); }
             ImGuiTabBar *bar=ImGui::GetCurrentContext()->CurrentTabBar;
             if(bar && bar->WidthAllTabsIdeal>bar->BarRect.GetWidth()+0.5f){
                 ImGuiWindow *parent=ImGui::GetCurrentWindow()->ParentWindow;
@@ -3271,10 +3601,20 @@ static void build(void) {
             ImGui::SameLine();
             ImGui::TextDisabled("%s", f1_text("D-pad: move   Cross / A: choose   Circle / B: back   L1 / R1: tab"));
         }
+#endif
     }
     ImGui::End();
+#ifdef BT4_SETTINGS_REDESIGN
+    ImGui::PopStyleColor(IM_ARRAYSIZE(colors));
+    ImGui::PopStyleVar(4);
+#endif
     if (memcmp(&v, &was, sizeof(v)) != 0) {
         GsGpu_SetSettings(&v);
+#ifdef BT4_SETTINGS_REDESIGN
+        static Uint64 lastCue;
+        const Uint64 now=SDL_GetTicks();
+        if (now-lastCue>=140) {options_sound(0);lastCue=now;}
+#endif
     }
     if (!open) {
         set_open(false);
@@ -3893,12 +4233,11 @@ static void chat_draw(void) {
         if (sChat) {
             Port_MatchChatCheck(names[0]);
             const auto muteUntil=Bt4MatchChat_MuteUntil(names[0]);
-            if (sChatFocus && !muteUntil) {
+            if (sChatFocus) {
                 ImGui::SetKeyboardFocusHere();
                 sChatFocus = false;
             }
             ImGui::SetNextItemWidth(w);
-            ImGui::BeginDisabled(muteUntil!=0);
             if (ImGui::InputText("##chatline", sChatBuf, sizeof(sChatBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
                 const char *p = sChatBuf;
                 while (*p == ' ') {
@@ -3909,12 +4248,11 @@ static void chat_draw(void) {
                 } else if (PortChat_Say(sChatBuf)) {
                     sChatBuf[0] = '\0';
                     chat_close();
-                } else { // (said within a second of the line before: kept, to be sent again)
-                    sChatSoon = true;
+                } else { // Keep the draft if regular chat is muted or rate limited.
+                    sChatSoon = muteUntil==0;
                     sChatFocus = true;
                 }
             }
-            ImGui::EndDisabled();
             if (muteUntil != 0) {
                 char date[64]={};
                 SDL_DateTime local={};

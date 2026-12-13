@@ -162,7 +162,10 @@ int *PortInput_OverlayKey(void) { pthread_once(&sLoadOnce, load); return &sOverl
 int *PortInput_OverlayPad(void) { pthread_once(&sLoadOnce, load); return &sOverlayPad; }
 
 /* 1 = this event opens or closes the settings window. */
+static void mouse_event(const SDL_Event *ev);
+
 int PortInput_Hotkey(const SDL_Event *ev) {
+    mouse_event(ev);
     pthread_once(&sLoadOnce, load);
     if (ev->type == SDL_EVENT_GAMEPAD_BUTTON_UP &&
         (ev->gbutton.button == SDL_GAMEPAD_BUTTON_START || ev->gbutton.button == SDL_GAMEPAD_BUTTON_BACK)) {
@@ -180,7 +183,7 @@ int PortInput_Hotkey(const SDL_Event *ev) {
                 if (sKeys[p][a] == (int)ev->key.scancode) sQuickPress[p] |= kActions[a].bit;
             SDL_UnlockSpinlock(&sQuickPressLock);
         }
-        return sOverlayKey > 0 && (int)ev->key.scancode == sOverlayKey;
+        return ev->key.scancode != SDL_SCANCODE_ESCAPE && sOverlayKey > 0 && (int)ev->key.scancode == sOverlayKey;
     }
     if (ev->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
         SDL_Gamepad *g = SDL_GetGamepadFromID(ev->gbutton.which);
@@ -386,6 +389,70 @@ void PortInput_TboClipboard(void) {
         }
         SDL_free(clip);
     }
+}
+
+static SDL_SpinLock sMouseLock;
+static int sMousePosition[2], sMouseButtons, sMouseSeen;
+static float sMouseWheel;
+
+static void mouse_event(const SDL_Event *ev) {
+    float x, y, wheel = 0;
+    SDL_WindowID id;
+    if (ev->type == SDL_EVENT_MOUSE_MOTION) {
+        id = ev->motion.windowID;
+        x = ev->motion.x;
+        y = ev->motion.y;
+    } else if (ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev->type == SDL_EVENT_MOUSE_BUTTON_UP) {
+        id = ev->button.windowID;
+        x = ev->button.x;
+        y = ev->button.y;
+    } else if (ev->type == SDL_EVENT_MOUSE_WHEEL) {
+        id = ev->wheel.windowID;
+        x = ev->wheel.mouse_x;
+        y = ev->wheel.mouse_y;
+        wheel = ev->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -ev->wheel.y : ev->wheel.y;
+    } else {
+        if (ev->type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+            SDL_LockSpinlock(&sMouseLock);
+            sMouseButtons = 0;
+            sMouseWheel = 0;
+            SDL_UnlockSpinlock(&sMouseLock);
+        }
+        return;
+    }
+    SDL_Window *window = SDL_GetWindowFromID(id);
+    int width, height, pixelsW, pixelsH;
+    const int presentW = gUiPresentW, presentH = gUiPresentH;
+    if (!window || !SDL_GetWindowSize(window, &width, &height) ||
+        !SDL_GetWindowSizeInPixels(window, &pixelsW, &pixelsH) ||
+        width <= 0 || height <= 0 || presentW <= 0 || presentH <= 0)
+        return;
+    const int mappedX = (int)((x * pixelsW / width - gUiPresentX) * 10000.0f / presentW);
+    const int mappedY = (int)((y * pixelsH / height - gUiPresentY) * 10000.0f / presentH);
+    SDL_LockSpinlock(&sMouseLock);
+    sMousePosition[0] = mappedX;
+    sMousePosition[1] = mappedY;
+    sMouseSeen = 1;
+    if (ev->type == SDL_EVENT_MOUSE_MOTION) {
+        sMouseButtons = (int)ev->motion.state;
+    } else if (ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+        sMouseButtons |= (int)SDL_BUTTON_MASK(ev->button.button);
+    } else if (ev->type == SDL_EVENT_MOUSE_BUTTON_UP) {
+        sMouseButtons &= ~(int)SDL_BUTTON_MASK(ev->button.button);
+    }
+    sMouseWheel = gPortOverlayOpen ? 0 : SDL_clamp(sMouseWheel + wheel, -32.0f, 32.0f);
+    SDL_UnlockSpinlock(&sMouseLock);
+}
+
+void Port_MouseState(int *out) {
+    SDL_LockSpinlock(&sMouseLock);
+    out[0] = sMousePosition[0];
+    out[1] = sMousePosition[1];
+    out[2] = gPortOverlayOpen ? 0 : sMouseButtons;
+    out[3] = gPortOverlayOpen ? 0 : (int)sMouseWheel;
+    out[4] = sMouseSeen;
+    sMouseWheel -= out[3];
+    SDL_UnlockSpinlock(&sMouseLock);
 }
 
 static int community_click(const SDL_MouseButtonEvent *ev) {

@@ -1590,10 +1590,13 @@ static const char *stage_name(int id) {
 }
 
 /* A song's name by music-list value: the disc's, "random", the ones the port adds (plat_songs.h), else locked. */
+const char *PortSongs_NativeName(int offset) {
+    return offset >= 0 && offset < 20 ? kSongNames[offset] : NULL;
+}
+
 static const char *song_name(int v) {
-    if (v >= 0 && v < 20) {
-        return kSongNames[v];
-    }
+    const char *native = PortSongs_NativeName(v);
+    if (native) return native;
     if (v == CHARSEL_BGM_RANDOM) {
         return trc("song", "Random");
     }

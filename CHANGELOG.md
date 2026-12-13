@@ -1,3 +1,34 @@
+# BT4decomp 0.1.40.0 R4 6.0
+
+## Settings and Tenkaichi Budokai Online
+
+- Open the redesigned Settings menu with Escape. It has a section index, contextual help and six accent colors. Orange is the default.
+- Tenkaichi Budokai Online has a new arena background and a Daishinkan presenter. The redesign covers the hub and its Online screens, including the widescreen overlays.
+- Quick Match updates the queue counts from the same screen.
+- In Settings, under Audio, choose a track from the game or an imported song to loop in the Online menus. To add your own MP3s, place them in the `songs` folder beside the game and restart. Select the song, then re-enter Online.
+
+## Z Warriors and tournaments
+
+- In the Z Warriors editor, hold the right mouse button and drag to rotate. Use the wheel to zoom. Escape closes the editor's active screen or opens Settings when appropriate.
+- Export tournament brackets as JSON from the bracket screen. The file is saved under `BT4decomp/tournaments` in your user data folder.
+
+## Chat and moderation
+
+- In 1v1, offensive text detected by the client is replaced with the same line for both players. Room chat shows the line broadcast by the room.
+- Use `/report` or `/report <reason>` in match or room chat to send a report to moderation. The command stays out of the public chat.
+
+<!-- bt4-update:en
+Redesigned Settings and Online menus, selectable looping music, Z Warriors mouse controls, tournament JSON exports and chat reports.
+-->
+
+<!-- bt4-update:es
+Nuevos menús de Configuración y Online, música en bucle a elección, mouse en Z Warriors, exportación JSON de torneos y reportes por chat.
+-->
+
+<!-- bt4-update:pt
+Novos menus de Configuração e Online, música em loop à escolha, mouse em Z Warriors, exportação de torneios em JSON e denúncias pelo chat.
+-->
+
 # BT4decomp 0.1.40.0 R4 5.0
 
 ## Quick Match

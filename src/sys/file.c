@@ -4,6 +4,7 @@ extern int TagBattle_Active(void);
 #include "sys/heap.h"
 #ifdef PORT
 #include "menu/bt4_title_event.h"
+#include "plat_songs.h"
 #endif
 
 /* libc */
@@ -496,6 +497,15 @@ static s32 Bt4_IndexOf(s32 pt, s32 id) {
         return id - FILE_PT2_FIRST_ID;
     }
     return id - FILE_PT1_FIRST_ID;
+}
+
+int PortSongs_NativeAvailable(int offset) {
+    extern int Port_FilePath(int, int, const char *, char *, int);
+    char path[512];
+    if (offset < 0 || offset > PORT_NATIVE_SONG_LAST || offset == 0x18 || offset == 0x19) return 0;
+    const s32 id = PORT_BGM_FILE(offset);
+    const s32 pt = Bt4_PartitionOf(id);
+    return Port_FilePath(pt, Bt4_IndexOf(pt,id), NULL, path, sizeof(path));
 }
 #endif
 

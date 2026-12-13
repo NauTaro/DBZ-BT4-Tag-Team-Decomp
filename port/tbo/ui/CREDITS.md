@@ -7,6 +7,7 @@ Kacchin Steel cards.
 These assets are stored here in the source tree and in `tbo/ui/` in release
 packages.
 
+- **Online arena and Daishinkan** (`online_arena.png`, `online_daishinkan.png`): based on artworks supplied by the project maintainer for the Online menu.
 - **Announcer artwork** (`hosts_*.png`): **MarshallPunk**.
 - **Button artwork** (`btn_*.png`): **pluantoine**, licensed under
   [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/)

@@ -392,6 +392,7 @@ static unsigned tag_stats_epoch,tag_stats_seed;static int tag_stats_finished;sta
 static char room_code[7],error[128];static time_t last_ping,last_heard;static int connecting;
 
 #include "tag_team_ws.h"
+#include "net_chat.h"
 #include "tag_team_direct.h"
 #include "tag_team_p2p.h"
 #include "supabase_signal.h"
@@ -525,7 +526,20 @@ int Port_TagChatCount(void){return chat_count;}
 
 const char *Port_TagChatLine(int i){return i>=0&&i<chat_count?chat_lines[i]:"";}
 
-void Port_TagChatSend(const char *text){unsigned char p[512];if(!text||!text[0]||local_room||Port_TagSeat()<0)return;Ttw_Request(p,TTW_CHAT,state.epoch);snprintf((char*)p+16,160,"%s",text);request(p);}
+void Port_TagChatSend(const char *text){
+    unsigned char p[512];
+    const int seat=Port_TagSeat();
+    if(!text||!text[0]||local_room||seat<0)return;
+    const char *reason=PortChat_ReportReason(text);
+    if(reason){
+        Bt4MatchChat_Report(state.players[seat].name,NULL,room_code,NULL,"chat",reason);
+        return;
+    }
+    /* Only the room's broadcast is displayed, including for the sender. */
+    Ttw_Request(p,TTW_CHAT,state.epoch);
+    snprintf((char*)p+16,160,"%s",text);
+    request(p);
+}
 
 
 
@@ -911,9 +925,8 @@ void Port_TagPoll(void){
         }
         if(Ttw_Read(client.in)==TT_PROTOCOL&&Ttw_Read(client.in+4)==TTW_CHAT){
 
-            int seat=Tt_Seat(&state,Ttw_Read(client.in+12)),j;char text[160];
-
-            for(j=0;j<159&&client.in[16+j];++j){unsigned char c=client.in[16+j];text[j]=c>=32&&c<127?c:'?';}text[j]=0;
+            int seat=Tt_Seat(&state,Ttw_Read(client.in+12));char text[CHAT_TEXT+1];
+            PortChat_Clean((const char *)client.in+16,(int)strnlen((const char *)client.in+16,159),text);
 
             if(seat>=0){if(chat_count==6){memmove(chat_lines,chat_lines+1,5*sizeof(chat_lines[0]));--chat_count;}
 

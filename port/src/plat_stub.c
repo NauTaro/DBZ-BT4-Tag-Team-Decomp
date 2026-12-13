@@ -5,6 +5,7 @@
  */
 #include <stdint.h>
 #include "port_host.h"
+#include "bt4_version.h"
 #include <stdio.h>
 #include <string.h>
 #ifdef _WIN32
@@ -387,6 +388,19 @@ void Port_VBlank(void) {
         if (Port_NetSession() || again) {
             gPortResim = warp || again; /* an online session's start-up up to the versus menu is not shown and not timed */
         }
+#ifdef BT4_SETTINGS_REDESIGN
+        if (!warp && !again) {
+            extern int Ui_TakeOptionsSound(void);
+            extern int Snd_PlaySeEx(unsigned int, int, int, int, int);
+            /* Use the common dialogue cues. Navigation plays a softer, higher tick. */
+            static const struct { int effect, volume, pitch; } cues[] = {
+                {4, 25, 384}, {4, 45, 0}, {5, 37, 0},
+            };
+            const unsigned int sound = (unsigned int)Ui_TakeOptionsSound();
+            if (sound < sizeof(cues)/sizeof(cues[0]))
+                Snd_PlaySeEx(1, cues[sound].effect, cues[sound].volume, 0, cues[sound].pitch);
+        }
+#endif
         {
             /* gs/gs_draw.c: the pictures of the tick that follow its first (in-between pictures and the real one):
                those due before this blank now, those due at it after the wait */

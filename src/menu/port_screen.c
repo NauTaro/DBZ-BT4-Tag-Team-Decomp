@@ -8,6 +8,8 @@
 #ifdef PORT
 #include <stdio.h>
 #include <stdlib.h>
+#include "menu/bt4_title_event.h"
+#include "plat_songs.h"
 /*
  * PC only: the progress mode of the port's own screens (include/menu/port_screen.h, docs/port/menus.md). The game
  * has no mode to spare for a new screen, so the screens run in one that Progress_Main (menu_a_b.c) hands to
@@ -680,6 +682,22 @@ void Ps_Disc(f32 cx, f32 cy, f32 r, u32 mid, u32 edge) {
 
 
 /* Both entry points use the same Tag Team menu and return to their caller. */
+static void Ps_OnlineMusic(void) {
+    extern void Port_SettingText(const char *, const char *, char *, int);
+    extern void Port_AdxOnlineMusicLoop(int);
+    char selected[96];
+    Port_SettingText("online_menu_music","default",selected,sizeof(selected));
+    s32 id = PortSongs_OnlineSelection(selected);
+    if (!strcmp(selected,"fukkatsu")) {
+        char path[512];
+        if (Port_TitleEventPath(BT4_TITLE_OST,0,path,sizeof(path))) id = BT4_TITLE_OST;
+    }
+    if (getenv("BT3_BGM_DEBUG")) fprintf(stderr,"Online menu soundtrack: %d\n",id);
+    Port_AdxOnlineMusicLoop(1);
+    Bgm_Play(id);
+    Port_AdxOnlineMusicLoop(0);
+}
+
 static s32 PortTag_Run(s32 section,s32 origin,s32 reselect){
     s32 result;
     sTagMenuOrigin=origin;
@@ -687,7 +705,8 @@ static s32 PortTag_Run(s32 section,s32 origin,s32 reselect){
     do{
         if(Port_TagOfflineMode())Port_TagClose();
         PortTbo_TagEntry(section);
-        Bgm_Play(0x816+2);
+        if (origin == TAG_FROM_TBO) Ps_OnlineMusic();
+        else Bgm_Play(0x816+2);
         result=PortTbo_Run();
         if(result==2){
             if(TeamSel_TagRun(2))goto fight;
@@ -753,13 +772,13 @@ s32 PortScreen_Main(void) {
         if(back==1 || (Port_TagPhase()==2 && Port_TagResultChoice()==1)) {
             if(TeamSel_TagRun(2)){result=3;gProgress->mode=80;gPortScreen=PORT_SCREEN_TBO;break;}
         }}
-        Bgm_Play(0x816 + 2);
+        Ps_OnlineMusic();
         do {
             result = PortTbo_Run();
             if(result==PORT_TBO_OPEN_TAG){
                 Adx_StopAll();
                 if(PortTag_Run(2,TAG_FROM_TBO,0))return 3;
-                Bgm_Play(0x816+2);
+                Ps_OnlineMusic();
                 continue;
             }
             if (result == 2 && TeamSel_TagRun(2)) { result=3; break; }

@@ -53,6 +53,8 @@ static const u16 sTboSize[TBO_ART_COUNT][3] = {
     [TBO_FUKKATSU_VEGETA] = {1024, 1536, 0},
     [TBO_FUKKATSU_FRIEZA] = {1086, 1448, 0},
     [TBO_FUKKATSU_GOKU] = {1087, 1447, 0},
+    [TBO_ONLINE_ARENA] = {824, 490, 0},
+    [TBO_ONLINE_DAISHINKAN] = {359, 909, 0},
 };
 
 #endif

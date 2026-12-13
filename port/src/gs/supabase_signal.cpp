@@ -418,6 +418,19 @@ extern "C" void Bt4MatchChat_Log(const char *match,const char *local,const char 
        strspn(match,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789:_-.")!=strlen(match))return;
     queueMatchChat({"/v5/match-chat/log",local,{{"match",match},{"players",{local,rival}},{"player",local},{"text",line}}});
 }
+extern "C" void Bt4MatchChat_Report(const char *reporter,const char *accused,const char *room,const char *quote,
+                                   const char *kind,const char *reason){
+    if (!reporter || !*reporter || getenv("BT4_RENDER_TEST")) return;
+    char player[25];
+    SDL_utf8strlcpy(player,reporter,sizeof(player));
+    if (!*player) return;
+    Sj body={{"reporter",player},{"kind",kind}};
+    if (accused && *accused) body["accused"]=accused;
+    if (room && *room) body["room"]=room;
+    if (quote && *quote) body["quote"]=quote;
+    if (reason && *reason) body["reason"]=reason;
+    queueMatchChat({"/v5/report",player,std::move(body)});
+}
 extern "C" void Bt4MatchChat_Check(const char *player){
     if(!player||!*player||strlen(player)>96)return;
     auto &chat=moderation;

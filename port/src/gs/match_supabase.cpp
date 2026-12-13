@@ -18,6 +18,7 @@
 #include "profile_cards.h"
 #include "tag_team_p2p.h"
 #include "net_lobby.h"
+#include "net_chat.h"
 #include "../../include/tag_team.h"
 #include "supabase_signal.h"
 #include "voice.h"
@@ -73,13 +74,13 @@ struct Discovery {
     std::map<unsigned,unsigned> announcements;
     std::map<unsigned,Uint64> retryAt;
     std::deque<Dj> earlySignals;
-    Uint64 leaseAt=0,began=0,lastCounts=0,reconcileAt=0;std::array<int,5> counts={};bool countsKnown=false;
+    Uint64 leaseAt=0,began=0,lastCounts=0,countsAt=0,nextCounts=0,reconcileAt=0;std::array<int,5> counts={};
     Uint64 admissionRetryAt=0;unsigned admissionRetries=0;
     const char *admissionOp=nullptr;Dj admissionArgs;
     enum TurnState { NoPeer, Requesting, Ready, Allocating, Finished } turnState=NoPeer;
     unsigned turnRequest=0;Uint64 turnDeadline=0;
     Bt4RoomTurn turn={};
-    Uint64 lastTagCounts=0;std::array<int,3> tagCounts={};bool tagCountsKnown=false;
+    Uint64 lastTagCounts=0,tagCountsAt=0;std::array<int,3> tagCounts={};
     bool ranked=false,sawFight=false,reportPending=false;
     unsigned outcomeTick=0,reportSerial=0;int outcomeBits=0,reportState=0;
     int resultRating=0,resultDelta=0;
@@ -481,8 +482,26 @@ void pump(){
                     fprintf(stderr,"bt4: discovery: endpoint announcement failed (%s)\n",failure.c_str());
                 }
                 d.announcements.erase(announcement);
-            }else if(reply==d.countsRequest&&body->is_object()&&!body->contains("error")){const char *keys[]={"S","T","D10","D15","D20"};for(int i=0;i<5;++i)d.counts[i]=(int)number(*body,keys[i]);d.countsKnown=true;}
-            else if(reply==d.tagCountsRequest&&body->is_object()&&!body->contains("error")){const char *keys[]={"F6","T2","T5"};for(int i=0;i<3;++i)d.tagCounts[i]=(int)number(*body,keys[i]);d.tagCountsKnown=true;}
+            }else if(reply&&(reply==d.countsRequest||reply==d.tagCountsRequest)){
+                const Uint64 now=SDL_GetTicks();
+                const bool valid=body->is_object()&&!body->contains("error");
+                if(text(*body,"error")=="RATE_LIMITED")d.nextCounts=now+60000;
+                if(reply==d.countsRequest){
+                    d.countsRequest=0;
+                    if(valid){
+                        const char *keys[]={"S","T","D10","D15","D20"};
+                        for(int i=0;i<5;++i)d.counts[i]=(int)std::min(number(*body,keys[i]),1000000u);
+                        d.countsAt=now;
+                    }
+                }else{
+                    d.tagCountsRequest=0;
+                    if(valid){
+                        const char *keys[]={"F6","T2","T5"};
+                        for(int i=0;i<3;++i)d.tagCounts[i]=(int)std::min(number(*body,keys[i]),1000000u);
+                        d.tagCountsAt=now;
+                    }
+                }
+            }
             else if(reply&&(reply==d.init||reply==d.reconcile)&&body->is_object()){
                 auto failure=text(*body,"error");
                 if(d.reconcile&&reply==d.reconcile){
@@ -683,17 +702,38 @@ extern "C" void Port_ProfileCardForTagPlayer(const char *name,Bt4ProfileCard *ou
     const auto profile=cards.find(name);
     if(profile!=cards.end())*out=profile->second;
 }
+// The service allows six counts requests per minute per account, across both queues.
+static void requestCounts(const std::string &wire,uint64_t content,Uint64 now,Uint64 &sent,unsigned &request){
+    if(request&&now-sent>=12000)request=0;
+    if(request||now<d.nextCounts)return;
+    char hash[17];
+    snprintf(hash,sizeof(hash),"%016llx",(unsigned long long)content);
+    const auto id=++serial;
+    if(rpc("counts",{{"wire",wire},{"content",hash}},id)){
+        request=id;
+        sent=now;
+        d.nextCounts=now+12000;
+    }else d.nextCounts=now+1000;
+}
 extern "C" int Bt4Discovery_Counts(int protocol,uint64_t content,int out[5]){
-    std::lock_guard<std::mutex> g(lock);if(!out)return 0;pump();Uint64 now=SDL_GetTicks();
-    if(!d.lastCounts||now-d.lastCounts>=30000){d.lastCounts=now;char hash[17];snprintf(hash,sizeof(hash),"%016llx",(unsigned long long)content);d.countsRequest=++serial;
-        rpc("counts",{{"wire","bt4-duel-"+std::to_string(protocol)},{"content",hash}},d.countsRequest);}
-    for(int i=0;i<5;++i)out[i]=d.counts[i];return d.countsKnown;
+    if(!out)return 0;
+    std::lock_guard<std::mutex> g(lock);
+    pump();
+    const Uint64 now=SDL_GetTicks();
+    requestCounts("bt4-duel-"+std::to_string(protocol),content,now,d.lastCounts,d.countsRequest);
+    if(!d.countsAt||now-d.countsAt>=30000)return 0;
+    std::copy(d.counts.begin(),d.counts.end(),out);
+    return 1;
 }
 extern "C" int Bt4Discovery_TagCounts(uint64_t content,int out[3]){
-    std::lock_guard<std::mutex> g(lock);if(!out)return 0;pump();Uint64 now=SDL_GetTicks();
-    if(!d.lastTagCounts||now-d.lastTagCounts>=30000){d.lastTagCounts=now;char hash[17];snprintf(hash,sizeof(hash),"%016llx",(unsigned long long)content);d.tagCountsRequest=++serial;
-        rpc("counts",{{"wire","bt4-p2p-2"},{"content",hash}},d.tagCountsRequest);}
-    for(int i=0;i<3;++i)out[i]=d.tagCounts[i];return d.tagCountsKnown;
+    if(!out)return 0;
+    std::lock_guard<std::mutex> g(lock);
+    pump();
+    const Uint64 now=SDL_GetTicks();
+    requestCounts("bt4-p2p-2",content,now,d.lastTagCounts,d.tagCountsRequest);
+    if(!d.tagCountsAt||now-d.tagCountsAt>=30000)return 0;
+    std::copy(d.tagCounts.begin(),d.tagCounts.end(),out);
+    return 1;
 }
 extern "C" void Port_RankedSearch(int selected){std::lock_guard<std::mutex> g(lock);rankedNext=selected!=0;}
 extern "C" void Port_RankedSetFighter(int fighter){
@@ -732,6 +772,16 @@ extern "C" void Port_MatchChatLog(const char *local,const char *rival,const char
         match=text(d.descriptor,d.ranked?"generation":"code");
     }
     Bt4MatchChat_Log(match.c_str(),local,rival,line);
+}
+extern "C" void Port_MatchChatReport(const char *reporter,const char *accused,const char *quote,const char *reason){
+    std::string room;
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        if (d.on) room=text(d.descriptor,d.ranked?"generation":"code");
+    }
+    PortLobbyView lobby;
+    if (room.empty() && Port_LobbyView(&lobby) && lobby.state==2) room=lobby.code;
+    Bt4MatchChat_Report(reporter,accused,room.c_str(),quote,"match",reason);
 }
 extern "C" void Port_MatchChatCheck(const char *player){
     {

@@ -1133,7 +1133,7 @@ void Match_Begin(int role, int sock, int localPort, const char *code, const char
 }
 
 /* ---- how many wait in each quick-match queue (for the window): asked in a thread of its own, now and then ---- */
-static SDL_AtomicInt sQueueCount[MATCH_QUEUES], sQueueBusy;
+static SDL_AtomicInt sQueueCount[MATCH_QUEUES], sQueueBusy, sQueueNext;
 static int sQueueVersion;
 const char *const kMatchQueues[MATCH_QUEUES] = {"S", "T", "D10", "D15", "D20"};
 
@@ -1144,8 +1144,9 @@ static int SDLCALL queues_thread(void *arg) {
     (void)arg;
     if(supabase_discovery()){
         unsigned long long content=0;int counts[MATCH_QUEUES];extern int Port_BuildIdentity(unsigned long long *);
-        if(Port_BuildIdentity(&content)==1&&Bt4Discovery_Counts(sQueueVersion,content,counts))
-            for(i=0;i<MATCH_QUEUES;++i)SDL_SetAtomicInt(&sQueueCount[i],counts[i]+1);
+        const int known=Port_BuildIdentity(&content)==1&&Bt4Discovery_Counts(sQueueVersion,content,counts);
+        for(i=0;i<MATCH_QUEUES;++i)SDL_SetAtomicInt(&sQueueCount[i],known?counts[i]+1:0);
+        SDL_SetAtomicInt(&sQueueNext,(int)(SDL_GetTicks()/250)+2);
         SDL_SetAtomicInt(&sQueueBusy,0);return 0;
     }
     SDL_snprintf(body, sizeof(body), "{\"v\":%d}", sQueueVersion);
@@ -1155,9 +1156,11 @@ static int SDLCALL queues_thread(void *arg) {
             const char *p;
             SDL_snprintf(key, sizeof(key), "\"%s\":", kMatchQueues[i]);
             p = SDL_strstr(answer, key);
-            SDL_SetAtomicInt(&sQueueCount[i], p != NULL ? SDL_atoi(p + SDL_strlen(key)) + 1 : 0);
+            int count = p != NULL ? SDL_atoi(p + SDL_strlen(key)) : 0;
+            SDL_SetAtomicInt(&sQueueCount[i], count >= 0 && count <= 1000000 ? count + 1 : 0);
         }
-    }
+    } else for (i=0;i<MATCH_QUEUES;++i)SDL_SetAtomicInt(&sQueueCount[i],0);
+    SDL_SetAtomicInt(&sQueueNext,(int)(SDL_GetTicks()/250)+24);
     SDL_SetAtomicInt(&sQueueBusy, 0);
     return 0;
 }
@@ -1209,10 +1212,14 @@ int Match_Release(int *min, int *latest) {
 /* Asks the service (nothing happens if an answer is still on its way). */
 void Match_QueuesAsk(int version) {
     SDL_Thread *t;
-    if (SDL_GetAtomicInt(&sQueueBusy)) {
+    if ((int)(SDL_GetTicks()/250)<SDL_GetAtomicInt(&sQueueNext) ||
+        !SDL_CompareAndSwapAtomicInt(&sQueueBusy,0,1)) {
         return;
     }
-    SDL_SetAtomicInt(&sQueueBusy, 1);
+    if ((int)(SDL_GetTicks()/250)<SDL_GetAtomicInt(&sQueueNext)) {
+        SDL_SetAtomicInt(&sQueueBusy,0);
+        return;
+    }
     sQueueVersion = version;
     t = SDL_CreateThread(queues_thread, "bt3-queues", NULL);
     if (t == NULL) {

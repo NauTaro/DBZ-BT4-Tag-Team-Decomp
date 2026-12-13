@@ -139,7 +139,9 @@
     X(ZW_BT3_PORTRAITS_0, "zw_bt3_portraits_0") \
     X(ZW_BT3_PORTRAITS_1, "zw_bt3_portraits_1") \
     X(ZW_BT3_PORTRAITS_2, "zw_bt3_portraits_2") \
-    X(TBO_RANK_CARDS, "ranked_cards")
+    X(TBO_RANK_CARDS, "ranked_cards") \
+    X(TBO_ONLINE_ARENA, "online_arena") \
+    X(TBO_ONLINE_DAISHINKAN, "online_daishinkan")
 
 /* The game and renderer exchange these IDs in GS packets. Appending PNGs
    must not renumber the IDs used by existing menu objects. */

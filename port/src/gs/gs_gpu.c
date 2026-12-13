@@ -1185,9 +1185,6 @@ static void hud_geometry_audit(void) {
     for(k=0;k<2;++k)if(count[k])fprintf(log,"%u,%llu,%u,%u,%u,%.5f,%.5f,%.5f,%.5f,%016llx\n",present,(unsigned long long)gDrawStartNs,gGsFrame,k,count[k],box[k][0],box[k][1],box[k][2],box[k][3],(unsigned long long)signature[k]);
 }
 
-static float sPresentRect[4] = {0.0f, 0.0f, 1.0f, 1.0f}; /* (where the picture is in the window's pixels) */
-static float sMouseWinX, sMouseWinY;
-static int sMouseButtons, sMouseWheel, sMouseSeen;
 static SDL_AtomicInt sZwEscapeMode, sZwEscape;
 
 void Port_EscQuit(int enabled) {
@@ -1196,6 +1193,12 @@ void Port_EscQuit(int enabled) {
 }
 
 int Port_EscTake(void) { return SDL_SetAtomicInt(&sZwEscape, 0); }
+
+int Port_EscRoute(void) {
+    if (!SDL_GetAtomicInt(&sZwEscapeMode)) return 0;
+    SDL_SetAtomicInt(&sZwEscape,1);
+    return 1;
+}
 static int sAxisKey; /* (X, Y or Z pressed: Z Warriors' pose maker keeps its turns to that axis, 1..3; again: none) */
 
 int Port_AxisKey(void) {
@@ -1204,26 +1207,6 @@ int Port_AxisKey(void) {
 
 void Port_AxisKeySet(int k) {
     sAxisKey = k;
-}
-
-void Port_MouseState(int *out) {
-    float px = sMouseWinX, py = sMouseWinY;
-    int ww = 0, wh = 0, pw = 0, ph = 0;
-
-    if (sWindow != NULL) { /* (the window's points to its pixels: a screen scaled by the system) */
-        SDL_GetWindowSize(sWindow, &ww, &wh);
-        SDL_GetWindowSizeInPixels(sWindow, &pw, &ph);
-        if (ww > 0 && wh > 0) {
-            px *= (float)pw / (float)ww;
-            py *= (float)ph / (float)wh;
-        }
-    }
-    out[0] = (int)((px - sPresentRect[0]) / (sPresentRect[2] > 1.0f ? sPresentRect[2] : 1.0f) * 10000.0f);
-    out[1] = (int)((py - sPresentRect[1]) / (sPresentRect[3] > 1.0f ? sPresentRect[3] : 1.0f) * 10000.0f);
-    out[2] = sMouseButtons;
-    out[3] = sMouseWheel;
-    out[4] = sMouseSeen;
-    sMouseWheel = 0;
 }
 
 /* F12 a screenshot, F10 a recording with the game's sound (gs_capture.cpp). */
@@ -1384,21 +1367,6 @@ static void vk_frame_end(void) {
     }
     { extern void Port_LagMark(int what); Port_LagMark('E'); }
     while (SDL_PollEvent(&ev)) {
-        if (ev.type == SDL_EVENT_MOUSE_MOTION) {
-            sMouseWinX = ev.motion.x;
-            sMouseWinY = ev.motion.y;
-            sMouseButtons = (int)ev.motion.state;
-            sMouseSeen = 1;
-        } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_UP) {
-            int mask = (int)SDL_BUTTON_MASK(ev.button.button);
-            sMouseWinX = ev.button.x;
-            sMouseWinY = ev.button.y;
-            if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) sMouseButtons |= mask;
-            else sMouseButtons &= ~mask;
-            sMouseSeen = 1;
-        } else if (ev.type == SDL_EVENT_MOUSE_WHEEL) {
-            sMouseWheel += (int)ev.wheel.y;
-        }
         if (ev.type == SDL_EVENT_QUIT) {
             exit(0);
         }
@@ -2132,10 +2100,6 @@ static void vk_frame_end(void) {
         bl.load_op = SDL_GPU_LOADOP_CLEAR;
         bl.filter = SDL_GPU_FILTER_LINEAR;
         SDL_BlitGPUTexture(cmd, &bl);
-        sPresentRect[0] = (float)bl.destination.x; /* (for the mouse: Port_MouseState) */
-        sPresentRect[1] = (float)bl.destination.y;
-        sPresentRect[2] = (float)bl.destination.w;
-        sPresentRect[3] = (float)bl.destination.h;
         gUiPresentX = (int)bl.destination.x; /* the stage-name overlay maps game pixels through this rectangle */
         gUiPresentY = (int)bl.destination.y;
         gUiPresentW = (int)bl.destination.w;

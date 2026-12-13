@@ -40,6 +40,7 @@ static int matchChatEntry(void*){
         Sj reply;
         long lastHttpStatus=0;
         const bool ok=http(job.path,job.body,false,reply,true,"bt4-match-chat-log.mellamannau22.workers.dev",nullptr,status,&lastHttpStatus);
+        if(job.path=="/v5/report")continue;
         if(!reply.is_object())continue;
         const auto muted=reply.find("muted");
         const bool accepted=status&&ok&&muted!=reply.end()&&muted->is_boolean();

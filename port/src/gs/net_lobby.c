@@ -543,45 +543,58 @@ static void view_update(int force) {
 }
 
 static PortLobbyView sReviewView;static int sReviewActive;
-static void bracket_json_name(FILE *out, const char *name) {
-    fputc('"', out);
+static void bracket_json_name(SDL_IOStream *out, const char *name) {
+    SDL_IOprintf(out, "\"");
     for (const unsigned char *p = (const unsigned char *)name; *p; ++p) {
-        if (*p == '"' || *p == '\\') fputc('\\', out);
-        if (*p < 32) fprintf(out, "\\u%04x", (unsigned)*p);
-        else fputc(*p, out);
+        if (*p == '"' || *p == '\\') SDL_IOprintf(out, "\\");
+        if (*p < 32) SDL_IOprintf(out, "\\u%04x", (unsigned)*p);
+        else SDL_WriteIO(out, p, 1);
     }
-    fputc('"', out);
+    SDL_IOprintf(out, "\"");
 }
 
 int Port_LobbyExportBracket(void) {
     PortLobbyView view;
-    char path[1024];
-    const char *base = SDL_GetBasePath();
-    if (!base || !Port_LobbyView(&view) || view.tour == 0 || view.tourSize < 2 ||
+    char folder[1024], path[1100], temp[1110];
+    if (!Port_LobbyView(&view) || view.tour == 0 || view.tourSize < 2 ||
         view.tourSize > LOBBY_TOUR || view.tourCount < 0 || view.tourCount > LOBBY_TOUR) return 0;
-    if (SDL_snprintf(path, sizeof(path), "%stournament-%llu.json", base,
-        (unsigned long long)SDL_GetTicksNS()) >= sizeof(path)) return 0;
-    FILE *out = fopen(path, "wbx");
+    char *base = NULL;
+#ifdef BT4_DEVELOPMENT_BUILD
+    const char *test = getenv("BT4_EXPORT_BRACKET_TEST");
+    if (test && getenv("BT4_RENDER_TEST")) base = SDL_strdup(test);
+#endif
+    if (!base) base = SDL_GetPrefPath("NauTaro", "BT4decomp");
+    if (!base) return 0;
+    const int folderLen = SDL_snprintf(folder, sizeof(folder), "%stournaments", base);
+    SDL_free(base);
+    if (folderLen < 0 || folderLen >= (int)sizeof(folder) || !SDL_CreateDirectory(folder)) return 0;
+    SDL_Time now = 0;
+    SDL_GetCurrentTime(&now);
+    SDL_snprintf(path, sizeof(path), "%s/tournament-%lld-%llu.json", folder,
+        (long long)now, (unsigned long long)SDL_GetTicksNS());
+    SDL_snprintf(temp, sizeof(temp), "%s.tmp", path);
+    SDL_IOStream *out = SDL_IOFromFile(temp, "wb");
     if (!out) return 0;
-    fputs("{\"entrants\":[", out);
+    SDL_IOprintf(out, "{\"entrants\":[");
     for (int i = 0; i < view.tourCount; ++i) {
-        if (i) fputc(',', out);
+        if (i) SDL_IOprintf(out, ",");
         bracket_json_name(out, view.tourName[i]);
     }
-    fputs("],\"matches\":[", out);
+    SDL_IOprintf(out, "],\"matches\":[");
     for (int i = 0; i < view.tourSize - 1; ++i) {
-        fprintf(out, "%s{\"id\":%d,\"a\":%d,\"b\":%d,\"winner\":%d}",
+        SDL_IOprintf(out, "%s{\"id\":%d,\"a\":%d,\"b\":%d,\"winner\":%d}",
                 i ? "," : "", i, view.tourA[i], view.tourB[i], view.tourWin[i]);
     }
     if (view.tourA[LOBBY_TOUR_BRONZE] >= 0 && view.tourB[LOBBY_TOUR_BRONZE] >= 0)
-        fprintf(out, ",{\"id\":%d,\"a\":%d,\"b\":%d,\"winner\":%d,\"placement\":3}",
+        SDL_IOprintf(out, ",{\"id\":%d,\"a\":%d,\"b\":%d,\"winner\":%d,\"placement\":3}",
                 LOBBY_TOUR_BRONZE, view.tourA[LOBBY_TOUR_BRONZE], view.tourB[LOBBY_TOUR_BRONZE],
                 view.tourWin[LOBBY_TOUR_BRONZE]);
-    fprintf(out, "],\"champion\":%d}\n", view.tourChamp);
-    const int failed = ferror(out);
-    const int closed = fclose(out);
-    if (failed || closed) SDL_RemovePath(path);
-    return !failed && !closed;
+    SDL_IOprintf(out, "],\"champion\":%d}\n", view.tourChamp);
+    const int written = SDL_GetIOStatus(out) == SDL_IO_STATUS_READY && SDL_FlushIO(out);
+    const int closed = SDL_CloseIO(out);
+    if (written && closed && SDL_RenamePath(temp, path)) return 1;
+    SDL_RemovePath(temp);
+    return 0;
 }
 
 int Port_LobbyView(PortLobbyView *out) {
@@ -611,6 +624,13 @@ void Port_LobbyDo(int what, int a, int b) {
 }
 
 void Port_LobbySay(const char *text) {
+    const char *reason = PortChat_ReportReason(text);
+    if (reason) {
+        PortLobbyView view;
+        if (Port_LobbyView(&view) && view.state == 2)
+            Bt4MatchChat_Report(NetIo_MyName(),NULL,view.code,NULL,"chat",reason);
+        return;
+    }
     Cmd c;
     memset(&c, 0, sizeof(c));
     c.kind = CMD_SAY;
@@ -2158,6 +2178,9 @@ static void owner_packet(const uint8_t *pkt, int n, const struct sockaddr_in *fr
 
 static void owner_say(int k, const char *text) {
     uint8_t p[16 + NAMEB + TEXT];
+    /* Address/private lobbies use the host, not the HTTP room chat. Broadcast
+       the same transformed line to everybody, including the player who spoke. */
+    text = PortChat_Filter(text);
     int len = (int)strlen(text), i, r;
     if (len > TEXT) {
         len = TEXT;

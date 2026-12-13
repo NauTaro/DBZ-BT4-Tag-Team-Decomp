@@ -2255,6 +2255,17 @@ int MenuText_MapGlyph(int tbp, int cbp, int width, int height,
 static Face sLineFace[2];
 static int sLineChoice[2];       /* the font in sLineFace (0: none) */
 static uint32_t sLineGeneration; /* changes when one of the two changes */
+static Face sOnlineLineFace[2];
+static int sOnlineLineAttempted, sOnlineLineFonts;
+
+void MenuText_OnlineFontScope(int enabled) {
+    pthread_mutex_lock(&sLock);
+    if (sOnlineLineFonts != (enabled != 0)) {
+        sOnlineLineFonts = enabled != 0;
+        ++sLineGeneration;
+    }
+    pthread_mutex_unlock(&sLock);
+}
 
 static int line_choice(int kind) {
     int choice = kind == 0 ? sFontChoice : sSharedChoice, i;
@@ -2274,6 +2285,19 @@ static int line_choice(int kind) {
 /* (with the lock held) */
 static Face *line_face(int kind) {
     int tries;
+    if (sOnlineLineFonts) {
+        if (!sOnlineLineAttempted) {
+            static const char *const paths[]={"dejavu/DejaVuSansCondensed-Bold.ttf","dejavu/DejaVuSansCondensed.ttf"};
+            char path[1400];
+            menu_text_fonts();
+            for (int i=0;i<2;++i) {
+                snprintf(path,sizeof(path),"%s/%s",sFontDir,paths[i]);
+                if (face_open(&sOnlineLineFace[i],path)) face_close(&sOnlineLineFace[i]);
+            }
+            sOnlineLineAttempted=1;
+        }
+        if (sOnlineLineFace[kind].data) return &sOnlineLineFace[kind];
+    }
     for (tries = 0; tries < 4; tries++) { /* (a font that cannot be used is taken off the list: the next one) */
         int choice = line_choice(kind);
         if (choice == sLineChoice[kind]) { break; }
@@ -2324,6 +2348,7 @@ static int line_layout(int kind, const char *text, int cap, int pad, uint8_t **o
         if (g == 0) { g = face_glyph(f, '?'); }
         if (g == 0) { continue; }
         if (prev != 0 && f->info.kern) { x += (float)face_kern(f, prev, g) * scale; }
+        if (count && sOnlineLineFonts) x += (float)cap * .019f;
         pen[count] = x;
         glyphs[count++] = g;
         stbtt_GetGlyphHMetrics(&f->info, g, &adv, &lsb);

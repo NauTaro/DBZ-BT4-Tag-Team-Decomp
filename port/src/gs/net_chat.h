@@ -27,6 +27,9 @@ void PortChat_MutedSet(int on);
 int PortChat_PlayerMuted(const char *name);
 int PortChat_PlayerMute(const char *name,int on);
 void PortChat_Reset(void);          /* clears all lines, outbox, and sequence tracking for a new session */
+int PortChat_Clean(const char *in, int len, char *out); /* out has CHAT_TEXT + 1 bytes */
+const char *PortChat_Filter(const char *text); /* returns text or a static replacement */
+const char *PortChat_ReportReason(const char *text); /* NULL when the line is ordinary chat */
 
 /* The connection (game thread, net.c). */
 int PortChat_Outgoing(uint32_t nowMs, uint32_t *seq, char *text); /* a line due to be sent now: its length, -1 = none */
@@ -34,6 +37,9 @@ void PortChat_Heard(uint32_t seq, const char *text, int len);     /* a line of t
 
 void Port_MatchChatLog(const char *local, const char *rival, const char *line);
 void Port_MatchChatCheck(const char *player);
+void Port_MatchChatReport(const char *reporter, const char *accused, const char *quote, const char *reason);
+void Bt4MatchChat_Report(const char *reporter, const char *accused, const char *room, const char *quote,
+                        const char *kind, const char *reason);
 int64_t Bt4MatchChat_MuteUntil(const char *player);
 
 #ifdef __cplusplus

@@ -58,6 +58,7 @@ extern void IconWin_PortHideWords(void);
 extern void MsgWin_PortDrawString(u16 *str); /* (battle/view_a_b.c) the box with a line of ours, in the game's font */
 extern void MsgWin_PortDrawStringHd(u16 *str);
 extern unsigned PortTbo_TextGeneration(void);
+extern void MenuText_OnlineFontScope(int enabled);
 extern s32 MsgWin_PortLineRoom(s32 right);
 extern void MsgWin_PortSameTop(void);
 extern s32 Font_GetWidth(u16 *str); /* (battle/col_c.c) a line's width in the game's font */
@@ -468,7 +469,6 @@ typedef struct TboScreen {
     s32 queue;          /* 0 one on one, 1 teams */
     s32 region;         /* where to look: 0 Auto (the nearest first), 1..7 only that region, 8 Anywhere (QK_REGIONS) */
     s32 qkCur;
-    s32 asked;          /* frames when the queues were last asked about */
     /* Train While Waiting */
     s32 spMe;           /* your fighter */
     s32 spFoe;          /* your sparring partner */
@@ -535,15 +535,16 @@ static char *Tb_Fmt(char *format) {
 static char *sTbHubName[]={"Quick Match","Ranked","Create Match","Public Rooms","Tag Team","Tournament","Profile","Training","Dios Tube","Online Rules"};
 static const s32 sTbHubReady[]={1,1,1,1,1,1,1,1,1,1};
 static char *sTbHubSay[]={
-    "Search for an opponent in a public queue.",
-    "View your competitive season, rating and the global leaderboard.",
-    "Open a lobby, choose the rules and invite players or spectators.",
-    "Browse public rooms or join a private room with its code.",
-    "Build two teams for simultaneous battles with players and CPU fighters.",
-    "Create an online tournament for up to 32 players. Follow the bracket and watch the matches.",
-    "Set the name other players see.",
-    "Practice against the CPU and learn Tag Team mechanics.",
-    "Consulta las mejores peleas de las ultimas 24 horas."
+    "Choose a battle format. I shall summon your opponent.",
+    "The results of your battles are recorded here.",
+    "Set the conditions before you invite the other fighters.",
+    "Choose a room, or enter the code you were given.",
+    "Assemble your teams. The battle begins when everyone is ready.",
+    "The brackets will determine the order of battle.",
+    "Here is the record by which the other fighters will know you.",
+    "You may practice your techniques before stepping into the arena.",
+    "You may also learn by observing the battles of others.",
+    "Before the match begins, please listen carefully to the rules."
 };
 static s32 sDiosTubeRow;
 static u32 sDiosTubeLikes;
@@ -911,6 +912,8 @@ static char *Tb_HostAddr(s32 port) {
 }
 
 static void Tb_WaitUpdate(s32 live) {
+    if (sTb->waitBack==TB_QUICK&&!sTb->quickFromTag&&!getenv("BT4_RENDER_TEST"))
+        Port_LobbyQueuesAsk();
     Pad *pad = &gPad[0];
 
     if (!sTb->found) {
@@ -1058,10 +1061,7 @@ static void Tb_QuickUpdate(s32 live) {
     Ps_Prompt(3, "Change");
     Ps_Prompt(0, sTb->qkCur == 2 ? "Search" : "Next");
     Ps_Prompt(2, "Back");
-    if (sTb->frames - sTb->asked > 1800) { /* how many wait in each queue, asked again every half minute */
-        sTb->asked = sTb->frames;
-        Port_LobbyQueuesAsk();
-    }
+    if (!sTb->quickFromTag&&!getenv("BT4_RENDER_TEST")) Port_LobbyQueuesAsk();
     if (!live) {
         return;
     }
@@ -1157,6 +1157,63 @@ static void Tb_AddrUpdate(s32 live) {
  * until the multi-actor loader, cameras and collision pass have been validated. */
 enum {TAG_LOCAL=1,TAG_ONLINE,TAG_SPECTATOR,TAG_CAMERA};
 static s32 sTagHomeEntry,sTagOfflineMode=1,sTagSettingsRow;
+
+/* Feather the silhouette in page units. The GS still draws the centre at
+ * its original opacity, while the outer strip survives subpixel movement. */
+static void Tb_OnlineFeather(f32 x0,f32 y0,f32 x1,f32 y1,f32 dx,f32 dy,u32 color) {
+    const u32 clear = color & 0x00ffffff;
+    Ps_Quad(x0,y0,x1,y1,x0+dx,y0+dy,x1+dx,y1+dy,color,color,clear,clear);
+}
+
+/* The panels in the online branch share one visual style. The standalone
+ * Tag Team menus retain their own artwork. */
+static void Tb_OnlineBevel(f32 x0, f32 y0, f32 x1, f32 y1, f32 cut, u32 top, u32 bottom) {
+    if (x1 - x0 < 2.0f * cut) cut = (x1 - x0) * .5f;
+    Ps_Quad(x0+cut,y0,x1,y0,x0,y1,x1-cut,y1,top,top,bottom,bottom);
+    Tb_OnlineFeather(x0+cut,y0,x1,y0,0,-.42f,top);
+    Tb_OnlineFeather(x0,y1,x1-cut,y1,0,.42f,bottom);
+    Tb_OnlineFeather(x0+cut,y0,x0,y1,-.72f,-.18f,top);
+    Tb_OnlineFeather(x1,y0,x1-cut,y1,.72f,.18f,bottom);
+}
+
+static void Tb_OnlinePlate(f32 x0, f32 y0, f32 x1, f32 y1, f32 cut, u32 fill) {
+    if (y1 - y0 < 2.0f * cut) cut = (y1 - y0) * .5f;
+    Ps_Quad(x0+cut,y0,x1,y0,x0,y0+cut,x1,y0+cut,fill,fill,fill,fill);
+    Ps_Rect(x0,y0+cut,x1,y1-cut,fill,fill);
+    Ps_Quad(x0,y1-cut,x1,y1-cut,x0,y1,x1-cut,y1,fill,fill,fill,fill);
+    Tb_OnlineFeather(x0,y0+cut,x0+cut,y0,-.48f,-.40f,fill);
+    Tb_OnlineFeather(x1-cut,y1,x1,y1-cut,.48f,.40f,fill);
+    Tb_OnlineFeather(x0+cut,y0,x1,y0,0,-.38f,fill);
+    Tb_OnlineFeather(x0,y1,x1-cut,y1,0,.38f,fill);
+    Tb_OnlineFeather(x0,y0+cut,x0,y1,-.58f,0,fill);
+    Tb_OnlineFeather(x1,y0,x1,y1-cut,.58f,0,fill);
+}
+
+static void Tb_OnlinePanel(s32 id, f32 x0, f32 y0, f32 x1, f32 y1, s32 alpha) {
+    if (sTagHomeEntry || (id != TBO_KIT_WINDOW && id != TBO_KIT_DIALOG)) {
+        Ps_Panel(id,x0,y0,x1,y1,alpha);
+        return;
+    }
+    Tb_OnlinePlate(x0,y0,x1,y1,9,Ps_Rgba(144,117,102,alpha));
+    Tb_OnlinePlate(x0+.65f,y0+.65f,x1-.65f,y1-.65f,8,Ps_Rgba(22,19,23,alpha));
+    Ps_Rect(x0+13,y0+1.2f,x0+43,y0+2.7f,Ps_Rgba(251,143,44,alpha),Ps_Rgba(241,105,23,alpha));
+}
+
+static void Tb_OnlineBar(s32 id, f32 x0, f32 y0, f32 x1, f32 y1, s32 alpha) {
+    if (sTagHomeEntry || (id != TBO_KIT_SEL && id != TBO_KIT_BAR && id != TBO_KIT_STEEL)) {
+        Ps_Pill(id,x0,y0,x1,y1,alpha);
+        return;
+    }
+    const s32 active = id == TBO_KIT_SEL;
+    const u32 edge = active ? Ps_Rgba(249,167,69,alpha) : Ps_Rgba(75,65,63,alpha);
+    const u32 top = active ? Ps_Rgba(137,57,14,alpha) : Ps_Rgba(47,42,45,alpha);
+    const u32 bottom = active ? Ps_Rgba(76,28,14,alpha) : Ps_Rgba(24,23,27,alpha);
+    Tb_OnlineBevel(x0,y0,x1,y1,7,edge,edge);
+    Tb_OnlineBevel(x0+1,y0+1,x1-1,y1-1,6,top,bottom);
+}
+
+#define Ps_Panel Tb_OnlinePanel
+#define Ps_Pill Tb_OnlineBar
 extern int Port_TagStartOffline(int,int,int,int,int,int,int);
 extern int Port_TagOption(const char*,int),Port_TagSharedOption(const char*,int),Port_TagSharedSave(const char*,int);
 extern int Port_TagSharedHealth(int,int,s32*,int),Port_TagSharedHealthAll(s32 values[2][5][5]),Port_TagSharedReady(void);
@@ -2169,7 +2226,6 @@ static void Tb_HubUpdate(s32 live) {
             Snd_PlaySe(1, 1);
             sTb->quickFromTag=0;sTb->queue=Port_Setting("tbo_queue",0)==1;
             sTb->qkCur = 2;
-            sTb->asked = sTb->frames - 100000;
             Tb_SetMode(TB_QUICK);
             break;
         case HUB_CREATE:
@@ -2841,28 +2897,32 @@ static f32 Tb_TitleLeft(void) {
     return l > TB_BAR_LEFT ? l : TB_BAR_LEFT;
 }
 
-/* The tournament grounds over the whole window: the middle of the 16:9 picture, as wide as the window is. */
+/* Crop the art to the window without changing its proportions. */
 static void Tb_Backdrop(void) {
-    s32 image=sTagHomeEntry?TBO_TAG_ART:TBO_BG;
+    s32 image=sTagHomeEntry?TBO_TAG_ART:TBO_ONLINE_ARENA;
     f32 aspect = (f32)Port_PageAspectMilli() / 1000.0f;
     f32 pic = sTagHomeEntry?16.0f/9.0f:Ps_PicW(image) / Ps_PicH(image);
     f32 u = aspect < pic ? aspect / pic : 1.0f;
     f32 v = aspect < pic ? 1.0f : pic / aspect;
+    const f32 enter = sTagHomeEntry ? 0.0f : 1.0f - Tb_In(0);
+    u *= 1.0f - .07f * enter;
+    v *= 1.0f - .07f * enter;
     Ps_SpriteScreen(sTagHomeEntry?TBO_TAG_MOVIE:image,0,0,512,448,.5f-u*.5f,.5f-v*.5f,.5f+u*.5f,.5f+v*.5f,PS_PLAIN,0x80);
+    if (!sTagHomeEntry) {
+        u32 top=Ps_Rgba(15,9,17,0x15), bottom=Ps_Rgba(14,9,14,0x40);
+        Ps_ScreenQuad(0,0,512,0,0,448,512,448,top,top,bottom,bottom);
+    }
 }
 
-/* The host in a pose (TBO_HOSTS_*), standing on `feet` around `cx`, `height` units tall; they breathe. The ones that
-   stand on the message box's line are drawn half behind it (the box is drawn over them, and is see-through): their
-   pictures run down to the foot of the screen. */
-#define TB_HOSTS_BOX_TOP 326.0f /* the top edge of the message box (the game's, MsgWin) */
-#define TB_HOSTS_SCALE 1.2f     /* those half behind the box, larger than the pages ask */
+/* Place the cropped portrait above the dialogue strip. */
+#define TB_HOSTS_BOX_TOP 339.0f /* the lower crop stays behind the dialogue strip even at the top of the hover */
 static void Tb_Hosts(s32 pose, f32 cx, f32 feet, f32 height) {
+    (void)pose;
     if(sTagHomeEntry)return;
-    if (feet >= 300.0f) { /* (on the box's line) half the picture behind the box: its middle on the box's top edge */
-        height *= TB_HOSTS_SCALE;
-        feet = TB_HOSTS_BOX_TOP + height * 0.5f;
-    }
-    Ps_Stand(pose, cx, feet + 2.0f * Tb_Beat(90) - 1.0f, height, 0x80);
+    if (feet >= 300.0f) feet = TB_HOSTS_BOX_TOP;
+    const f32 wave = Tb_Beat(180);
+    const f32 lift = 2.4f * (wave * wave * (3.0f - 2.0f * wave) - .5f);
+    Ps_Stand(TBO_ONLINE_DAISHINKAN,cx,feet+lift,height,0x80);
 }
 
 /* The Dragon Radar of the search: an animated picture (tbo/ui/radar.png: 118 frames of 220 x 248, 11 a row, every second
@@ -2884,54 +2944,52 @@ static void Tb_Radar(f32 cx, f32 cy, f32 r) {
     Ps_Sprite(TBO_RADAR, x0, y0, x0 + w, y0 + h, cu, cv, cu + u, cv + v, PS_PLAIN, 0x80);
 }
 
+enum {
+    TB_HUB_NAV_WIDTH = 196,
+    TB_MOST_WANTED_WIDTH = 172,
+    TB_HUB_ROW_HEIGHT = 20,
+    TB_HUB_PANEL_TOP = 58,
+    TB_HUB_PANEL_BOTTOM = 312,
+    TB_HUB_RANK_Y = 103,
+    TB_HUB_RANK_STEP = 19
+};
+
 static f32 Tb_HubRowY(s32 i) {
-    return 57.0f + 24.5f * (f32)i; /* the last bar (under the cursor: to +27) ends above the box (y 326) */
+    return 68.0f + 21.0f * i + (i >= HUB_PROFILE ? 8.0f : 0.0f);
 }
 
-static f32 Tb_HubRowEnd(s32 i) {
-    return 270.0f - 6.5f * (f32)i; /* the bars cascade: each a little shorter than the one above */
+static f32 Tb_HubNavigationLeft(void) {
+    return Ps_Left() + 12.0f - 140.0f * (1.0f - Tb_In(0));
 }
 
-static f32 Tb_HubBadgeWidth(void){
-    f32 width=Ps_TextWidth("SOON",0.34f)+12.0f;
-    return width<40?40:width>90?90:width;
-}
-#define TB_MOST_WANTED_WIDTH 154.0f
 static f32 Tb_MostWantedLeft(void){
-    return 512.0f-Ps_Left()-5.0f-TB_MOST_WANTED_WIDTH;
+    return 512.0f - Ps_Left() - 12.0f - TB_MOST_WANTED_WIDTH;
 }
 
 static void Tb_DrawHub(void) {
     s32 i;
-    f32 slide = (1.0f - Tb_In(0)) * -160.0f;
-    f32 target = Tb_HubRowY(sTb->hubCur);
+    const f32 x = Tb_HubNavigationLeft();
+    const f32 rank = Tb_MostWantedLeft();
+    const f32 hostX = (Ps_Left() + 12.0f + TB_HUB_NAV_WIDTH + rank) * .5f;
+    const u32 rule = Ps_Rgba(144, 188, 195, 0x48);
+    Tb_Hosts(TBO_HOSTS_MIC_WAVE,hostX,TB_HOSTS_BOX_TOP,245.0f);
+    Ps_Panel(TBO_KIT_WINDOW, x, TB_HUB_PANEL_TOP, x + TB_HUB_NAV_WIDTH, TB_HUB_PANEL_BOTTOM, 0x80);
+    Ps_Panel(TBO_KIT_WINDOW, rank, TB_HUB_PANEL_TOP, rank + TB_MOST_WANTED_WIDTH, TB_HUB_PANEL_BOTTOM, 0x80);
+    Ps_Rect(rank+10, 97, rank+TB_MOST_WANTED_WIDTH-10, 98, rule, rule);
 
-    f32 panel=Tb_MostWantedLeft();
-    f32 hostX=panel-36.0f;
-    if(hostX>396.0f)hostX=396.0f;
-    Tb_Hosts(TBO_HOSTS_MIC_WAVE, hostX - slide * 0.6f, 350.0f, panel<390.0f?196.0f:262.0f);
-    Ps_Panel(TBO_KIT_WINDOW,panel,59.0f,panel+TB_MOST_WANTED_WIDTH,265.0f,0x80);
-    Ps_Pill(TBO_KIT_SEL,panel+5.0f,64.0f,panel+149.0f,87.0f,0x80);
-    for(i=0;i<10;++i){
-        f32 y=108.0f+15.0f*i;
-        Ps_Pill(i<3?TBO_KIT_BAR:TBO_KIT_STEEL,panel+6.0f,y,panel+148.0f,y+14.0f,i<3?0x75:0x60);
-    }
-    sTb->hubY += (target - sTb->hubY) * 0.35f;
+    sTb->hubY += (Tb_HubRowY(sTb->hubCur) - sTb->hubY) * .45f;
     for (i = 0; i < HUB_COUNT; i++) {
-        f32 y = Tb_HubRowY(i);
-        f32 x1 = Tb_HubRowEnd(i) + slide;
-
-        if (i != sTb->hubCur) {
-            Ps_Pill(TBO_KIT_BAR, TB_BAR_LEFT + slide, y, x1, y + 24.0f, sTbHubReady[i] ? 0x80 : 0x60);
-        }
+        const f32 y = Tb_HubRowY(i);
+        if (i == HUB_PROFILE)
+            Ps_Rect(x+10, y-5, x+TB_HUB_NAV_WIDTH-10, y-4, rule, rule);
+        if (i != sTb->hubCur)
+            Ps_Pill(TBO_KIT_BAR,x+8,y,x+TB_HUB_NAV_WIDTH-8,y+TB_HUB_ROW_HEIGHT,0x78);
     }
-    Ps_Pill(TBO_KIT_SEL, TB_BAR_LEFT + slide, sTb->hubY - 3.0f, Tb_HubRowEnd(sTb->hubCur) + 22.0f + slide, sTb->hubY + 27.0f, 0x80);
-    for (i = 0; i < HUB_COUNT; i++) {
-        if (!sTbHubReady[i]) {
-            Ps_Pill(TBO_KIT_STEEL, Tb_HubRowEnd(i) - 6.0f - Tb_HubBadgeWidth() + slide + (i == sTb->hubCur ? 18.0f : 0.0f), Tb_HubRowY(i) + 5.0f,
-                    Tb_HubRowEnd(i) - 6.0f + slide + (i == sTb->hubCur ? 18.0f : 0.0f), Tb_HubRowY(i) + 19.0f, 0x80);
-        }
-    }
+    Ps_Pill(TBO_KIT_SEL,x+8,sTb->hubY,x+TB_HUB_NAV_WIDTH-8,sTb->hubY+TB_HUB_ROW_HEIGHT,0x80);
+    const f32 glint = x+17.0f+Tb_Beat(150)*(TB_HUB_NAV_WIDTH-66);
+    const u32 amber = Ps_Rgba(255,192,81,0x64), clear = Ps_Rgba(255,192,81,0);
+    Ps_Quad(glint,sTb->hubY+1,glint+34,sTb->hubY+1,glint-2,sTb->hubY+4,glint+32,sTb->hubY+4,clear,amber,clear,clear);
+    Ps_Rect(x+10, 290, x+TB_HUB_NAV_WIDTH-10, 291, rule, rule);
 }
 
 static void Tb_RankedUiView(Bt4RankedView *view){
@@ -2958,23 +3016,24 @@ static void Tb_DrawMostWanted(void){
         count=10;
         for(i=0;i<count;++i){memset(&entries[i],0,sizeof(entries[i]));Ps_Copy(entries[i].name,names[i],sizeof(entries[i].name));entries[i].rating=1876-47*i;}
     }
-    Ps_Align(1);
-    Ps_TextEx(x+77.0f,Ps_TextTop(75.0f,.72f),"Most Dangerous Fighters",.72f,136.0f,
-              Ps_Rgba(83,46,12,0x80),Ps_Rgba(49,26,9,0x80),Ps_Rgba(255,230,141,0x70));
-    Ps_Text(x+77.0f,91.0f,"Global Top",.46f,132.0f,3);
     Ps_Align(0);
+    Ps_Text(x+12, Ps_TextTop(75,.71f), "Most Dangerous Fighters", .71f, TB_MOST_WANTED_WIDTH-24, 1);
+    Ps_Text(x+12, Ps_TextTop(89,.49f), "Global Top", .49f, TB_MOST_WANTED_WIDTH-24, 3);
     for(i=0;i<count;++i){
         char value[12];
-        f32 y=Ps_TextTop(115.0f+15.0f*i,.50f);
+        const f32 row = TB_HUB_RANK_Y + TB_HUB_RANK_STEP * i;
+        const f32 y = Ps_TextTop(row + 9, .55f);
+        const u32 fill = i < 3 ? Ps_Rgba(102, 53, 23, 0x64) : Ps_Rgba(58, 50, 50, 0x52);
+        Ps_Rect(x+8, row, x+TB_MOST_WANTED_WIDTH-8, row+17, fill, fill);
         sprintf(value,"%02d",i+1);
-        Ps_TextRaw(x+12.0f,y,value,.48f,16.0f,i<3?1:3);
-        Ps_TextRaw(x+31.0f,y,entries[i].name,.50f,77.0f,0);
+        Ps_TextRaw(x+13,y,value,.51f,19,i<3?1:3);
+        Ps_TextRaw(x+36,y,entries[i].name,.55f,88,0);
         sprintf(value,"%d",entries[i].rating);
-        Ps_Align(2);Ps_TextRaw(x+141.0f,y,value,.50f,32.0f,i<3?1:3);Ps_Align(0);
+        Ps_Align(2);Ps_TextRaw(x+TB_MOST_WANTED_WIDTH-13,y,value,.55f,33,i<3?1:3);Ps_Align(0);
     }
     if(count<=0){
         Ps_Align(1);
-        Ps_Text(x+77.0f,171.0f,count==-2?"Loading Global Top...":count<0?"Global Top unavailable":"No ranking published yet.",.52f,136.0f,0);
+        Ps_Text(x+TB_MOST_WANTED_WIDTH/2, 180, count==-2?"Loading Global Top...":count<0?"Global Top unavailable":"No ranking published yet.", .54f, TB_MOST_WANTED_WIDTH-24, 0);
         Ps_Align(0);
     }
 }
@@ -2993,7 +3052,7 @@ static void Tb_DrawLogin(void) {
     const u32 dark = Ps_Rgba(8, 15, 24, 0x64);
     Ps_SetShift(0.0f);
     Ps_Align(1);
-    Ps_Rect(0, 0, 512.0f, 448.0f, dark, dark);
+    Ps_ScreenQuad(0, 0, 512, 0, 0, 448, 512, 448, dark, dark, dark, dark);
     Ps_Panel(TBO_KIT_WINDOW, 82, 89, 430, 393, 0x80);
     Ps_Text(256, 108, "BT4 Online account", 0.94f, 312, 0);
     for (s32 i = 0; i < 6; ++i) {
@@ -3016,30 +3075,22 @@ static void Tb_DrawHubText(void) {
     s32 i;
     s32 online=getenv("BT4_RENDER_TEST")||sTb->loginOpen?-1:Port_OnlinePresence(1);
     char presence[80];
-    f32 slide = (1.0f - Tb_In(0)) * -160.0f;
+    const f32 x = Tb_HubNavigationLeft();
 
     Tb_DrawMostWanted();
 
     Ps_Copy(presence,(char*)PortOnline_Text("Fighters online: "),sizeof(presence));
     if(online<0)Ps_Cat(presence,"...",sizeof(presence));
     else {char value[16];sprintf(value,"%d",online);Ps_Cat(presence,value,sizeof(presence));}
-    Ps_Text(22,Tb_HubRowY(HUB_COUNT-1)+27.0f,presence,.68f,270,2);
+    Ps_Text(x+15, Ps_TextTop(301, .53f), presence, .53f, TB_HUB_NAV_WIDTH-30, 2);
 
     for (i = 0; i < HUB_COUNT; i++) {
-        f32 y = Tb_HubRowY(i);
-
-        /* each label's capitals in the middle of its bar (the bar under the cursor: hubY - 3 to hubY + 27) */
-        if (i == sTb->hubCur) {
-            Ps_Text(36.0f + slide, Ps_TextTop(sTb->hubY + 12.0f, 1.02f), sTbHubName[i], 1.02f, Tb_HubRowEnd(i)-42.0f-(sTbHubReady[i]?0:Tb_HubBadgeWidth()+8), 1);
-        } else {
-            Ps_Text(36.0f + slide, Ps_TextTop(y + 12.0f, 0.94f), sTbHubName[i], 0.94f, Tb_HubRowEnd(i)-42.0f-(sTbHubReady[i]?0:Tb_HubBadgeWidth()+8), sTbHubReady[i] ? 0 : 4);
-        }
-        if (!sTbHubReady[i]) {
-            Ps_Align(1);
-            Ps_Text(Tb_HubRowEnd(i) - 6.0f - Tb_HubBadgeWidth()*0.5f + slide + (i == sTb->hubCur ? 18.0f : 0.0f), Ps_TextTop(Tb_HubRowY(i) + 12.0f, 0.34f), "SOON", 0.34f,
-                    Tb_HubBadgeWidth()-10.0f, 4);
-            Ps_Align(0);
-        }
+        const s32 selected = i == sTb->hubCur;
+        const f32 y = Tb_HubRowY(i) + TB_HUB_ROW_HEIGHT * .5f;
+        Ps_Text(x+17, Ps_TextTop(y, .78f), sTbHubName[i], .78f, TB_HUB_NAV_WIDTH-47,
+                selected ? 1 : sTbHubReady[i] ? 0 : 4);
+        if (selected)
+            Ps_Button(0, x+TB_HUB_NAV_WIDTH-22, y, 13);
     }
 }
 
@@ -3065,12 +3116,13 @@ static void Tb_DrawRows(s32 count, s32 cur, f32 y0) {
 }
 
 static void Tb_DrawRanked(void) {
-    if (sTb->rankedPage != 2 && sTb->rankedPage != 3)
+    if (sTb->rankedPage == 1)
         Tb_Hosts(TBO_HOSTS_ARMS_CROSSED, 408.0f, 350.0f, 250.0f);
     if (!sTb->rankedPage) {
         s32 i;
         Ps_Panel(TBO_KIT_WINDOW, 14, 62, 300, 174, 0x80);
         Ps_Panel(TBO_KIT_WINDOW, 14, 182, 300, 320, 0x80);
+        Ps_Panel(TBO_KIT_WINDOW, 319, 62, 493, 320, 0x80);
         for(i=0;i<4;++i){
             f32 y=190.0f+31.0f*i;
             Ps_Pill(i==sTb->rankedCur?TBO_KIT_SEL:TBO_KIT_BAR,24,y,290,y+26.0f,0x80);
@@ -3168,14 +3220,14 @@ static void Tb_DrawRankTier(const Bt4RankedView *ranked) {
     const f32 u = (f32)Bt4RankArt_Frame(tier, sTb->frames * 1000u / 60u) / BT4_RANK_ART_COLUMNS;
     const f32 v = (f32)tier / BT4_RANK_ART_ROWS;
     char result[72];
-    Ps_Sprite(TBO_RANK_CARDS, 344, 88, 456, 162, u, v,
+    Ps_Sprite(TBO_RANK_CARDS, 345, 108, 467, 189, u, v,
               u + 1.0f / BT4_RANK_ART_COLUMNS, v + 1.0f / BT4_RANK_ART_ROWS, PS_PLAIN, 0x80);
     Ps_Align(1);
-    Ps_Text(400, 163, (char *)tiers[tier], .69f, 164, 2);
+    Ps_Text(406, 204, (char *)tiers[tier], .84f, 148, 2);
     snprintf(result, sizeof(result), Tb_Fmt("Rating: %d"), ranked->rating);
-    Ps_TextRaw(400, 184, result, .55f, 164, 0);
+    Ps_TextRaw(406, 236, result, .67f, 148, 0);
     snprintf(result, sizeof(result), Tb_Fmt("%d wins / %d losses"), ranked->wins, ranked->losses);
-    Ps_TextRaw(400, 200, result, .49f, 164, 0);
+    Ps_TextRaw(406, 261, result, .52f, 148, 0);
     Ps_Align(0);
 }
 
@@ -3897,13 +3949,14 @@ static void Tb_DrawQuickText(void) {
     Ps_Text(28.0f, 238.0f, "WAITING RIGHT NOW", 0.52f, 0.0f, 2);
     for (q = sTb->quickFromTag?1:0; q < (sTb->quickFromTag?4:2); q++) {
         s32 row=q-(sTb->quickFromTag?1:0);
-        s32 n = getenv("BT4_RENDER_TEST")?-1:sTb->quickFromTag?Port_TagQueueWaiting(q-1):Port_LobbyQueueWaiting(q);
+        const char *fixture = getenv("BT4_RENDER_TEST")?getenv("BT4_RENDER_QUEUE_COUNTS"):NULL;
+        s32 n = fixture ? (q == 0 ? atoi(fixture) : 0) : getenv("BT4_RENDER_TEST")?-1:sTb->quickFromTag?Port_TagQueueWaiting(q-1):Port_LobbyQueueWaiting(q);
         f32 y=sTb->quickFromTag?255.0f+17.0f*(f32)row:262.0f+22.0f*(f32)row;
         char *label=sTb->quickFromTag?tagModes[q]:(q?"Teams":"One on One");
 
         Ps_Text(36.0f, y, label, 0.56f, 120.0f, q == sTb->queue ? 1 : 0);
         if (n < 0) {
-            sprintf(line, "...");
+            Ps_Copy(line,(char *)PortOnline_Text(sTb->modeT<300?"Checking queue":"Count unavailable"),sizeof(line));
         } else {
             sprintf(line, Tb_Fmt("%d WAITING"), (int)n);
         }
@@ -5528,7 +5581,7 @@ static void Tb_BracketUpdate(s32 live) {
         return;
     }
     if (pad->gamePressed & PADG_SELECT) {
-        Tb_Note(Port_LobbyExportBracket() ? "Tournament JSON saved next to the game." :
+        Tb_Note(Port_LobbyExportBracket() ? "JSON saved in BT4decomp/tournaments in your user data." :
                                           "Could not save the tournament JSON.");
         return;
     }
@@ -6351,7 +6404,9 @@ static void Tb_DrawHelpCaption(void){
         if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TBO_TEXT_CAPTURE"))
             fprintf(stderr,"tag typography caption: lines=%d scale=%.2f width=%.1f\n",count,scale,width);
     }
-    for(i=0;i<count;++i)Ps_MsgLiteral(Ps_Left()+34.0f,344.0f+i*22.0f,lines[i],scale,0x80);
+    if (!sTagHomeEntry && sTb->mode == TB_HUB)
+        Ps_Text(Ps_Left()+34,339,"Daishinkan",.52f,100,1);
+    for(i=0;i<count;++i)Ps_MsgLiteral(Ps_Left()+34.0f,(sTb->mode==TB_HUB&&!sTagHomeEntry?358.0f:344.0f)+i*22.0f,lines[i],scale,0x80);
 }
 
 /* What a page draws comes in from the left as it opens, as the hub's bars do (the hub moves its own: Tb_DrawHub);
@@ -6360,7 +6415,8 @@ static void Tb_DrawHelpCaption(void){
 static void Tb_PageIn(s32 on) {
     s32 page = on == 2 || (on == 1 && sTb->mode != TB_HUB && sTb->mode != TB_BLOCK && sTb->mode != TB_NAME);
 
-    Ps_SetShift(page&&!sTagHomeEntry ? (1.0f - Tb_In(0)) * -160.0f : 0.0f);
+    const f32 start = sTb->mode == TB_DIOS_TUBE ? 94.0f : -94.0f;
+    Ps_SetShift(page&&!sTagHomeEntry ? (1.0f - Tb_In(0)) * start : 0.0f);
 }
 
 static s32 Tb_DiosTubeIsPreview(void) {
@@ -6376,7 +6432,7 @@ static void Tb_DrawDiosTube(void) {
         if(!sample)Ps_Prompt(0,sDiosTubeFetching?"Abriendo...":"Ver combate");
     }
     Ps_Prompt(2,"Volver");
-    Ps_Sprite(TBO_DIOS_STUDIO,Ps_Left(),60,512-Ps_Left(),324,0,0,1,1,PS_PLAIN,0x80);
+    Ps_Panel(TBO_KIT_WINDOW,15,60,497,321,0x74);
     Ps_Text(26,67,"Combates destacados",.88f,252,0);
     if(!total){
         const char *message=sDiosTubeCatalog.state<0?"El servidor de prueba no responde."
@@ -6404,9 +6460,9 @@ static void Tb_DrawDiosTube(void) {
         const f32 y=89+112*(slot/3);
         char count[64];
         if(selected){
-            const u32 gold=Ps_Rgba(255,203,80,0x80),edge=Ps_Rgba(208,116,32,0x80);
-            Ps_Rect(x-4,y-3,x+153,y+110,gold,edge);
-            Ps_Rect(x-1,y,x+150,y+107,Ps_Rgba(24,21,31,0x80),Ps_Rgba(33,24,36,0x80));
+            const s32 glow=104+(s32)(Tb_Beat(100)*24);
+            Tb_OnlinePlate(x-3,y-2,x+152,y+108,8,Ps_Rgba(255,160,67,glow));
+            Tb_OnlinePlate(x-2,y-1,x+151,y+107,7,Ps_Rgba(33,25,28,0x80));
         }
         if(sample)Ps_Sprite(TBO_DIOS_CLIPS,x+8,y+7,x+122,y+78,i*.1f,frame/24.0f,(i+1)*.1f,(frame+1)/24.0f,PS_PLAIN,0x80);
         else if(playableClip[i]>0)Ps_Sprite(TBO_DIOS_GIF+i,x+8,y+7,x+122,y+78,0,0,1,1,PS_PLAIN,0x80);
@@ -6521,6 +6577,13 @@ static void Tb_Draw(void) {
             box = Tb_BoxLine();
         }
         MsgWin_PortDrawStringHd(box);
+        if (!sTagHomeEntry) {
+            const u32 copper = Ps_Rgba(197,92,29,0x80);
+            Ps_Rect(Ps_Left(),328,512-Ps_Left(),448,Ps_Rgba(24,20,25,0x80),Ps_Rgba(10,9,13,0x80));
+            const f32 reveal = Ps_Left()+(512-2*Ps_Left())*Tb_In(2);
+            if (reveal > Ps_Left())
+                Ps_Rect(Ps_Left(),328,reveal,329,copper,copper);
+        }
     }
     Tb_DrawHelpCaption();
     if (sTb->mode == TB_BLOCK) {
@@ -6570,7 +6633,8 @@ static void Tb_DrawText(void) {
         Ps_Text(x+196,Ps_TextTop(36,.79f),(char*)heading,.79f,180,0);
 
     }else{
-        Ps_Heading(Tb_TitleLeft() + 44.0f, Ps_TextTop(32.0f, 1.3f), (char *)PortOnline_Text((sTb->mode==TB_JOIN&&sTb->tagJoin)?"Join Room":heading), 1.3f, 248.0f, 0x80);
+        const f32 titleX = sTb->mode == TB_HUB ? Ps_Left() + 16.0f : Tb_TitleLeft() + 44.0f;
+        Ps_Heading(titleX, Ps_TextTop(32.0f, 1.3f), (char *)PortOnline_Text((sTb->mode==TB_JOIN&&sTb->tagJoin)?"Join Room":heading), 1.3f, 248.0f, 0x80);
     }
     Tb_PageIn(1);
     switch (sTb->mode) {
@@ -6753,6 +6817,7 @@ s32 PortTbo_Run(void) {
     if(fromDiosViewer)Port_DiosViewerEnd();
 
     sTb = Heap_Alloc(sizeof(TboScreen), 0x20, 0, 2);
+    MenuText_OnlineFontScope(!sTagHomeEntry);
     memset(sTb, 0, sizeof(TboScreen));
     sTb->tagMoving=-1;
     sTb->hubCur = HUB_CREATE;
@@ -6878,6 +6943,10 @@ s32 PortTbo_Run(void) {
     if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TOURNAMENT_PREVIEW")){
         extern void Port_LobbyReviewFixture(int);
         Port_LobbyReviewFixture(atoi(getenv("BT4_TOURNAMENT_PREVIEW")));Port_LobbyView(&sTbLv);Tb_BracketOpen();
+#ifdef BT4_DEVELOPMENT_BUILD
+        if (getenv("BT4_EXPORT_BRACKET_TEST"))
+            fprintf(stderr,"tournament export audit: %d\n",Port_LobbyExportBracket());
+#endif
         if (getenv("BT4_TOURNAMENT_BRACKET_PAGE")) sTb->brPage = atoi(getenv("BT4_TOURNAMENT_BRACKET_PAGE"));
         if (getenv("BT4_TOURNAMENT_LOBBY_FIXTURE")) {
             sTb->lbPlace = sTbLv.slots - 1;
@@ -7216,6 +7285,7 @@ s32 PortTbo_Run(void) {
     }
     PortTbo_CommunityBounds(0, 0, 0, 0, 0);
     sceGsSyncPath(0, 0);
+    MenuText_OnlineFontScope(0);
     Tb_EscQuit(1);
     Port_TextMode(0);
     Tb_RankedClosePreview();
