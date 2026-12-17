@@ -139,7 +139,7 @@ jobs:
           path: signing-test-input
           if-no-files-found: error
           retention-days: 7
-      - uses: signpath/github-action-submit-signing-request@f6d04783b4569d051e0c80105fe66e82819d0092 # v3
+      - uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
         id: signpath-test
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
