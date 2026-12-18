@@ -6152,11 +6152,22 @@ static int sDuelActive, sDuelMode;
 void GsGpu_DuelBegin(uint64_t now, unsigned live, uint64_t waited, int replay) {
     extern int Port_NetActive(void), Port_NetWarp(void), Port_NetSpectating(void);
     extern int Port_PaceBehindUs(void), gPortOverlayOpen;
+    extern int PortPanels_BattleActive(void);
     static DuelPace pace;
+    static int wasBattle;
     const int active=Port_NetActive() && !Port_NetWarp() && !Port_NetSpectating() &&
         !Port_TagBattleRenderActive() && !getenv("BT3_UNCAPPED") && !getenv("BT3_SHOT") &&
         !getenv("BT3_SKIP_FORCE") && !getenv("BT4_RENDER_TEST");
     if (!active && !sDuelActive) return;
+    /* Menu/loading work must not carry presentation debt into a new battle.
+       This entry point runs on the game thread. Ignore replay transitions. */
+    if (!replay || !active) {
+        const int battle=active && PortPanels_BattleActive();
+        if (battle != wasBattle) {
+            pace=(DuelPace){0};
+            wasBattle=battle;
+        }
+    }
     const int prev=sDuelMode;
     sDuelActive=active;
     sDuelMode=DuelPace_Step(&pace,active && !gPortOverlayOpen,replay,now,live,

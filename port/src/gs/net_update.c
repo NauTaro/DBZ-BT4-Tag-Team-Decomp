@@ -49,6 +49,7 @@
 #include "net_update.h"
 #include "update_notes.h"
 #include "update_sign.h"
+#include "update_hotfix.h"
 #include "port_version.h" /* internal bridge/canonical update identifier */
 #include "../../include/bt4_version.h"
 #include "../../include/bt4_texture_update.h"
@@ -91,7 +92,8 @@ static struct {
     SDL_Mutex *lock;
     SDL_AtomicInt state, busy;
     char latest[32], page[256], why[512], cannot[256];
-    char *notes;
+    char *notes, *plan;
+    char target[64];
     Asset zip, sig;
     int canInstall;
     char root[1024], work[1100], part[1200], file[1200], sha[65];
@@ -651,6 +653,37 @@ static int folder_ready(char *why, size_t size) {
     return 1;
 }
 
+/* This runs in the background, after the normal complete package is found. */
+#define HF_ZIP ASSET ".hotfix.zip"
+#define HF_PLAN ASSET ".plan"
+static char *select_hotfix(const char *json, const char *tag, const uint8_t key[32],
+                           Asset *zip, Asset *sig) {
+    Asset meta, proof, small, signature;
+    char *body = NULL, *text = NULL, digest[65];
+    uint8_t bytes[64];
+    size_t size = 0;
+    if (!js_asset(json, HF_PLAN, &meta) || !js_asset(json, HF_PLAN ".sig", &proof) ||
+        !js_asset(json, HF_ZIP, &small) || !js_asset(json, HF_ZIP ".sig", &signature) ||
+        small.size <= 0 || small.size >= zip->size || meta.size <= 0 || meta.size > BT4_PLAN_LIMIT)
+        return NULL;
+    if (!http_get(proof.url, 0, NULL, &text, NULL, SIG_MAX) ||
+        !Upd_HexBytes(js_ws(text), bytes, 64) ||
+        !http_get(meta.url, 0, NULL, &body, &size, BT4_PLAN_LIMIT) ||
+        size != (size_t)meta.size || strlen(body) != size ||
+        !UpdCrypto_Check(bytes, key, (const uint8_t *)body, size) ||
+        !hotfix_matches(body, PORT_VERSION, tag, ASSET, sU.root, digest) ||
+        (small.sha[0] && SDL_strcasecmp(small.sha, digest))) {
+        SDL_free(text);
+        SDL_free(body);
+        return NULL;
+    }
+    SDL_free(text);
+    SDL_strlcpy(small.sha, digest, sizeof(small.sha));
+    *zip = small;
+    *sig = signature;
+    return body;
+}
+
 /* ---- the check ---- */
 static int SDLCALL check_thread(void *arg) {
     char url[512], tag[64], cannot[256] = "";
@@ -696,6 +729,7 @@ static int SDLCALL check_thread(void *arg) {
     } else if (can && !folder_ready(cannot, sizeof(cannot))) {
         can = 0;
     }
+    char *plan = can ? select_hotfix(json, tag, key, &zip, &sig) : NULL;
     if (!can) {
         fprintf(stderr, "bt3: update: %s\n", cannot);
     }
@@ -709,6 +743,8 @@ static int SDLCALL check_thread(void *arg) {
     }
     SDL_free(sU.notes);
     sU.notes = notes;
+    sU.plan = plan;
+    SDL_strlcpy(sU.target, tag, sizeof(sU.target));
     sU.zip = zip;
     sU.sig = sig;
     sU.canInstall = can;
@@ -744,6 +780,8 @@ static void check_start(int manual) {
     SDL_zero(sU.sig);
     SDL_free(sU.notes);
     sU.notes = NULL;
+    SDL_free(sU.plan);
+    sU.plan = NULL;
     unlock();
     if (UpdateVer_Compare(PORT_VERSION, PORT_VERSION) == -2) { /* a "dev" build: nothing to compare with */
         fprintf(stderr, "bt3: update check: this is a development build (%s): no updates are offered\n", PORT_VERSION);
@@ -1150,6 +1188,11 @@ static int SDLCALL install_thread(void *arg) {
     (void)arg;
     if (SDL_getenv("BT3_UPDATE_FAIL_AT") != NULL) {
         failAt = SDL_atoi(SDL_getenv("BT3_UPDATE_FAIL_AT")); /* (testing: that swap fails) */
+    }
+    if (sU.plan && (!hotfix_matches(sU.plan, PORT_VERSION, sU.target, ASSET, sU.root, hex) ||
+                    strcmp(hex, sU.sha))) {
+        fail("The installed files changed. Check for updates again to get the complete package.");
+        return 0;
     }
     zipData = SDL_LoadFile(sU.file, &zipSize);
     if (zipData != NULL) {
