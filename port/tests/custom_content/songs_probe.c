@@ -30,3 +30,5 @@ int main(void){
     }
     printf("song_checks=%d\n",PortSongs_Count());return 0;
 }
+
+int Port_Setting(const char *key,int fallback){(void)key;return fallback;}
