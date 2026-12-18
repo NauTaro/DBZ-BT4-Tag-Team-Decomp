@@ -45,6 +45,12 @@ int main(void) {
         {"0.1.39.6-R1.1", "v0.1.39.6-R1.3", -1}, {"0.1.39.6-R1.2", "v0.1.39.6-R1.3", -1},
         {"0.1.39.6-R1.5", "v0.1.40.0", -1}, {"0.1.39.6-R3.7", "v0.1.40.0", -1},
     };
+    char display[64];
+    UpdateVer_Display("v0.1.40.0-R5.1",display,sizeof display);
+    check(!strcmp(display,"0.1.40.0 R5 1.0"),"R5 display");
+    check(UpdateVer_Compare("0.1.40.0-R4.7","v0.1.40.0-R5.1")==-1,"upgrade R4 6.0 to R5 1.0");
+    check(UpdateVer_Compare("0.1.40.0-R5.1","v0.1.40.0-R5.1")==0,"already installed");
+    check(UpdateVer_Compare("0.1.40.0-R5.2","v0.1.40.0-R5.1")==1,"no downgrade");
     for (size_t i = 0; i < sizeof(cmp) / sizeof(cmp[0]); i++) {
         char what[96];
         snprintf(what, sizeof(what), "compare %s %s = %d", cmp[i].a, cmp[i].b, cmp[i].want);
