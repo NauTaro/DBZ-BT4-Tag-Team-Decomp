@@ -1,0 +1,22 @@
+name: Prepare R5.1 tag for BT4 release
+on:
+  push:
+    branches: [release/r5-1.0]
+    paths: [.github/workflows/r5-tag.yml]
+permissions:
+  contents: write
+jobs:
+  prepare-tag:
+    if: github.repository == 'NauTaro/DBZ-BT4-Tag-Team-Decomp' && github.event.before == 'aa2f5c566e67a2a4487d4366acb782edbdf458d6'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Create the reviewed R5.1 tag once, without publishing a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sha=aa2f5c566e67a2a4487d4366acb782edbdf458d6
+          tag=v0.1.40.0-R5.1
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$sha" --silent
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$sha"
