@@ -10,6 +10,8 @@ code=r'''
 #include <stdint.h>
 #include <stdlib.h>
 static int online, warp, spec, tag, delay, gPortOverlayOpen, gsSkipFrame, sSkipRun;
+static int battle;
+int PortPanels_BattleActive(void){return battle;}
 static unsigned sSkipped,gGsFrame;
 volatile int gPortNetWindowClose;
 int Port_NetActive(void){return online;}
@@ -26,6 +28,14 @@ code+=r'''
 int main(void){
     uint64_t now=0;unsigned live=0;
     #define STEP(ns,wait) do {now+=(ns); live+=2; GsGpu_DuelBegin(now,live,wait,0);skip_decide();}while(0)
+    /* A late menu frame must not cause a dropped first battle frame. */
+    online=1;
+    STEP(1,0);assert(!gsSkipFrame);
+    STEP(55000000,0);assert(gsSkipFrame);
+    battle=1;STEP(1,0);assert(!gsSkipFrame && sDuelMode==DUEL_FULL);
+    STEP(2*Port_BlankNs(),0);assert(sDuelMode==DUEL_FULL);
+    battle=0;STEP(1,0);assert(sDuelMode==DUEL_FULL);
+    online=0;STEP(1,0);
     online=1;
     STEP(1,0);assert(!gsSkipFrame);
     STEP(55000000,0);assert(gsSkipFrame);
