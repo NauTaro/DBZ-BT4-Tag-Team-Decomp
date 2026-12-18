@@ -1,3 +1,21 @@
+# BT4decomp 0.1.40.0 R5 2.0 (Hotfix)
+
+Fixes a severe frame rate drop at the start of online duels. A slow menu or loading frame no longer affects the first frames of combat.
+
+Use the full platform downloads above for manual installation. The updater in R5 1.0 downloads the full package once. Starting with R5 2.0, compatible installations can download smaller patches automatically.
+
+<!-- bt4-update:en
+Fixes the FPS drop at the start of online duels. This update enables smaller automatic patches for future releases.
+-->
+
+<!-- bt4-update:es
+Corrige la caída de FPS al empezar los duelos online. Esta actualización permite descargar parches más chicos en las próximas versiones.
+-->
+
+<!-- bt4-update:pt
+Corrige a queda de FPS no início dos duelos online. Esta atualização permite baixar patches menores nas próximas versões.
+-->
+
 # BT4decomp 0.1.40.0 R5 1.0
 
 Back up your installation before updating. R5 1.0 requires R4 6.0 and B14 Rev2.
