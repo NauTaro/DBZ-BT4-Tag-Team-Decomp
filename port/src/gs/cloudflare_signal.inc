@@ -97,7 +97,8 @@ static void cloudRecordBan(const Sj &body){
        (error!="ACCOUNT_UNAVAILABLE"||flag==body.end()||*flag!=true))return;
     std::lock_guard<std::mutex> guard(state.lock);
     state.banned=true;
-    state.banReason=str(body,"reason");
+    auto reason=str(body,"reason");
+    if(reason.find_first_not_of(" \t\r\n")!=std::string::npos)state.banReason=reason;
 }
 
 // Only the signaling thread supplies an authenticated session. The file

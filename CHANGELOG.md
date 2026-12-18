@@ -1,17 +1,34 @@
 # BT4decomp 0.1.40.0 R5 1.0
 
-Install on R4 6.0 with B14 Rev2. Back up your installation before updating. Enable Modern Roster and Modern Renders in F1 → Mods. Restart to load the portraits.
+Back up your installation before updating. R5 1.0 requires R4 6.0 and B14 Rev2.
+
+## Modern Roster and Modern Renders
+
+- Open Settings → Mods to enable 3D character selection or updated portraits. Each section collapses independently. Restart the game after enabling Modern Renders.
+- Rotate and zoom in on fighters, check your team and toggle battle damage separately from outfit selection. The classic selector and stage menu show PlayStation or Xbox button icons.
+- Preview stages in 3D and move to the end of a row to browse music. Improved widescreen framing and fixed crashes when switching quickly between stages.
+
+## Online and Tag Team
+
+- Both players need R5 1.0 to start a new online match. In online duels, both players can see an exclusive outfit, but only the account granted access can select it.
+- Improved camera stability during rollback and fixed Player 2 camera controls. The suspension screen now shows the reason provided by moderation.
+- Removed the Battle Rules submenu from local and online Tag Team. Existing settings are preserved.
+
+## Controls, video and audio
+
+- Reconnecting a controller keeps its player assignment. Adjust stage detail and performance options under Video.
+- Turn off intro skipping to watch the new opening. Preview music from the Online settings menu.
 
 <!-- bt4-update:en
-R5 1.0 updates the 3D character selector, stage previews, music selection and camera. Requires R4 6.0.
+R5 1.0 adds 3D character and stage selection, updated portraits, music previews and controller prompts. Requires R4 6.0.
 -->
 
 <!-- bt4-update:es
-R5 1.0 actualiza el selector 3D de personajes, las vistas de escenarios, la selección de música y la cámara. Requiere R4 6.0.
+R5 1.0 incorpora selección de personajes y escenarios en 3D, nuevos retratos, vista previa de música e iconos de mando. Requiere R4 6.0.
 -->
 
 <!-- bt4-update:pt
-R5 1.0 atualiza a seleção 3D de personagens, as prévias dos cenários, a seleção de músicas e a câmera. Requer R4 6.0.
+R5 1.0 traz seleção de personagens e cenários em 3D, novos retratos, prévias de músicas e ícones de controle. Requer R4 6.0.
 -->
 
 # BT4decomp 0.1.40.0 R4 6.0

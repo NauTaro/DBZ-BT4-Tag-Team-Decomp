@@ -1457,27 +1457,53 @@ static void build_profile_editor() {
 extern "C" int Bt4Signal_Ban(char *,size_t);
 extern "C" void PortTbo_OpenCommunity(void);
 
+#include "ban_art.h"
+static SDL_GPUTexture *ban_picture(){
+    static SDL_GPUTexture *tex;
+    if(tex)return tex;
+    auto stream=SDL_IOFromConstMem(bt4BanPng,sizeof bt4BanPng);
+    SDL_Surface *src=stream?SDL_LoadPNG_IO(stream,true):nullptr;
+    if(!src)return nullptr;
+    SDL_Surface *rgba=SDL_ConvertSurface(src,SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(src);
+    if(!rgba)return nullptr;
+    int w=rgba->w,h=rgba->h;
+    auto p=(unsigned char*)malloc(w*h*4);
+    if(p){
+        for(int y=0;y<h;y++)memcpy(p+y*w*4,(unsigned char*)rgba->pixels+y*rgba->pitch,w*4);
+        tex=Ui_Texture(p,w,h);
+    }
+    SDL_DestroySurface(rgba);
+    return tex;
+}
 static void ban_draw(const char *reason) {
     constexpr const char *id="###online-ban";
-    if (!ImGui::IsPopupOpen(id)) ImGui::OpenPopup(id);
+    if(!ImGui::IsPopupOpen(id))ImGui::OpenPopup(id);
     const auto display=ImGui::GetIO().DisplaySize;
+    const float w=std::min(U(480.f),display.x*.9f);
     ImGui::SetNextWindowPos(ImVec2(display.x*.5f,display.y*.5f),ImGuiCond_Always,ImVec2(.5f,.5f));
-    if (ImGui::BeginPopupModal(id,nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoMove)) {
-        const float width=std::min(U(420.0f),display.x*.8f);
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+width);
-        ImGui::TextUnformatted(PortOnline_Text(*reason?"You have been banned for:":"You have been banned from the server."));
-        if (*reason) ImGui::TextUnformatted(reason);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(w,0),ImVec2(w,display.y*.92f));
+    if(ImGui::BeginPopupModal(id,nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoMove)){
+        if(auto tex=ban_picture()){
+            float width=ImGui::GetContentRegionAvail().x;
+            float art=std::min(width*.55f,display.y*.45f);
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX()+(width-art)*.5f);
+            ImGui::Image(ImTextureRef((ImTextureID)(intptr_t)tex),ImVec2(art,art*368/1312));
+        }
+        ImGui::Separator();
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextUnformatted(PortOnline_Text("Online Access Suspended"));
+        ImGui::TextColored(ImVec4(1,.72f,.35f,1),"%s",PortOnline_Text("Reason for suspension"));
+        ImGui::TextUnformatted(*reason?reason:PortOnline_Text("No reason was provided by the server."));
         ImGui::Spacing();
-        ImGui::TextUnformatted(PortOnline_Text("If you believe this was unfair, please contact the official DBZ BT4 Decomp Discord."));
+        ImGui::TextUnformatted(PortOnline_Text("To appeal, open a ticket on our official Discord."));
         ImGui::PopTextWrapPos();
-        ImGui::Spacing();
-        if (ImGui::Button(PortOnline_Text("Go to Discord"))) PortTbo_OpenCommunity();
-        ImGui::SameLine();
-        if (ImGui::Button(PortOnline_Text("Exit Online"))) exit(0);
+        ImGui::Separator();
+        if(ImGui::Button(PortOnline_Text("Go to Discord"),ImVec2(-1,0)))PortTbo_OpenCommunity();
+        if(ImGui::Button(PortOnline_Text("Exit Online"),ImVec2(-1,0)))exit(0);
         ImGui::EndPopup();
     }
 }
-
 static void build_net(void) {
     static char name[17] = "Player", address[64] = "", port[8] = "7000";
     static int tab, roll = -1, delay = 1, battle = -1, timeLimit = 3, speed = -1;
@@ -2824,8 +2850,9 @@ extern "C" int Arena_Demo(){
     return demoTick.load();
 }
 static void modernOptions() {
+    if(!ImGui::CollapsingHeader("Modern Roster###modern_roster",ImGuiTreeNodeFlags_DefaultOpen))return;
     bool arena=Port_Setting("arena_select",0)!=0;
-    if(ImGui::Checkbox("Modern Roster",&arena)){
+    if(ImGui::Checkbox(profile_label("Enabled##roster","Activado##roster","Ativado##roster"),&arena)){
         Port_SettingSave("arena_select",arena); Port_SettingsWrite();
     }
     if(demoTick.load()>0){
@@ -4778,8 +4805,9 @@ static bool frame_build(void) {
         } else if (sNet&&sProfileEditor) {
             build_profile_editor();
         } else if (sNet) {
-            char reason[768];
-            if (Bt4Signal_Ban(reason,sizeof(reason))) {
+            char reason[1024]={};
+            if (Bt4Signal_Ban(nullptr,0)) {
+                Port_OnlineBanReason(reason,sizeof(reason));
                 static bool cleaned=false;
                 if (!cleaned) {
                     Port_LobbyCancel();

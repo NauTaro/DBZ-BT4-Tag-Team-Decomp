@@ -1126,7 +1126,7 @@ static int ModernTeamFrame(void){
         int mode=ModernStageTick(gTeamSel->stage->stage,gTeamSel->stage->row,gTeamSel->stage->col,
             gTeamSel->stage->state==TEAMSEL_STAGE_BGM,gTeamSel->stage->bgmCursor,gTeamSel->stage->bgm,
             gTeamSel->stageCount,gTeamSel->stageIds,gTeamSel->bgmCount,gTeamSel->bgmIds,
-            gTeamSel->faceState!=TEAMSEL_LOAD_READ && gTeamSel->stageState==TEAMSEL_LOAD_IDLE);
+            gTeamSel->faceState!=TEAMSEL_LOAD_READ && gTeamSel->stageState==TEAMSEL_LOAD_IDLE,!!(gTeamSel->flags&TEAMSEL_LEAVING));
         if(mode)return mode;
     }
     if(!Port_Setting("arena_select",0))show=0;

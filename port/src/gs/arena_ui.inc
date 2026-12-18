@@ -35,8 +35,59 @@ static bool arenaRead(int *data,ArenaPairFrame *pair=nullptr){
     memcpy(data,arenaState,sizeof(arenaState));return true;
 }
 struct ArenaIcon {SDL_GPUTexture *tex;bool tried;};
+#include "../../include/zw_badge.h"
 static ArenaIcon arenaIcons[250];
 static bool arenaLoaded;
+struct ZwTexture {SDL_GPUTexture *tex;int n,frame;};
+static ZwTexture arenaZw[4];
+// Integrate the master image over the actual screen pixel, with alpha coverage.
+// The accumulators are 64 bit even for the smallest supported cells.
+static unsigned char *zwFiltered(int n){
+    auto *out=(unsigned char*)malloc(n*n*4);
+    if(!out)return nullptr;
+    for(int y=0;y<n;++y)for(int x=0;x<n;++x){
+        unsigned long long rgb[3]={},alpha=0;
+        for(int j=y*256/n;j<((y+1)*256+n-1)/n;j++){
+            unsigned h=ImMin((j+1)*n,(y+1)*256)-ImMax(j*n,y*256);
+            for(int i=x*256/n;i<((x+1)*256+n-1)/n;i++){
+                const auto *p=zwModern+4*(256*j+i);
+                unsigned w=h*(ImMin((i+1)*n,(x+1)*256)-ImMax(i*n,x*256))*p[3];
+                alpha+=w;
+                for(int k=0;k<3;k++)rgb[k]+=(unsigned long long)p[k]*w;
+            }
+        }
+        auto *q=out+4*(y*n+x);
+        for(int k=0;k<3;k++)q[k]=alpha?(rgb[k]+alpha/2)/alpha:0;
+        q[3]=(alpha+32768)/65536;
+    }
+    return out;
+}
+static void arenaBadge(ImDrawList *dl,ImVec2 a,ImVec2 b){
+    const int side=ImMax(1,(int)roundf(b.x-a.x));
+    const int n=ImClamp(side,16,256),frame=ImGui::GetFrameCount();
+    ZwTexture *item=nullptr;
+    for(auto &v:arenaZw)if(v.n==n && v.tex){item=&v;break;}
+    if(!item){
+        for(auto &v:arenaZw)if(!v.tex){item=&v;break;}
+        if(!item)for(auto &v:arenaZw)if(frame-v.frame>4){
+            Ui_TextureFree(v.tex);v={};item=&v;break;
+        }
+        if(item){
+            auto *px=zwFiltered(n);
+            if(!px)return;
+            item->tex=Ui_Texture(px,n,n);
+            item->n=n;arenaLoaded=true;
+        }else{
+            // Do not destroy a texture already referenced by this frame.
+            item=arenaZw;
+            for(auto &v:arenaZw)if(abs(v.n-n)<abs(item->n-n))item=&v;
+        }
+    }
+    a=ImVec2(roundf(a.x),roundf(a.y));
+    item->frame=frame;
+    b=ImVec2(a.x+side,a.y+side);
+    if(item->tex)dl->AddImage(ImTextureRef((ImTextureID)(intptr_t)item->tex),a,b);
+}
 struct R5Hero {SDL_GPUTexture *tex;int key;char path[700];};
 static R5Hero heroes[2];
 struct ArenaModIcon {int size;char path[700];ArenaIcon icon;};
@@ -45,6 +96,7 @@ static unsigned arenaNextMod;
 extern "C" int Port_PortraitRGBA(const char*,unsigned char*);
 static void arenaClear(){
     if(!arenaLoaded)return;
+    for(auto &v:arenaZw){if(v.tex)Ui_TextureFree(v.tex);v={};}
     for(auto &h:heroes){if(h.tex)Ui_TextureFree(h.tex);h={};}
     for(auto &ic:arenaIcons){if(ic.tex)Ui_TextureFree(ic.tex);ic={};}
     for(auto &m:arenaModIcons){if(m.icon.tex)Ui_TextureFree(m.icon.tex);m={};}
@@ -142,7 +194,8 @@ static void arenaDraw(const int *a) {
         if(id==164)return;
         if(selected){box(x-4,y-4,size+8,size+8,gold,8);}
         box(x,y,size,size,selected?IM_COL32(165,83,22,255):IM_COL32(38,53,88,255));
-        if(arenaFighter(id)){
+        if(id==256)arenaBadge(dl,pt(x+1,y+1),pt(x+size-1,y+size-1));
+        else if(arenaFighter(id)){
             ArenaIcon &ic=arenaIcons[id];
             if(!ic.tried&&budget>0){
                 --budget;arenaLoaded=ic.tried=true;
@@ -153,7 +206,7 @@ static void arenaDraw(const int *a) {
             }
             if(ic.tex)dl->AddImageRounded(ImTextureRef((ImTextureID)(intptr_t)ic.tex),pt(x,y),pt(x+size,y+size),ImVec2(0,0),ImVec2(1,1),IM_COL32_WHITE,6*u);
             else {char b[10];snprintf(b,sizeof b,"%02d",id);label(x+size/2,y+size*.33f,size*.29f,dim,b,.5f);}
-        }else label(x+size*.5f,y+size*.29f,size*.38f,blue,id==161?"?":id==256?"Z":id==163?"+":"-",.5f);
+        }else label(x+size*.5f,y+size*.29f,size*.38f,blue,id==161?"?":id==163?"+":"-",.5f);
         frame(x,y,size,size,selected?paper:line,selected?2:1);
     };
     dl->PushClipRect(pt(0,0),pt(W,H),true);

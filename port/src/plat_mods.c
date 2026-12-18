@@ -11473,6 +11473,8 @@ static int chip_hd_from_render(const Mod *m, int x0, int y0, int s, uint8_t *pal
     return ok;
 }
 
+#include "zw_chip.h"
+static void art_quantize_pixels(const uint8_t *, uint8_t *, uint8_t *, int, int, int);
 static int mod_chip(int i, uint32_t outAddr, int max, int allowStock) {
     static uint8_t idx[256 * 512], pal[1024];
     uint8_t chip[64 * 64], *o;
@@ -11500,6 +11502,14 @@ static int mod_chip(int i, uint32_t outAddr, int max, int allowStock) {
             mod_path(m, 10, art, sizeof(art));
             if (art[0] == 0) return 0;
         }
+    }
+    if(i==-2 && allowStock==2 && !m->chipData){
+        /* Native fallback for the classic reel, plus an unused palette signature
+           to identify only this tile for the HD upload (no mod path or disk lookup). */
+        art_quantize_pixels(zwChip,chip,pal,240,1,4096);
+        const uint32_t tag[3]={0x0344575au,0x014c4545u,0x020510abu};
+        memcpy(pal+252*4,tag,sizeof tag);
+        goto made;
     }
     if (m->chipData == NULL && chip_photo(m, chip, pal)) {
         goto made; /* (its own photo: Z Warriors' small portrait) */
@@ -15314,22 +15324,14 @@ int Port_SkinCostumes(int skin) {
     return k;
 }
 
-/* The CUSTOM tile's chip (<data>/zw_custom/chip_photo.raw, 64 x 64 RGBA), the reel's shape; 0 none. */
+/* Built-in tile, same art for single and team reels. */
 int Port_ZwCustomChip(uint32_t outAddr, int max) {
-    Mod keep;
-    int got;
-
     ensure();
-    keep = sBrowseMod;
-    memset(&sBrowseMod, 0, sizeof(sBrowseMod));
-    snprintf(sBrowseMod.dir, sizeof(sBrowseMod.dir), "%s/zw_custom", mods_root());
-    sBrowseMod.chara = -1;
-    got = Port_ModChip(-2, outAddr, max);
+    Mod keep = sBrowseMod;
+    memset(&sBrowseMod,0,sizeof sBrowseMod);
+    int got=mod_chip(-2,outAddr,max,2);
     free(sBrowseMod.chipData);
-    sBrowseMod = keep;
-    if (got >= 5504) {
-        chip_to_reel((uint8_t *)Port_Ptr(outAddr));
-    }
+    sBrowseMod=keep;
     return got;
 }
 /* ------------------------------------------------------------------------------------------------- online

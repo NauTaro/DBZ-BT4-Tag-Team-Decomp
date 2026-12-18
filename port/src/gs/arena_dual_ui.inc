@@ -147,11 +147,25 @@ static void arenaDrawPair(const ArenaPairFrame &pair){
             if(part)text(x+21,y+51,184,21,hot?navy:accent[0],part);
         }
         dl->AddRectFilled(screen(0,762),screen(1440,810),navy);box(30,759,1380,3,1,yellow);
-        bool xb=PortInput_XboxGlyphs(0);
         const char *action=songs?tr("Elegir","Select","Escolher"):m.focus?tr("Abrir música","Open music","Abrir música"):tr("Elegir mapa","Select stage","Escolher mapa");
         const char *tip=songs?tr("Arriba / Abajo    Escuchar","Up / Down    Listen","Cima / Baixo    Ouvir"):m.focus?tr("Izquierda / Derecha    Volver al mapa","Left / Right    Back to stage","Esquerda / Direita    Voltar ao mapa"):tr("Música al final de la fila","Music at the end of the row","Música no fim da fila");
-        snprintf(note,sizeof note,"%s     %s   %s      %s   %s",tip,xb?"A":"X",action,xb?"Y":tr("Triángulo","Triangle","Triângulo"),songs?tr("Cancelar","Cancel","Cancelar"):tr("Volver","Back","Voltar"));
-        center(772,22,paper,note);
+        // Center the complete hint strip in pixels, keeping button art circular on wide displays.
+        const char *back=songs?tr("Cancelar","Cancel","Cancelar"):tr("Volver","Back","Voltar");
+        const float radius=15.f, gap=28.f, pad=9.f;
+        auto measure=[&](const char *str){return font->CalcTextSizeA(22*u,FLT_MAX,0,str).x;};
+        float pen=(1440.f*ux-measure(tip)-measure(action)-measure(back)-(2*gap+4*radius+2*pad)*u)*.5f;
+        auto hint=[&](const char *str){
+            ImVec2 pos=p(0,786);pos.x+=pen;pos.y-=11*u;
+            dl->AddText(font,22*u,{pos.x+u,pos.y+2*u},0xff000000,str);
+            dl->AddText(font,22*u,pos,paper,str);
+            pen+=measure(str);
+        };
+        auto button=[&](int key){
+            pen+=(gap+radius)*u;
+            glyph(0,pen/ux,786,key,radius);
+            pen+=(radius+pad)*u;
+        };
+        hint(tip);button(0);hint(action);button(1);hint(back);
         if(m.exitTick){
             float t=ImMin(1.f,m.exitTick/18.f);
             dl->AddRectFilled(screen(0,0),screen(1440,810),IM_COL32(0,0,0,int(255*t*t*(3-2*t))));
@@ -213,6 +227,7 @@ static void arenaDrawPair(const ArenaPairFrame &pair){
             auto corner=[&](float inset){float d=(inset-sz*.5f)*u;return ImVec2(mid.x+d,mid.y+d);};
             dl->AddRectFilled(corner(-1),corner(sz+1),selected?gold:IM_COL32(5,8,16,248),3*u);
             dl->AddRectFilled(corner(1),corner(sz-1),selected?color:IM_COL32(46,54,71,246),2*u);
+            if(id==256){arenaBadge(dl,corner(2),corner(sz-2));return;}
             int pixels=ImClamp((int)roundf((sz-6)*u),24,256);
             if(id>=1024 && f.art[index][0]){
                 const char *path=f.art[index];
@@ -252,7 +267,7 @@ static void arenaDrawPair(const ArenaPairFrame &pair){
                 }
                 snprintf(buf,sizeof buf,"%02d",id);
             }else if(id>=1024)snprintf(buf,sizeof buf,"Z%d",id-1023);
-            else snprintf(buf,sizeof buf,"%s",id==256?"Z":id==161?"?":id==163?"KEY":id==162?"X":"-");
+            else snprintf(buf,sizeof buf,"%s",id==161?"?":id==163?"KEY":id==162?"X":"-");
             label(x+sz*.5f,y+sz*.5f-9,16,selected?gold:paper,buf,1,36);
         };
         int idx=ImClamp(a[4],0,34);

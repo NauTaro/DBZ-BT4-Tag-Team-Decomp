@@ -742,7 +742,7 @@ static void low_region_take(void) {
 
 #endif
 
-void *Port_LowAlloc(size_t size) {
+static void *low_region_alloc_class(size_t size, int preview) {
 #if PORT_LOW_REGION
     /* From one region at a fixed address, handed out in order, freed blocks reused by size (last freed first).
        The addresses end up in the game's memory (file handles, sound buffers); with the system choosing them they
@@ -769,6 +769,20 @@ void *Port_LowAlloc(size_t size) {
         }
     }
     if (p == NULL) {
+        /* Preview is optional. Leave space for handles and the next fighter.
+           Reserve a free-list entry now so even a full table cannot lose this block. */
+        if (preview) {
+            int slot;
+            if ((size_t)(sLowArena + LOW_ARENA_SIZE - sLowNext) < total + (16u<<20)) {
+                __sync_lock_release(&sLowLock);
+                return NULL;
+            }
+            for(slot=0;slot<sLowSizes && sLowList[slot].size!=total;++slot){}
+            if(slot==sLowSizes){
+                if(slot==LOW_SIZES){__sync_lock_release(&sLowLock);return NULL;}
+                sLowList[slot].size=total;sLowList[slot].head=NULL;++sLowSizes;
+            }
+        }
         if ((size_t)(sLowArena + LOW_ARENA_SIZE - sLowNext) < total) {
             fprintf(stderr, "bt3: no memory below 4 GB for %zu bytes\n", size);
             exit(2);
@@ -782,6 +796,7 @@ void *Port_LowAlloc(size_t size) {
                 grow = (size_t)(sLowArena + LOW_ARENA_SIZE - sLowCommitted);
             }
             if (VirtualAlloc(sLowCommitted, grow, MEM_COMMIT, PAGE_READWRITE) == NULL) {
+                if(preview){sLowNext-=total;__sync_lock_release(&sLowLock);return NULL;}
                 fprintf(stderr, "bt3: no memory for the port's own blocks\n");
                 exit(2);
             }
@@ -799,6 +814,21 @@ void *Port_LowAlloc(size_t size) {
 #else
     return calloc(1, size);
 #endif
+}
+
+void *Port_LowAlloc(size_t size) { return low_region_alloc_class(size,0); }
+
+/* Preview files vary by sectors. Use one reusable class for stock maps and
+   two larger ones for mods. Only the normal low-region snapshot owns them. */
+unsigned Port_GamePreviewAlloc(int size) {
+#if PORT_LOW_REGION
+    if(size>0 && size<=(32<<20)){
+        size_t cap=size<=(8<<20)?8u<<20:size<=(16<<20)?16u<<20:32u<<20;
+        void *p=low_region_alloc_class(cap,1);
+        if(p)return Port_Addr(p);
+    }
+#endif
+    return 0;
 }
 
 void Port_LowFree(void *addr) {

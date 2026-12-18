@@ -34,14 +34,14 @@ static int Map_Leave(void){
 }
 static void Map_Draw(void){
     extern void Mm_MapDraw(int);
-    if(!arenaReady || arenaBusy || gArenaStage<0 || mapWanted!=gArenaStage)return;
+    if(!mapActive || mapExit || mapWanted==CHARSEL_STAGE_RANDOM || !arenaReady || arenaBusy || gArenaStage<0 || mapWanted!=gArenaStage)return;
     Arena_VisualBegin();
     Mm_MapDraw(mapOrbit);
     if(++mapOrbit>=7200)mapOrbit=3600;
     Arena_VisualEnd();
 }
 int ModernStageTick(int id,int row,int col,int music,int cursor,int playing,
-                    int total,int *tiles,int count,int *tracks,int readOK){
+                    int total,int *tiles,int count,int *tracks,int readOK,int confirmed){
     static ArenaPairFrame frame;
     ArenaMapFrame *m=&frame.map;
     int i,selected,ok;
@@ -69,7 +69,7 @@ int ModernStageTick(int id,int row,int col,int music,int cursor,int playing,
             Mm_ViewPair(-1,0,0,-1,-1,0,0,-1,0);
             arenaBusy=Mm_ViewLoading()||Mm_ArenaReading();
         }
-        if(!mapExit && readOK && !arenaBusy && !Mm_ViewLoading() && !Mm_ArenaReading() && ok && mapAge>=3 && mapLoaded!=id)Map_Load(id);
+        if(!confirmed && !mapExit && readOK && !arenaBusy && !Mm_ViewLoading() && !Mm_ArenaReading() && ok && mapAge>=5 && mapLoaded!=id)Map_Load(id);
     }
     Arena_VisualEnd();
     selected=music?cursor:playing;

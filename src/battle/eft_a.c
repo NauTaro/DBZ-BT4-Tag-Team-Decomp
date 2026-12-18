@@ -1484,7 +1484,7 @@ void EftGfx_UpdateClipPlanes(void) {
     f32 aspect = gArenaViewer ? 1000.f / Port_PageAspectMilli() : 0.75f / Port_WideFactor();
     extern f32 Port_CamCull(void); /* a camera mod's wider view (btl_cam.c): its half angle widened as much */
     extern f32 tanf(f32 x);
-    if (Port_CamCull() != 1.0f) {
+    if (!gArenaViewer && Port_CamCull() != 1.0f) {
         angle = atanf(tanf(angle) * Port_CamCull());
     }
 #else
@@ -1507,6 +1507,16 @@ void EftGfx_UpdateClipPlanes(void) {
     plane[1].z = s;
     plane[1].w = one;
     angle2 = atanf(s / (c * aspect));
+#ifdef PORT
+    if(gArenaViewer){
+        /* Match the actual View used for this draw, including a resize in flight.
+           Overscan the clouds beyond the raster edges, like the stage geometry. */
+        f32 lens = *(f32 *)(gBtlCamView+0x234) * *(f32 *)(gBtlCamView+0x238);
+        f32 span = s / (c * aspect);
+        if(lens > 1.f && 256.f/lens > span)span=256.f/lens;
+        angle2=atanf(span*1.12f);
+    }
+#endif
     s = sinf(angle2);
     c = cosf(angle2);
     plane[2].x = -c;
