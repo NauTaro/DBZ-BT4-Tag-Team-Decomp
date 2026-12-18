@@ -1,3 +1,19 @@
+# BT4decomp 0.1.40.0 R5 1.0
+
+Install on R4 6.0 with B14 Rev2. Back up your installation before updating. Enable Modern Roster and Modern Renders in F1 → Mods. Restart to load the portraits.
+
+<!-- bt4-update:en
+R5 1.0 updates the 3D character selector, stage previews, music selection and camera. Requires R4 6.0.
+-->
+
+<!-- bt4-update:es
+R5 1.0 actualiza el selector 3D de personajes, las vistas de escenarios, la selección de música y la cámara. Requiere R4 6.0.
+-->
+
+<!-- bt4-update:pt
+R5 1.0 atualiza a seleção 3D de personagens, as prévias dos cenários, a seleção de músicas e a câmera. Requer R4 6.0.
+-->
+
 # BT4decomp 0.1.40.0 R4 6.0
 
 ## Settings and Tenkaichi Budokai Online
