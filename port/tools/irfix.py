@@ -43,6 +43,9 @@ TYPEDEF = re.compile(r'^%[^=]+ = type ')
 def fix(text):
     out, n, declared, need = [], 0, set(), {}
     for line in text.split("\n"):
+        line=re.sub(r"addrspacecast ptr (%[^ ]+) to ptr,",r"bitcast ptr \1 to ptr,",line)
+        line=re.sub(r"addrspacecast \(ptr (getelementptr inbounds \([^()]+\)) to ptr\)", r"\1", line)
+        line=re.sub(r"addrspacecast \(ptr (@[^ ]+) to ptr\)", r"\1", line)
         if "addrspace(271)" in line and (GLOBAL.match(line) or TYPEDEF.match(line)):
             out.append(data_line(line))
             continue
