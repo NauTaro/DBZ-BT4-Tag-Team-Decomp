@@ -32,6 +32,8 @@ static int activeProject=0,saves=0;
 static const char *cloudHost="fixture.invalid";
 static bool cloudPreview(){return false;}
 static std::string str(const Sj &j,const char *k){auto i=j.find(k);return i!=j.end()&&i->is_string()?i->get<std::string>():std::string();}
+struct { bool quit=false; } state;
+static void SDL_Delay(unsigned){}
 static Uint64 SDL_GetTicks(){return 100;}
 static bool identitySlotFor(Identity &,const std::string &){return true;}
 static bool identitySlot(){return true;}

@@ -27,6 +27,9 @@ class TransportFallbackTests(unittest.TestCase):
 #include "PROFILE_HEADER"
 #include "DIOS_HEADER"
 using Sj=nlohmann::json;using Uint64=uint64_t;
+// This test exercises signaling without a duel or active model transfers.
+struct DuelTransfer { void poll(bool) {} };
+static void Bt4DuelRequest(const char *generation,unsigned mask){assert(!*generation && !mask);}
 #define BT4_CANONICAL_VERSION "0.1.39.6-R1.5"
 struct Job{int consumer=4;unsigned serial=1;std::string op="nickname_get";Sj args=Sj::object();unsigned session=0;Uint64 notBefore=0,expires=0;};
 struct State{std::mutex lock;bool quit=false;unsigned realtime=0,consumers=1u<<4;std::deque<Job> jobs;std::array<unsigned,6> sessions={};std::array<std::deque<std::string>,6> events;std::string roomGeneration,banReason;bool banned=false;int accountStatus=0;unsigned accountGeneration=0;std::deque<std::string> releasedGenerations;int status=0;void *wake=nullptr;}state;
