@@ -165,6 +165,10 @@ void Adx_Stop(s32 ch) {
 }
 
 #ifdef PORT
+/* Read the live main-menu option in game code, where the save pointer has the correct width. */
+int Port_LiveVoiceAlt(void) {
+    return gSaveData ? !(gSaveData->flags & SAVE_FLAG_ALT_VOICE) : -1;
+}
 int Adx_PlayTitleVoice(s32 asset) {
     extern int Port_TitleEventPlay(void *adxt, int asset, int japanese);
     s32 ch = ADX_CH_VOICE0;
