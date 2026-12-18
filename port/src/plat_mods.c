@@ -2391,6 +2391,36 @@ static uint8_t *warrior_menu_pose(int donor, const WarriorPak *model, uint32_t *
     return NULL;
 }
 
+/* Arena only. BT4 EN has placeholder audio in some viewer slots.
+ * Use the builder's validated idle fallback, then check every packed
+ * quaternion before sending it to the animation evaluator. */
+static int arena_pose_valid(const uint8_t *p,uint32_t size){
+    if(!warrior_viewer_pose_valid(p,size))return 0;
+    for(int i=0;i<71;i++){
+        uint16_t off,flags,n;
+        memcpy(&off,p+6+2*i,2);
+        if(!off)continue;
+        const uint8_t *t=p+4u*off;
+        memcpy(&flags,t,2);memcpy(&n,t+2,2);
+        for(unsigned j=0;j<n;j++)
+            if(t[4+((flags&1)?8*j:24*j+16)+7]>=64)return 0;
+    }
+    return 1;
+}
+void *Port_ArenaPose(int id){
+    extern unsigned Port_GameBigAlloc(int);
+    WarriorPak empty={0};
+    uint32_t size=0;
+    uint8_t *p=warrior_menu_pose(id,&empty,&size);
+    void *dst=NULL;
+    if(p && arena_pose_valid(p,size)){
+        dst=(void *)Port_GameBigAlloc(size);
+        if(dst)memcpy(dst,p,size);
+    }
+    free(p);
+    return dst;
+}
+
 /* Sub-part i of a pak held in memory (a part of a file), NULL when it has none. */
 static const uint8_t *warrior_sub(const uint8_t *p, uint32_t len, uint32_t i, uint32_t *size) {
     uint32_t n, a, b;
@@ -12325,6 +12355,12 @@ int Port_DropTake(uint32_t outAddr) {
 }
 
 /* The packed portrait file of mod i (its own, else its fighter's) into the game's buffer; returns its size or 0. */
+/* Game thread only. Do not substitute the donor if the mod has no art. */
+void Port_ArenaArtPath(int i,uint32_t outAddr){
+    char *path=(char *)Port_Ptr(outAddr);
+    path[0]=0;
+    if(i>=0 && i<sModCount)mod_path(&sMod[i],10,path,700);
+}
 int Port_ModPortrait(int i, uint32_t outAddr, int max) {
     char path[700];
     const Mod *m;
@@ -15446,7 +15482,7 @@ static uint64_t mods_stamp_file(uint64_t h, const char *dir, const char *rel) {
     return mods_fnv(h, "missing", 8);
 }
 
-static uint64_t mods_fingerprint(int baseOnly) {
+static uint64_t mods_fingerprint(int baseOnly, int rebuild) {
     extern int PortZw_NetActive(void), Port_NetZwOwnerRoster(void);
     static uint64_t keptSig[2], kept[2];
     static int have[2];
@@ -15498,7 +15534,7 @@ static uint64_t mods_fingerprint(int baseOnly) {
         for (k = 0; k < m->rawCount && k < 64; ++k)
             sig = mods_stamp_file(sig, m->dir, m->rawPath[k]);
     }
-    if (have[baseOnly] && sig == keptSig[baseOnly]) {
+    if (!rebuild && have[baseOnly] && sig == keptSig[baseOnly]) {
         return kept[baseOnly];
     }
     for (i = 0; i < n; i++) {
@@ -15522,9 +15558,12 @@ static uint64_t mods_fingerprint(int baseOnly) {
     return h;
 }
 
-uint64_t Port_ModsFingerprint(void) { return mods_fingerprint(0); }
+uint64_t Port_ModsFingerprint(void) { return mods_fingerprint(0,0); }
+/* After rebuilding a lobby catalog, same-size files can share the same
+   filesystem timestamp. Re-read them once before consenting to this epoch. */
+uint64_t Port_ModsCommitFingerprint(void) { return mods_fingerprint(0,1); }
 /* The disc and non-recipe mods still have to match before any recipe is accepted. */
-uint64_t Port_ModsBaseFingerprint(void) { return mods_fingerprint(1); }
+uint64_t Port_ModsBaseFingerprint(void) { return mods_fingerprint(1,0); }
 
 int Port_ModsQuickStock(void) {
     int i;

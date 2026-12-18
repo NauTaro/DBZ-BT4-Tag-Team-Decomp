@@ -1578,20 +1578,22 @@ static void char_side(A11yCharSel GAME_PTR cs, int i) {
     PortA11y_Say(text, flags);
 }
 
+#include "bt4_catalog.h"
 /* A stage's name by id: the disc's, then the ones the port adds (plat_stages.h), then the grid's markers. */
 static const char *stage_name(int id) {
     if (id >= 0 && id <= CHARSEL_STAGE_RANDOM) {
-        return tr(kStageNames[id]);
+        return id==CHARSEL_STAGE_RANDOM?tr("Random"):Bt4_StageLabel(id);
     }
     if (id >= PORT_STAGE_FIRST && id - PORT_STAGE_FIRST < gPortExtraStageCount && id - PORT_STAGE_FIRST < PORT_STAGE_MAX) {
         return gPortStageNames[id - PORT_STAGE_FIRST];
     }
+    if(Bt4_StageLabel(id))return Bt4_StageLabel(id);
     return tr("Locked"); /* STGGRID_ID_LOCKED; the empty cells are not reached */
 }
 
 /* A song's name by music-list value: the disc's, "random", the ones the port adds (plat_songs.h), else locked. */
 const char *PortSongs_NativeName(int offset) {
-    return offset >= 0 && offset < 20 ? kSongNames[offset] : NULL;
+    return offset==CHARSEL_BGM_RANDOM?NULL:Bt4_TrackLabel(offset);
 }
 
 static const char *song_name(int v) {

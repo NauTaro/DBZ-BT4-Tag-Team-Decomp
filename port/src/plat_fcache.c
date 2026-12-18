@@ -10,6 +10,7 @@
  * (Its variables must NOT be part of the saved state: port/tools/make_state.py leaves this file out.)
  */
 #include <stdint.h>
+#include <limits.h>
 #include "bt4_goku_costumes.h"
 #include <stdio.h>
 #include <string.h>
@@ -20,7 +21,7 @@ extern void Port_StateTouch(void *p, unsigned long n); /* gs/state.c */
 extern const char *Port_FileRoot(void); /* plat_file.c: BT3_DATA or "gamedata" */
 
 enum { SLOTS = 32 };
-static struct { char rel[128]; FILE *fp; uint8_t *packed; long size; unsigned long used; } sSlot[SLOTS];
+static struct { char rel[128]; FILE *fp; uint8_t *packed; long size, next; unsigned long used; } sSlot[SLOTS];
 static unsigned long sClock;
 static volatile int sLock;
 
@@ -33,8 +34,11 @@ static FILE *open_loose(const char *rel, char *path, size_t n) {
     extern int PortSongs_Alias(const char *rel, char *out, unsigned n);  /* plat_songs.c: the same for a song */
     char target[256];
     FILE *fp = NULL;
+    extern int R5_ModernPath(const char *,char *,int);
+    if(R5_ModernPath(rel,path,(int)n))return fopen(path,"rb");
 
-    if (strncmp(rel, BT4_GOKU_COSTUME_PATH, sizeof(BT4_GOKU_COSTUME_PATH) - 1) == 0) {
+    if (strncmp(rel, BT4_GOKU_COSTUME_PATH, sizeof(BT4_GOKU_COSTUME_PATH) - 1) == 0 ||
+        strncmp(rel, BT4_EXCLUSIVE_MODEL_PATH, sizeof(BT4_EXCLUSIVE_MODEL_PATH) - 1) == 0) {
         Port_GokuCostumePath(rel, path, n);
         return fopen(path, "rb");
     }
@@ -74,10 +78,16 @@ static int slot_of(const char *rel) {
     FILE *fp;
     uint8_t *packed = NULL;
     long size = -1;
+    static int last;
+    if ((sSlot[last].fp || sSlot[last].packed) && strcmp(sSlot[last].rel, rel) == 0) {
+        sSlot[last].used = ++sClock;
+        return last;
+    }
 
     for (i = 0; i < SLOTS; i++) {
         if ((sSlot[i].fp || sSlot[i].packed) && strcmp(sSlot[i].rel, rel) == 0) {
             sSlot[i].used = ++sClock;
+            last = i;
             return i;
         }
     }
@@ -118,6 +128,8 @@ static int slot_of(const char *rel) {
         }
     }
     sSlot[old].used = ++sClock;
+    last = old;
+    sSlot[old].next = -1;
     return old;
 }
 
@@ -133,7 +145,15 @@ static FILE *mod_open(const char *rel) {
 }
 
 /* The file's size in bytes, or -1 if there is no such file. */
+extern long Bt4DuelRead(int,long,void *,size_t);
+static int duelIndex(const char *rel){
+    const char *p=rel+sizeof(BT4_EXCLUSIVE_MODEL_PATH)-1;
+    if(p[0]<'0'||p[0]>'1'||p[1]<'0'||p[1]>'9'||strcmp(p+2,".bin"))return 6;
+    return (10*(p[0]-'0')+p[1]-'0')/2;
+}
 long Port_FileSize(const char *rel) {
+    if(!strncmp(rel,BT4_EXCLUSIVE_MODEL_PATH,sizeof(BT4_EXCLUSIVE_MODEL_PATH)-1))
+        return Bt4DuelRead(duelIndex(rel),0,NULL,0);
     long size;
     int i;
     FILE *fp;
@@ -155,6 +175,11 @@ long Port_FileSize(const char *rel) {
 
 /* Reads `bytes` bytes at `offset`; returns how many there were. */
 size_t Port_FileReadAt(const char *rel, long offset, void *buf, size_t bytes) {
+    if(!strncmp(rel,BT4_EXCLUSIVE_MODEL_PATH,sizeof(BT4_EXCLUSIVE_MODEL_PATH)-1)){
+        Port_StateTouch(buf,bytes);
+        long n=Bt4DuelRead(duelIndex(rel),offset,buf,bytes);
+        return n>0?(size_t)n:0;
+    }
     size_t got = 0;
     int i;
     FILE *fp;
@@ -177,9 +202,18 @@ size_t Port_FileReadAt(const char *rel, long offset, void *buf, size_t bytes) {
             got = bytes < remaining ? bytes : remaining;
             Port_StateTouch(buf, got);
             memcpy(buf, sSlot[i].packed + offset, got);
-        } else if (sSlot[i].fp && fseek(sSlot[i].fp, offset, SEEK_SET) == 0) {
-            Port_StateTouch(buf, bytes);
-            got = fread(buf, 1, bytes, sSlot[i].fp);
+        } else if (sSlot[i].fp) {
+            /* Only reuse the cursor after a complete read. A rewind, failed seek,
+               short read or slot replacement always forces a real seek. */
+            fp = sSlot[i].fp;
+            int sequential = sSlot[i].next == offset;
+            sSlot[i].next = -1;
+            if (sequential || fseek(fp, offset, SEEK_SET) == 0) {
+                Port_StateTouch(buf, bytes);
+                got = fread(buf, 1, bytes, fp);
+                if (got == bytes && got <= (size_t)(LONG_MAX - offset) && !ferror(fp))
+                    sSlot[i].next = offset + (long)got;
+            }
         }
     }
     __sync_lock_release(&sLock);

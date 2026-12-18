@@ -707,5 +707,8 @@ float Port_MenuTextNarrow(void) {
     return Port_MenusWide() && Port_IsWide() ? 1333.333f / (float)Port_AspectMilli() : 1.0f;
 }
 int Port_PageAspectMilli(void) {
+    extern int Arena_AspectMilli(void);
+    int actual=Arena_AspectMilli();
+    if(actual>0)return actual;
     return gPortMenuMode && Port_Menus43() ? 1333 : Port_AspectMilli();
 }

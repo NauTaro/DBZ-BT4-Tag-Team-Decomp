@@ -100,6 +100,26 @@ static PortFile *open_rel(const char *rel) {
 
 /* The host path of a game file, for code that reads files itself (the sound streams): file `flid` of partition
    `ptid`, or with `fname` a loose file of the disc's data directory. A file under mods/ wins. 0 = not found. */
+/* Use the same read-only override for the viewer and the loader. Freeze
+   the choice on first access to keep both caches consistent until restart. */
+int R5_ModernPath(const char *rel,char *out,int size){
+    extern int Port_Setting(const char *,int);
+    static int enabled=-1;
+    /* One shared opening for all language profiles. Only replace complete pairs. */
+    if(!strcmp(rel,"disc/DATA/ZS4USOP.PSS") || !strcmp(rel,"disc/DATA/ZS4USOP.ADX")){
+        extern int Port_NewOpening(void);
+        if(!Port_NewOpening())return 0;
+        return snprintf(out,size,"tbo/opening/BT4.%s",strrchr(rel,'.')+1)<size;
+    }
+    if(strncmp(rel,"pzs4us1/0",9) || strlen(rel)!=17 || strcmp(rel+13,".bin"))return 0;
+    for(int i=8;i<13;i++)if(rel[i]<'0'||rel[i]>'9')return 0;
+    int id=atoi(rel+8);
+    if(id<1819 || id>=2069)return 0;
+    if(enabled<0)enabled=!getenv("BT4_SAFE_MODE") && Port_Setting("modern_renders",0);
+    if(!enabled || snprintf(out,size,"modern_renders/%s",rel)>=size)return 0;
+    FILE *fp=fopen(out,"rb");if(!fp)return 0;
+    fclose(fp);return 1;
+}
 int Port_FilePath(int ptid, int flid, const char *fname, char *out, int size) {
     char rel[256];
     FILE *fp;
@@ -128,6 +148,7 @@ int Port_FilePath(int ptid, int flid, const char *fname, char *out, int size) {
             snprintf(rel, sizeof(rel), "%s", a);
         }
     }
+    if(R5_ModernPath(rel,out,size))return 1;
     if(getenv("BT4_PTBR_ROOT")){
         snprintf(out,(size_t)size,"%s/gamedata/mods/%s",getenv("BT4_PTBR_ROOT"),rel);
         fp=fopen(out,"rb");if(fp){fclose(fp);return 1;}
@@ -192,6 +213,7 @@ int Port_GokuCostumesReady(void) {
 }
 
 int Port_GohanSaiyamanReady(void) {
+#ifdef BT4_DEVELOPMENT_BUILD
     static int checked, ready;
     extern int Port_NetSession(void);
     int i;
@@ -206,6 +228,15 @@ int Port_GohanSaiyamanReady(void) {
         if (Port_FileSize(relative) <= 0) return 0;
     }
     return ready = 1;
+#else
+    return 0;
+#endif
+}
+
+/* Remote models are scoped to one authenticated duel. */
+extern long Bt4DuelRead(int,long,void *,size_t);
+int Port_ExclusiveCostumeAssetsReady(void) {
+    return Bt4DuelRead(-1,0,NULL,0)>0;
 }
 
 void *ADXF_OpenAfs(int ptid, int flid) {
@@ -214,6 +245,10 @@ void *ADXF_OpenAfs(int ptid, int flid) {
     if (ptid == 3 && flid >= BT4_GOKU_COSTUME_PART_INDEX &&
         flid < BT4_GOKU_COSTUME_PART_INDEX + BT4_GOKU_COSTUME_FILE_COUNT) {
         snprintf(rel, sizeof(rel), BT4_GOKU_COSTUME_PATH "%02d.bin", flid - BT4_GOKU_COSTUME_PART_INDEX);
+    } else if (ptid == 3 && flid >= BT4_GOHAN_SAIYAMAN_PART_INDEX &&
+               flid < BT4_GOHAN_SAIYAMAN_PART_INDEX + BT4_EXCLUSIVE_MODEL_COUNT) {
+        if(!Port_ExclusiveCostumeAssetsReady())return NULL;
+        snprintf(rel,sizeof(rel),BT4_EXCLUSIVE_MODEL_PATH "%02d.bin",(flid-BT4_GOHAN_SAIYAMAN_PART_INDEX)&~1);
     } else {
         snprintf(rel, sizeof(rel), "%s/%05d.bin", sPartDir[ptid & 7], flid);
     }
@@ -292,3 +327,14 @@ void ADXERR_EntryErrFunc(void (*func)(void *obj, char *msg), void *obj) { (void)
 /* The drive: a PS2 DVD is always present and idle (sceCdGetDiskTypeSafe 0x14 = PS2 DVD, sceCdStatus 10 = paused). */
 int sceCdGetDiskTypeSafe(void) { return 0x14; }
 int sceCdStatus(void) { return 10; }
+
+int Port_NewOpening(void){
+    static int choice=-1;
+    if(choice<0){
+        FILE *v=fopen("tbo/opening/BT4.PSS","rb"), *a=fopen("tbo/opening/BT4.ADX","rb");
+        choice=v && a && !fseek(v,0,SEEK_END) && ftell(v)==178300928 && !fseek(a,0,SEEK_END) && ftell(a)==5188662;
+        if(v)fclose(v);
+        if(a)fclose(a);
+    }
+    return choice;
+}

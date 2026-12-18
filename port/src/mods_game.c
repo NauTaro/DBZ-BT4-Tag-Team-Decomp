@@ -117,14 +117,7 @@ static struct NaturalPose sNatural[10];
 int PortMods_InBattle(void) { return sGame.battle; }
 
 /* Host presentation preference, never included in gameplay snapshots. */
-int Port_SpecialMoveCameras(int change) {
-    extern int Port_Setting(const char *,int);
-    extern void Port_SettingSave(const char *,int),Port_SettingsWrite(void);
-    static int enabled=-1;
-    if(enabled<0)enabled=Port_Setting("special_move_cameras",1)!=0;
-    if(change>=0){enabled=change!=0;Port_SettingSave("special_move_cameras",enabled);Port_SettingsWrite();}
-    return enabled;
-}
+int Port_SpecialMoveCameras(int change) { (void)change;return 1; }
 
 static void rdf(float *out, uint8_t GAME_PTR p, int off, int n) {
     int i;
@@ -216,7 +209,7 @@ int Port_ModsCamCollide(int side) {
     return side >= 0 && side < 2 ? sCollide[side] : 0;
 }
 
-void Port_ModsCamera(int side, int objId, int pos, int rot, int paused) {
+int Port_ModsCamera(int side, int objId, int pos, int rot, int paused) {
     static int synctest = -1;
     uint8_t GAME_PTR chr;
 
@@ -227,15 +220,15 @@ void Port_ModsCamera(int side, int objId, int pos, int rot, int paused) {
        whether the simulation builds a native or modified view: the choice
        can change before this tick's list is consumed. Only rollback skips
        presentation state. Renderer frame dropping remains independent. */
-    if (gPortResim || side < 0 || side > 1) return;
+    if (gPortResim || side < 0 || side > 1) return 0;
     sZoom[side]=1000;sCollide[side]=0;
     if (synctest || PortSpectator_Mode() || !Mods_WantCamera()) {
         sPausedCamera[side].valid=0;
-        return;
+        return 0;
     }
     chr = (uint8_t GAME_PTR)BtlChar_FindByObjId(objId);
     if (chr == NULL) {
-        return;
+        return 0;
     }
     memset(&sCam, 0, sizeof(sCam));
     sCam.side = side;
@@ -263,4 +256,5 @@ void Port_ModsCamera(int side, int objId, int pos, int rot, int paused) {
         sZoom[side] = (int)(sCam.zoom * 1000.0f + 0.5f);
         sCollide[side] = sCam.collide;
     }
+    return sCamOut && !sCam.cut;
 }

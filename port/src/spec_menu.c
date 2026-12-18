@@ -142,7 +142,15 @@ u16 *PortSpecMenu_Text(s32 k) {
             Port_BattleOutcome(&bits);
             put_text(sText[k], 96, Port_NetName((bits & 3) == 2 ? 1 : 0));
         } else {
-            put_text(sText[k], 96, PortOnline_Text(k == 10 ? "Congratulations!" : k == 12 ? "Return to Tournament" : "Exit to Tenkaichi Budokai Online"));
+            extern int Port_NetTournamentSeries(int *, int *);
+            extern int Port_BattleOutcome(int *);
+            int a, b, bits = 0;
+            const int target = Port_NetTournamentSeries(&a, &b);
+            if (k == 12 && target) Port_BattleOutcome(&bits);
+            const int more = k == 12 && target && ((bits & 3) == 1 ? a + 1 < target :
+                                                    (bits & 3) == 2 && b + 1 < target);
+            put_text(sText[k], 96, PortOnline_Text(k == 10 ? "Congratulations!" :
+                more ? "Fight Again" : k == 12 ? "Return to Tournament" : "Exit to Tenkaichi Budokai Online"));
         }
     }
     if (k < 0 || k >= 14) {
