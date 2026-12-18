@@ -18,24 +18,6 @@ extern void PortTagMenu_DrawLabel(void *,void *);
 extern void IconWin_PortHideWords(void);
 extern void MsgWin_PortDrawString(u16 *);
 static s32 sTagHome,sTagHomeFrames,sTagPlate;
-static s32 DuelMenu_TagAvailable(void){
-#ifdef BT4_TAG_TEAM_EXPANDED
-    extern s32 Port_NetSession(void);
-    return !Port_NetSession();
-#else
-    return 0;
-#endif
-}
-static void DuelMenu_DrawTagType(void){
-    f32 x;
-    s32 selected=gDuelMenu->sel[DUEL_LEVEL_TYPE]==3;
-    extern s32 Port_MenusWide(void);
-    if(gDuelMenu->level!=DUEL_LEVEL_TYPE||!DuelMenu_TagAvailable())return;
-    Ps_PageSet();Ps_SetShift(0);Ps_Align(0);
-    x=(Port_MenusWide()?Ps_Left():0)+43.0f;
-    Ps_Sprite(selected?TBO_MAIN_TAG_ON:TBO_MAIN_TAG_OFF,x,299,x+588,332,0,0,1,1,PS_PLAIN,0x80);
-}
-
 static void TagHome_Background(void) {
     extern s32 Port_PageAspectMilli(void);
     f32 aspect=(f32)Port_PageAspectMilli()/1000.0f,pic=16.0f/9.0f;
@@ -334,7 +316,7 @@ void DuelMenu_Init(s32 section) {
     }
     DM->voiceLine = -1;
     DM->sel[DUEL_LEVEL_TOP] = DUEL_PROG->versus;
-    DM->sel[DUEL_LEVEL_TYPE] = DUEL_PROG->battleType;
+    DM->sel[DUEL_LEVEL_TYPE] = (u32)DUEL_PROG->battleType < 3 ? DUEL_PROG->battleType : 0;
     DM->sel[DUEL_LEVEL_DP] = DUEL_PROG->dpLimit;
 }
 
@@ -582,8 +564,6 @@ void DuelMenu_Draw(void) {
         s32 lang = Port_GameProfileLanguage();
         TagMenu_Message(adaptive[lang >= 0 && lang <= 2 ? lang : 1]
                                [Port_Setting("duel_adaptive_cpu", 0) == 1]);
-    } else if(DM->level==DUEL_LEVEL_TYPE&&DM->sel[DUEL_LEVEL_TYPE]==3&&DuelMenu_TagAvailable()){
-        TagMenu_Message("Create a local Tag Team battle with CPU fighters.");
     } else
 #endif
     MsgWin_Draw(0, 0, DM->voiceLine);
@@ -765,9 +745,7 @@ void DuelMenu_Input(s32 *result) {
         break;
     case DUEL_LEVEL_TYPE: {
         s32 choices=3;
-#ifdef PORT
-        choices+=DuelMenu_TagAvailable();
-#endif
+
         if (gPad[0].gameRepeat & PADG_UP) {
             DM->idle = 0;
             DM_LEVEL_GOTO("fl_off_start");
@@ -794,15 +772,7 @@ void DuelMenu_Input(s32 *result) {
                 Snd_PlaySe(1, 7);
                 break;
             }
-#ifdef PORT
-            if(DM_CUR==3){
-                *result=2+DM->sel[DUEL_LEVEL_TOP];
-                Flash_GotoLabel(&DM->flash[0],"fl_exit",1);
-                ColorFade_StartOut(0,0,0,20);
-                Snd_PlaySe(1,1);
-                break;
-            }
-#endif
+
             DM_LEVEL_GOTO("fl_ok");
             if (DM_CUR == 2) {
                 DM->level = DUEL_LEVEL_DP;
@@ -818,7 +788,7 @@ void DuelMenu_Input(s32 *result) {
 
             DM->idle = 0;
             DM_LEVEL_GOTO("fl_off_start");
-            if(DM_CUR==3)DM_CUR=DUEL_PROG->battleType;
+
             DM->level = DUEL_LEVEL_TOP;
             DM_LEVEL_GOTO("fl_on_start");
             sprintf(name, "fl_mode_%d_cansel", DM_CUR + 1);
@@ -826,7 +796,7 @@ void DuelMenu_Input(s32 *result) {
             DM_SAY(0, DM->sel[DUEL_LEVEL_TOP] + 1);
             Snd_PlaySe(1, 2);
         } else {
-            if(DM_CUR!=3)DuelMenu_Idle();
+            DuelMenu_Idle();
         }
         break;
     }
@@ -1107,9 +1077,7 @@ s32 DuelMenu_Run(s32 section) {
             DuelMenu_UpdateStart();
         }
         DuelMenu_Draw();
-#ifdef PORT
-        DuelMenu_DrawTagType();
-#endif
+
         DuelMenu_UpdateReset();
         ColorFade_Draw();
         Gfx_EndFrame(1);
@@ -1142,24 +1110,7 @@ s32 DuelMenu_Run(s32 section) {
                 DUEL_PROG->dpLimit = gDuelMenu->sel[2];
             }
         } else if (gDuelMenu->startState == 0 && gDuelMenu->reset.state == 0) {
-#ifdef BT4_TAG_TEAM_EXPANDED
-            if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_OFFLINE_TEST")&&
-               ColorFade_IsInDone()&&(DM->flash[0].flags&MFLASH_PAD)){
-                s32 mode=atoi(getenv("BT4_TAG_OFFLINE_TEST"));
-                static s32 reviewFrames;
-                if(DM->level==DUEL_LEVEL_TOP){
-                    DM->sel[0]=mode==4?1:mode-1;
-                    if(mode==2||mode==4)DM->flags&=~DUELMENU_NO_PAD2;
-                    gPad[0].gamePressed=PADG_CROSS;
-                }else if(DM->level==DUEL_LEVEL_TYPE){
-                    if(mode==2||mode==4)DM->flags&=~DUELMENU_NO_PAD2;
-                    if(DM_CUR!=3)gPad[0].gameRepeat=PADG_UP;
-                    else if(getenv("BT4_TAG_DUEL_CAPTURE")){
-                        if(++reviewFrames==32){extern void Port_TagUiCapture(s32);Port_TagUiCapture(94);}
-                    }else gPad[0].gamePressed=PADG_CROSS;
-                }
-            }
-#endif
+
             DuelMenu_Input(&result);
         }
     }

@@ -903,12 +903,18 @@ extern void StgAmb_SetSeScale(f32 scale);
 extern void MapBgm_Stop(void);
 extern s32 MapBgm_IsStopped(void);
 
+extern int gArenaViewer, gArenaStage;
+int gArenaHide;
+extern void StgModel_Cull(void *), StgModel_Draw(void *);
+static void Mm_FilterPair(void);
 static void Mm_Scene(const s32 *clip) {
+    if (gArenaViewer) Mm_FilterPair();
     OrbitCam_Update(0);
-    gChrView->stageOn = 0;
-    gBtlStage->flags |= 1;
+    gChrView->stageOn = gArenaViewer && gArenaStage >= 0;
+    if (gChrView->stageOn) gBtlStage->flags &= ~1;
+    else gBtlStage->flags |= 1;
     BtlObj_UpdateAll();
-    if (ChrView_IsVisible()) {
+    if (ChrView_IsVisible() || (gArenaViewer && gArenaHide)) {
         View *view = gBtlCamView;
         s32 previous[4];
 
@@ -931,8 +937,13 @@ static void Mm_Scene(const s32 *clip) {
             MapBgm_Stop();
         }
         BtlScene_Update();
+        if (gChrView->stageOn) {
+            Gfx_MarkPass(1);
+            StgModel_Cull(view);
+            StgModel_Draw(view);
+        }
         Gfx_MarkPass(2);
-        BtlObjDraw_Draw();
+        if(!gArenaViewer || !gArenaHide) BtlObjDraw_Draw();
         Gfx_MarkPass(0);
         Gfx_MarkPass(4);
         Gfx_AddDefaultEnv();
@@ -983,6 +994,20 @@ static s32 sMvExtraCostume[2];
 static s32 sMvExtraMod[2] = {-1, -1};
 static f32 sMvExtraYaw[2];
 static s32 sMvExtraKey = -1; /* what the second model of a pair is (Mm_ViewPair's key) */
+static int arenaRejected=-1,arenaPairCanRead,arenaWanted,arenaDisplayed=-1,arenaFrontMod=-1;
+extern int gArenaStale,gArenaPublished;
+extern void *Port_ArenaPose(int);
+static MmFile arenaBack[3];
+static void *arenaSecondMotion;
+static s32 arenaSecondModel=-1; /* stays valid while the next costume loads */
+static void Mm_FilterPair(void) {
+    extern void BtlObj_ArenaPair(s32, s32);
+    s32 left = gChrView->cur && ChrView_IsVisible() ? gChrView->cur->obj : -1;
+    s32 right = arenaDisplayed >= 0 ? sMmExtra[0].obj : -1;
+    BtlObj_ArenaPair(left, right);
+}
+int Mm_ArenaReading(void){return sMmExtra[0].reading;}
+int Mm_ArenaSecond(void){return sMmExtra[0].obj>=0 ? arenaDisplayed : -1;}
 static s32 sMvMod = -1;      /* the mod whose files the viewer's model is read with */
 static f32 sMmGlow[3];          /* an aura behind a model: its feet, its height; */
 static u32 sMmGlowRgb;          /* its colour, alpha 0 none */
@@ -1024,6 +1049,10 @@ static void Mm_ExtraDrop(MmExtra *e) {
         BtlObj_Destroy(e->obj);
         e->obj = -1;
     }
+    if(e==sMmExtra && arenaSecondMotion){
+        Heap_Free(arenaSecondMotion);
+        arenaSecondMotion=NULL;
+    }
     e->shown = -1;
 }
 
@@ -1056,6 +1085,8 @@ static void Mm_ExtrasTerm(void) {
     s32 k;
 
     Mm_ExtrasHide();
+    if(arenaBack[0].buf)Heap_Free(arenaBack[0].buf);
+    memset(arenaBack,0,sizeof arenaBack);
     for (k = 0; k < MM_EXTRAS; k++) {
         if (sMmExtra[k].file[0].buf != NULL) {
             Heap_Free(sMmExtra[k].file[0].buf);
@@ -1065,6 +1096,28 @@ static void Mm_ExtrasTerm(void) {
 }
 
 /* Reads what the screens want, one at a time; then places each over the camera the viewer's model set. */
+/* Take the highest supporting point under a preview's stance. World Y grows
+   downwards. Bias slightly off the surface to avoid clipping on a slope. */
+static f32 ModernFloor(f32 x,f32 halfWidth){
+    extern s32 StgCol_TraceSegment(void *), StgCol_GetHitPos(void *);
+    f32 ground=0;int found=0;
+    if(!gBtlStage||gArenaStage<0)return 0;
+    gBtlStage->flags &= ~1;
+    for(int k=-1;k<=1;k++){
+        f32 px=x+k*halfWidth;
+        f32 seg[8] __attribute__((aligned(16)))={px,-32,0,1,px,120,0,1};
+        f32 hit[4] __attribute__((aligned(16)));
+        if(!StgCol_TraceSegment(seg))continue;
+        StgCol_GetHitPos(hit);
+        if(hit[1]>=-32 && hit[1]<=120 && (!found||hit[1]<ground)){ground=hit[1];found=1;}
+    }
+    return found?ground-.025f:0;
+}
+static f32 arenaGround;
+static f32 Arena_FitScale(f32 base, f32 dist, f32 height, MmCharaInfo *info, f32 fallback) {
+    if (!info || !(info->dist > 0.01f)) return fallback;
+    return base * dist * height / (0.647f * info->dist);
+}
 static void Mm_ExtrasUpdate(f32 dist, f32 mainFeet, f32 mainH) {
     s32 k;
     s32 busy = ChrView_IsLoading();
@@ -1080,12 +1133,46 @@ static void Mm_ExtrasUpdate(f32 dist, f32 mainFeet, f32 mainH) {
                 u8 *o;
 
                 e->reading = 0;
+                if(gArenaViewer){
+                    if(arenaWanted!=sMvExtraKey){
+                        Port_ModPreview(sMvMod);
+                        sMvExtraKey=arenaDisplayed;
+                        e->want=e->shown;
+                        continue;
+                    }
+                    extern int gPortVariant;
+                    void *motion=NULL;
+                    if(gPortVariant && sMvExtraMod[k]<0){
+                        motion=Port_ArenaPose(e->want);
+                        if(!motion){
+                            e->shown=e->want;
+                            Port_ModPreview(sMvMod);
+                            continue;
+                        }
+                    }
+                    Mm_ExtraDrop(e);
+                    arenaSecondMotion=motion;
+                    MmFile tmp[3];
+                    memcpy(tmp,e->file,sizeof tmp);
+                    memcpy(e->file,arenaBack,sizeof tmp);
+                    memcpy(arenaBack,tmp,sizeof tmp);
+                    e->shown=e->want;
+                    arenaDisplayed=sMvExtraKey;arenaSecondModel=e->want;
+                }
                 e->obj = BtlObj_Create(3, e->file, 1);
                 Port_ClashLog((int)k, "rbdbg obj", 0, (int)e->obj, 0); /* DBG */
+                if (e->obj < 0 && gArenaViewer) {
+                    Mm_ExtraDrop(e);
+                    arenaDisplayed = sMvExtraKey = -1;
+                    Port_ModPreview(sMvMod);
+                    continue;
+                }
                 o = BtlObj_Get(e->obj);
                 if (o != NULL) {
                     f32 *m = (f32 *)(o + 0x9A0);
 
+                    if(gArenaViewer && k==0 && arenaSecondMotion)
+                        *(void **)(o+0x754)=arenaSecondMotion;
                     BtlObjAnim_PlayModel(o, sMmExtraMotion >= 0 ? sMmExtraMotion : 7, 2);
                     *(u32 *)(o + 0xA40) &= ~0x02000000;
                     e->base = sqrtf(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]);
@@ -1105,7 +1192,7 @@ static void Mm_ExtrasUpdate(f32 dist, f32 mainFeet, f32 mainH) {
             Mm_ExtraDrop(e);
             continue;
         }
-        if (busy || (sMm != NULL && sMm->rest < MM_SHOW_DELAY)) {
+        if ((gArenaViewer && !arenaPairCanRead) || busy || (sMm != NULL && sMm->rest < MM_SHOW_DELAY)) {
             continue;
         }
         { /* read it: the file of the fighter (a mod's: its files answer while it is read) */
@@ -1116,23 +1203,39 @@ static void Mm_ExtrasUpdate(f32 dist, f32 mainFeet, f32 mainH) {
                 chara = sMm->info[e->want - PORT_REF_MOD].chara;
                 preview = e->want - PORT_REF_MOD;
             }
-            Mm_ExtraDrop(e);
+            MmFile *dst=gArenaViewer?arenaBack:e->file;
+            if(!gArenaViewer)Mm_ExtraDrop(e);
             if (chara < 0 || chara >= MM_CHARA_LIMIT) {
                 e->shown = e->want;
                 continue;
             }
-            if (e->file[0].buf == NULL) {
-                e->file[0].buf = Heap_Alloc(0x900000, 0x40, 0, 2);
-                if (e->file[0].buf == NULL) {
+            if (dst[0].buf == NULL) {
+                if(gArenaViewer){
+                    extern unsigned Port_GameBigAlloc(int);
+                    dst[0].buf=(void *)Port_GameBigAlloc(0x900000);
+                }else dst[0].buf = Heap_Alloc(0x900000, 0x40, 0, 2);
+                if (dst[0].buf == NULL) {
                     e->shown = e->want;
                     continue;
                 }
             }
-            e->file[0].size = 0;
-            e->file[0].id = -1;
-            *(s32 *)e->file[0].buf = 0;
+            dst[0].size = 0;
+            dst[0].id = -1;
+            *(s32 *)dst[0].buf = 0;
             Port_ModPreview(preview);
-            BtlRes_LoadSingle(0, e->file, ChrView_GetModelFile(chara, sMm == NULL ? sMvExtraCostume[k] : 0, 0));
+            {
+                s32 file=ChrView_GetModelFile(chara,sMm==NULL?(sMvExtraCostume[k]>=4096?sMvExtraCostume[k]-4096:sMvExtraCostume[k]):0,sMm==NULL&&sMvExtraCostume[k]>=4096);
+                if(gArenaViewer){
+                    extern s32 File_GetSize(s32);
+                    s32 bytes=file>0?File_GetSize(file):0;
+                    if(bytes<=0 || bytes>0x900000){
+                        Port_ModPreview(sMvMod);
+                        e->shown=e->want;
+                        continue;
+                    }
+                }
+                BtlRes_LoadSingle(0,dst,file);
+            }
             Port_ClashLog((int)k, "rbdbg read", 0, (int)chara, 0); /* DBG */
             e->reading = 1;
             e->shown = e->want;
@@ -1159,6 +1262,16 @@ static void Mm_ExtrasUpdate(f32 dist, f32 mainFeet, f32 mainH) {
         s = e->base * Mx_SizeFracY(e->place[2]) / (mainH > 0.01f ? mainH : 0.01f);
         ox = -(Mx_ScreenFracX(e->place[0]) - 0.492f) / 0.76f * dist;
         oy = (Mx_ScreenFracY(e->place[1]) - mainFeet) / 1.115f * dist;
+        if (gArenaViewer && k==0) {
+            /* The shared orbit camera is based on J1. Use J2's committed model,
+               not the next request, to convert its requested height to world units. */
+            s = Arena_FitScale(e->base,dist,Mx_SizeFracY(e->place[2]),
+                               ChrView_GetCharaInfo((u32)arenaSecondModel),s);
+            /* Match the centered roster at widths beyond 16:9. */
+            int widthMilli=Port_PageAspectMilli();
+            ox *= (widthMilli>1778?1778.f:(f32)widthMilli)/1333.33333f;
+            narrow=1.f;
+        }
         { /* (turning with the viewer's model; still, facing the camera, while they dance) */
             f32 yaw = sMm == NULL ? sMvExtraYaw[k] : sMmExtraMotion >= 0 ? 0.0f : sMm->yaw + 0.5f * (f32)(k + 1);
 
@@ -1178,6 +1291,12 @@ static void Mm_ExtrasUpdate(f32 dist, f32 mainFeet, f32 mainH) {
         m[9] = 0.0f;
         m[10] = c * s;
         m[12] = ox;
+        if(gArenaViewer && gArenaStage>=0){
+            f32 ground=ModernFloor(ox,.04f*dist);
+            f32 dy=ground-arenaGround, limit=.012f*dist;
+            oy+=arenaGround+(dy>limit?limit:dy< -limit?-limit:dy);
+            *(f32 *)(o+0x954)=oy;
+        }
         m[13] = oy;
     }
 }
@@ -1253,11 +1372,17 @@ static void Mm_PlaceModel(MmCharaInfo *ci, u8 *obj, const f32 *place, f32 *yaw, 
     /* measured (BT3_MM_RAW in Mm_ModelUpdate): a fighter is 0.647 / k of the picture high at k times its viewer's
        distance; its feet are at 0.4755 + 0.662 x that height, 1.115 higher per distance the camera looks lower (the
        game's y is down); a step across of one distance moves it 0.76 of the picture, from 0.492 */
-    f32 dist = ci->dist * 0.647f / (hf > 0.05f ? hf : 0.05f) * gMmViewScale;
+    f32 dist = ci->dist * 0.647f / (hf > 0.05f ? hf : 0.05f) * (gArenaViewer ? 1.f : gMmViewScale);
     f32 ox = -(fx - 0.492f) / 0.76f * dist;
     f32 ty = (0.4755f + 0.662f * hf - fy) / 1.115f;
     f32 narrow = 1333.0f / (f32)Port_PageAspectMilli(); /* (the menus' 3D is stretched to the picture's width) */
 
+        if(gArenaViewer){
+            /* Match the centered roster at widths beyond 16:9. */
+            int widthMilli=Port_PageAspectMilli();
+            ox *= (widthMilli>1778?1778.f:(f32)widthMilli)/1333.33333f;
+            narrow=1.f;
+        }
         /* the camera looks so that the feet are where the mockup has them; the fighter itself is moved across (the
            camera's +x is the picture's left) and turned */
         OrbitCam_SetDistRange(dist * 0.5f, dist * 2.0f);
@@ -1288,6 +1413,12 @@ static void Mm_PlaceModel(MmCharaInfo *ci, u8 *obj, const f32 *place, f32 *yaw, 
             m[9] = 0.0f;
             m[10] = c * sz;
             m[12] = ox;
+            if (gArenaViewer) {
+                f32 ground=ModernFloor(ox,.04f*dist);arenaGround=ground;
+                OrbitCam_SetTarget(0.0f, ci->targetY + ty * dist + ground, 0.0f);
+                m[13]=ground;
+                *(f32 *)(obj+0x954)=m[13];
+            }
         }
     *outDist = dist;
     *outFy = fy;
@@ -1361,20 +1492,36 @@ extern void Job_Clear(void);
 
 /* (the viewer's backdrop is read in the background: no loading screen, the model comes when it is in) */
 void Mm_ViewOpen(void) {
+    sMvHand = 0;
+    sMvPitch = 0.0f;
+    if (gArenaViewer) {
+        gPortTPose = NULL;
+        arenaPairCanRead = 0;
+        arenaGround = 0.0f;
+        sMmExtraMotion = -1;
+    }
     sMvShown = -1;
     sMvRequested = -1;
     sMvYaw = 0.0f;
     sMvMod = -1;
     sMvExtraKey = -1;
+    arenaSecondModel=arenaRejected=arenaWanted=arenaDisplayed=arenaFrontMod=-1;gArenaStale=gArenaPublished=0;
     ChrView_PortInitAsync();
     Mm_ExtrasInit();
 }
 
 void Mm_ViewClose(void) {
+    extern s32 ChrView_PortStageReady(void);
     gPortTPose = NULL;
     sMvHand = 0;
     sMvPitch = 0.0f;
-    { /* (whatever the viewer is still reading, its stage at the start or a model, is finished first: freed under a read
+    if (gArenaViewer) {
+        /* Do not spin on pending stage I/O or consume emulated blanks.
+         * Stop outstanding reads before releasing either slot. */
+        sceGsSyncPath(0, 0);
+        File_CancelRequests();
+        sMmExtra[0].reading = 0;
+    } else { /* (whatever the viewer is still reading, its stage at the start or a model, is finished first: freed under a read
          still going, its buffers were written after they were someone else's, and the game fell over later, in the
          main menu) */
         s32 n;
@@ -1387,13 +1534,17 @@ void Mm_ViewClose(void) {
             Dma_Flush();
         }
     }
-    if (ChrView_PortInitDone()) {
+    if (gArenaViewer ? ChrView_PortStageReady() : ChrView_PortInitDone()) {
         ChrView_Hide();
     }
     Mm_ExtrasTerm();
     Job_Clear();
     Port_ModPreview(-1);
     ChrView_PortTermKeepMusic(); /* (the character select's music goes on) */
+    if (gArenaViewer) {
+        arenaPairCanRead = gArenaPublished = gArenaStale = 0;
+        arenaDisplayed = arenaWanted = sMvExtraKey = arenaSecondModel = -1;
+    }
     sMvShown = -1;
     sMvRequested = -1;
 }
@@ -1404,14 +1555,20 @@ void Mm_ViewWant(s32 key, s32 chara, s32 costume, s32 mod, s32 rested) {
     if (!ChrView_PortInitDone()) {
         return;
     }
+    if(gArenaViewer)gArenaStale=!rested || key!=sMvRequested;
     Job_Run(); /* (the viewer's reads) */
     if (sMvRequested >= 0 && !ChrView_IsLoading()) {
-        if (ChrView_IsVisible() && gChrView->cur != NULL) {
+        if(gArenaViewer && !gArenaPublished){
+            if(!gArenaStale)arenaRejected=sMvRequested;
+            Port_ModPreview(sMvMod=arenaFrontMod);
+        }else if (ChrView_IsVisible() && gChrView->cur != NULL) {
+            arenaFrontMod=sMvMod;
             sMvShown = sMvRequested;
             sMvChara = sMvRequestedChara;
         }
         sMvRequested = -1;
     }
+    if(gArenaViewer && (!rested || key<0 || key==arenaRejected))return;
     if (key == sMvShown || sMvRequested >= 0 || ChrView_IsLoading() || (key >= 0 && !rested)) {
         return;
     }
@@ -1421,9 +1578,10 @@ void Mm_ViewWant(s32 key, s32 chara, s32 costume, s32 mod, s32 rested) {
     } else {
         Port_ModPreview(mod);
         sMvMod = mod;
-        ChrView_Show(chara, costume, 0);
+        ChrView_Show(chara, costume>=4096?costume-4096:costume, costume>=4096);
         sMvRequestedChara = chara;
         sMvRequested = key;
+        if(gArenaViewer){gArenaStale=gArenaPublished=0;Job_Run();}
         sMvYaw = MM_VIEW_YAW;
     }
     if (key < 0) { sMvShown = -1; sMvRequested = -1; }
@@ -1440,8 +1598,21 @@ s32 Mm_ViewReady(void) {
    Each: a key (another key reads again; -1 none), the fighter, its costume, the mod whose files it has (-1 the
    game's); shown once `rested`. Mm_ViewPairDraw draws them: feet (x, y) and height of each, mockup pixels, and turns. */
 void Mm_ViewPair(s32 key0, s32 chara0, s32 costume0, s32 mod0, s32 key1, s32 chara1, s32 costume1, s32 mod1, s32 rested) {
+    if(gArenaViewer){
+        arenaWanted=rested?key1:-1;
+        arenaPairCanRead=rested && key1>=0;
+        if(sMmExtra[0].reading){
+
+            /* Consume the completed secondary load before changing preview. */
+            arenaPairCanRead=0;
+            Mm_ExtrasUpdate(1.0f,0.5f,0.3f);
+            if(sMmExtra[0].reading)return;
+            arenaPairCanRead=rested && key1>=0;
+        }
+    }
     Mm_ViewWant(key0, chara0, costume0, mod0, rested);
     if (sMm == NULL) { Port_ClashLog((int)key1, "rbdbg pair", 0, (int)sMmExtra[0].want * 1000 + (int)sMmExtra[0].shown, (int)sMmExtra[0].reading); } /* DBG */
+    if(gArenaViewer && key1<0)return;
     if (sMvExtraKey != key1 && !sMmExtra[0].reading && rested) {
         sMvExtraKey = key1;
         sMmExtra[0].want = key1 < 0 ? -1 : chara1;
@@ -1451,18 +1622,52 @@ void Mm_ViewPair(s32 key0, s32 chara0, s32 costume0, s32 mod0, s32 key1, s32 cha
     }
 }
 
+void Mm_MapDraw(int tick){
+    extern s32 ChrView_PortStageReady(void);
+    if(!gArenaViewer || !gChrView || !gBtlStage || !ChrView_PortStageReady() || gArenaStage<0)return;
+    gArenaHide=1;
+    OrbitCam_SetDistRange(1.f,130.f);
+    int islands=gArenaStage==46 || gArenaStage==11, rock=gArenaStage==57;
+    if(islands||rock){
+        /* The islands' water and cliff mesh lie well above the world origin.
+           Keep the entire arc above the island, away from the cliff walls. */
+        OrbitCam_SetDist(25.f);
+        OrbitCam_SetTarget(0.f,islands?-74.f:-20.f,0.f);
+        OrbitCam_SetAngles(-.2f,(islands?1.57f:3.14f)+.12f*sinf(tick*.0034906585f),0.f);
+    }else{
+        if(tick==0)arenaGround=ModernFloor(0.f,.45f);
+        OrbitCam_SetDist(19.f+(tick<24?(24-tick)*.21f:0.f));
+        OrbitCam_SetTarget(0.f,arenaGround-2.8f,0.f);
+        OrbitCam_SetAngles(-.24f,3.14159265f+tick*.00174532925f,0.f);
+    }
+    Mm_Scene(NULL);
+    Mm_TexReset();
+}
+
 void Mm_ViewPairDraw(const f32 *place0, f32 yaw0, const f32 *place1, f32 yaw1) {
     f32 dist;
     f32 fy;
     f32 hf;
 
     if (!Mm_ViewReady()) {
+        if(gArenaViewer){Mm_Scene(NULL);Mm_TexReset();}
         return;
     }
     sMvYaw = yaw0;
-    Mm_PlaceModel(ChrView_GetCharaInfo((u32)sMvChara), BtlObj_Get(gChrView->cur->obj), place0, &sMvYaw, 0, &dist, &fy, &hf);
+    if(gArenaViewer){
+        u8 *o=BtlObj_Get(gChrView->cur->obj);
+        f32 fixed[3]={place0[0],409.0f,place0[2]};
+        Mx_Begin();
+        arenaGround=0.f;
+        Mm_PlaceModel(ChrView_GetCharaInfo((u32)sMvChara),o,fixed,&sMvYaw,0,&dist,&fy,&hf);
+        if(o){
+            f32 *m=(f32 *)(o+0x9A0);
+            m[13]+=Mx_SizeFracY(place0[1]-fixed[1])/1.115f*dist;
+            *(f32 *)(o+0x954)=m[13];
+        }
+    }else Mm_PlaceModel(ChrView_GetCharaInfo((u32)sMvChara), BtlObj_Get(gChrView->cur->obj), place0, &sMvYaw, 0, &dist, &fy, &hf);
     sMmExtra[0].place[0] = place1[0];
-    sMmExtra[0].place[1] = place1[1];
+    sMmExtra[0].place[1] = place1[1]+(gArenaViewer?24.0f:0.0f);
     sMmExtra[0].place[2] = place1[2];
     sMvExtraYaw[0] = yaw1;
     Mm_ExtrasUpdate(dist, fy, hf);
@@ -1526,14 +1731,15 @@ static void Mm_ViewDrawAt(f32 cx, f32 feet, f32 height, const s32 *clip) {
     f32 fy;
     f32 hf;
 
-    if (!Mm_ViewReady()) {
+    int ready=Mm_ViewReady();
+    if (!ready && !(gArenaViewer && gArenaHide)) {
         return;
     }
     place[0] = cx;
     place[1] = feet;
     place[2] = height;
     sPlacePitch = sMvHand ? sMvPitch : 0.0f;
-    Mm_PlaceModel(ChrView_GetCharaInfo((u32)sMvChara), BtlObj_Get(gChrView->cur->obj), place, &sMvYaw, 0, &dist, &fy, &hf);
+    Mm_PlaceModel(ChrView_GetCharaInfo(ready?(u32)sMvChara:0), ready?BtlObj_Get(gChrView->cur->obj):NULL, place, &sMvYaw, 0, &dist, &fy, &hf);
     sPlacePitch = 0.0f;
     Mm_Scene(clip);
     Mm_TexReset();

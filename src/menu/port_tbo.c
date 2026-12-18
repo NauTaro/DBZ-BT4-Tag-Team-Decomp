@@ -499,6 +499,8 @@ typedef struct TboScreen {
     u32 lbReadyGen;
     s32 lbReadyRound;
     s32 lbTournamentRequest;
+    s32 brAward, brAwardMatch, brAwardScore;
+    u32 brAwardGen;
     s32 brCur;          /* the bracket page's button under the cursor */
     s32 brPage;         /* -1 follows the match in focus */
     char chat[TB_CHAT_MAX + 1];
@@ -1230,12 +1232,12 @@ extern void PortSpectator_SetMode(int),PortSpectator_SetSpeed(int),PortSpectator
             PortSpectator_SetTarget(int),PortSpectator_ResetCamera(void);
 enum {TAG_OFF_MODE,TAG_OFF_LEFT,TAG_OFF_RIGHT,TAG_OFF_TIME,TAG_OFF_CPU,TAG_OFF_PRESETS,
       TAG_OFF_RECOVERY,TAG_OFF_HEALTH,TAG_OFF_BATTLE_RULES,TAG_OFF_START,TAG_OFF_ROWS};
-enum {TAG_OPT_CINEMA,TAG_OPT_CAMERA,TAG_OPT_TARGET,TAG_OPT_SPEED,TAG_OPT_ZOOM,TAG_OPT_RESET,TAG_OPT_LOCKON,TAG_OPT_JOINT,TAG_OPT_FUSION,TAG_OPT_ROWS};
+enum {TAG_OPT_CAMERA,TAG_OPT_TARGET,TAG_OPT_SPEED,TAG_OPT_ZOOM,TAG_OPT_RESET,TAG_OPT_LOCKON,TAG_OPT_JOINT,TAG_OPT_FUSION,TAG_OPT_ROWS};
 enum {TAG_NET_MODE,TAG_NET_LEFT,TAG_NET_RIGHT,TAG_NET_TIME,TAG_NET_CPU,TAG_NET_DIFFICULTY,
       TAG_NET_CREATE,TAG_NET_JOIN,TAG_NET_QUICK,TAG_NET_BATTLE_RULES,TAG_NET_ROWS};
 static char *sTagLocalModes[]={"Singleplayer","Two-player","Spectator Mode","Two-player co-op"};
 static char *sTagCameras[]={"Game camera","Free camera","Follow fighter","Fight overview"};
-static char *sTagOptions[]={"Special-move cinematic cameras","Camera mode","Fighter",
+static char *sTagOptions[]={"Camera mode","Fighter",
     "Camera speed","Camera zoom","Reset camera","Target selection","Joint attacks","Cooperative fusion"};
 void PortTbo_TagOfflineMode(s32 mode){sTagOfflineMode=mode>=1&&mode<=4?mode:1;}
 static s32 Tb_TagOffline(void){return sTb->tagSection==TAG_LOCAL;}
@@ -1672,7 +1674,6 @@ static void Tb_TagSettingsUpdate(s32 live){
     dir=Ps_Side();press=(gPad[0].gamePressed&PADG_CROSS)!=0;
     if(!dir&&!press)return;
     switch(sTagSettingsRow){
-    case TAG_OPT_CINEMA:Port_SpecialMoveCameras(!Port_SpecialMoveCameras(-1));break;
     case TAG_OPT_CAMERA:PortSpectator_SetMode(Ps_Wrap(PortSpectator_Mode()+(dir?dir:1),0,3));break;
     case TAG_OPT_TARGET:
         if(dir)PortSpectator_SetTarget(Ps_Wrap(PortSpectator_Target()+dir,0,9));
@@ -3046,6 +3047,12 @@ static void Tb_DrawLogin(void) {
         : status == BT4_ONLINE_LOGIN_NAME_TAKEN ? "This name is already registered."
         : status == BT4_ONLINE_LOGIN_NAME_MISMATCH ? "Use the name already registered to this account."
         : status == BT4_ONLINE_LOGIN_REGISTERED ? "This account already has a password."
+        : status == BT4_ONLINE_LOGIN_LOCAL ? "Cannot open local profile. Check permissions."
+        : status == BT4_ONLINE_LOGIN_REAUTH ? "Session expired. Sign in or recover account."
+        : status == BT4_ONLINE_LOGIN_DENIED ? "Access restricted. Contact support."
+        : status == BT4_ONLINE_LOGIN_WAIT ? "Too many requests. Try again later."
+        : status == BT4_ONLINE_LOGIN_OFFLINE ? "Connection failed. Check your network."
+        : status == BT4_ONLINE_LOGIN_SERVER ? "Service unavailable. Try again later."
         : status == BT4_ONLINE_LOGIN_UNAVAILABLE ? "Account sign-in is unavailable."
         : status == BT4_ONLINE_LOGIN_FAILED ? "Check the name and password and try again."
         : "";
@@ -3381,14 +3388,20 @@ static s32 Tb_TagCompactLocal(void) {
     return sTb->mode == TB_TAG && (Tb_TagOffline() || (sTagHomeEntry&&sTb->tagPreset>=2));
 }
 
+static int Tb_ChoicePage(void){
+    return sTb->mode==TB_ROOM_PRIVACY || sTb->mode==TB_ROOM_MENU ||
+           sTb->mode==TB_OPEN_ROOMS || sTb->mode==TB_TRAINING || sTb->mode==TB_TUTORIAL;
+}
 static f32 Tb_TagOptionsY(s32 i){return 78+(Tb_TagCompactLocal()?24.0f:26.5f)*i;}
 
 static f32 Tb_TagDetailLeft(void){
     f32 left=Ps_Left()+18.0f;
+    if(Tb_ChoicePage())return Ps_Left()+30.0f;
     if(sTagHomeEntry)return left;
     return left>-54.0f?left:-54.0f;
 }
 static f32 Tb_TagDetailRight(void){
+    if(Tb_ChoicePage())return 512.0f-Tb_TagDetailLeft();
     if(sTagHomeEntry){
         f32 width=(512.0f-Ps_Left()*2.0f)*.49f;
         if(width<260.0f)width=260.0f;
@@ -3402,7 +3415,11 @@ static void Tb_TagOptionsPlate(s32 cursor,s32 rows){
     s32 i;
     f32 left=Tb_TagDetailLeft(),right=Tb_TagDetailRight();
     f32 height = Tb_TagCompactLocal() ? 23.0f : 25.0f;
-    Ps_Panel(TBO_KIT_WINDOW,left,74,right,Tb_TagOptionsY(rows-1)+height+2,0x80);
+    Ps_Panel(TBO_KIT_WINDOW,left,74,right,Tb_TagOptionsY(rows-1)+height+4,0x80);
+    if(Tb_ChoicePage()){
+        u32 gold=Ps_Rgba(255,157,48,0x80);
+        Ps_Rect(left+6,73,right-6,74,gold,gold);
+    }
     for(i=0;i<rows;++i){
         f32 y=Tb_TagOptionsY(i);
         Ps_Pill(i==cursor?TBO_KIT_SEL:TBO_KIT_BAR,left+10,y,right-10,y+height,0x80);
@@ -3514,7 +3531,6 @@ static void Tb_DrawTagSettingsText(void){
     for(i=0;i<Tb_TagCameraRows();++i){
         value[0]=0;
         switch(i){
-        case TAG_OPT_CINEMA:Ps_Copy(value,Port_SpecialMoveCameras(-1)?"Enabled":"Disabled",48);break;
         case TAG_OPT_CAMERA:Ps_Copy(value,sTagCameras[PortSpectator_Mode()],48);break;
         case TAG_OPT_TARGET:sprintf(value,"%d",PortSpectator_Target()+1);break;
         case TAG_OPT_SPEED:sprintf(value,"%d%%",PortSpectator_Speed());break;
@@ -4324,7 +4340,7 @@ static char *Tb_LobbyActName(s32 act) {
     case LB_ACT_BRACKET:
         return "Bracket";
     case LB_ACT_READY:
-        if(v->mode)return v->tourReadySides&Tb_BrReadyBit()?"Ready Confirmed":"Ready";
+        if(v->mode)return v->tourReadySides&Tb_BrReadyBit()?"Ready Confirmed":v->tourScore?"Fight Again":"Ready";
         return v->me >= 0 && v->ready[v->me] ? "Not Ready" : "Ready";
     case LB_ACT_CHAT:
         return "Chat";
@@ -4597,9 +4613,10 @@ static s32 Tb_LobbyNews(void) {
         if (sTb->lbChat) {
             Tb_ChatClose();
         }
-        if (Port_NetTakeTournamentExit()) {
-            Port_LobbyDo(LOBBY_LEAVE, 0, 0);
-            Tb_SetMode(TB_HUB);
+        if (Port_NetTakeTournamentExit() && v->state == 2) {
+            sTb->lbTourSeen = v->tourGen;
+            Tb_SetMode(TB_LOBBY);
+            Tb_LobbyAction(LB_ACT_LEAVE); /* same default-No confirmation as Back */
             return 1;
         }
     }
@@ -5484,8 +5501,14 @@ static void Tb_BrPageView(PortLobbyView *page) {
 }
 
 /* The owner chooses a match's winner now (the bracket's buttons are the two names). */
+static s32 Tb_CanAward(void) {
+    const s32 m = sTbLv.tourCur;
+    return sTbLv.owner && sTbLv.tour == 1 && !sTbLv.phase && sTbLv.tourChoose < 0 &&
+           m >= 0 && m < LOBBY_TOUR_LEAVES && sTbLv.tourA[m] >= 0 && sTbLv.tourB[m] >= 0;
+}
+
 static s32 Tb_BrChoosing(void) {
-    s32 m = sTbLv.tourChoose;
+    s32 m = sTb->brAward ? sTbLv.tourCur : sTbLv.tourChoose;
 
     return sTbLv.owner && !sTbLv.phase && m >= 0 && sTbLv.tourA[m] >= 0 && sTbLv.tourB[m] >= 0;
 }
@@ -5515,7 +5538,7 @@ static char *Tb_BracketActName(s32 act) {
     PortLobbyView *v = &sTbLv;
 
     if (act == BR_ACT_PICK_A || act == BR_ACT_PICK_B) { /* (a name: not translated) */
-        s32 m = v->tourChoose;
+        s32 m = sTb->brAward ? v->tourCur : v->tourChoose;
 
         return v->tourName[act == BR_ACT_PICK_A ? v->tourA[m] : v->tourB[m]];
     }
@@ -5523,7 +5546,8 @@ static char *Tb_BracketActName(s32 act) {
         return v->phase ? "Match On" : v->tour == 2 ? "New Tournament" : "Start Match";
     }
     if (act == BR_ACT_READY)
-        return v->tourReadySides & Tb_BrReadyBit() ? "Ready Confirmed" : "Ready";
+        return v->tourReadySides & Tb_BrReadyBit() ? "Ready Confirmed" : v->tourScore ? "Fight Again" : "Ready";
+    if (sTb->brAward) return "Cancel";
     return "Back to the Lobby";
 }
 
@@ -5534,6 +5558,7 @@ static s32 Tb_BracketCanStart(void) {
 }
 
 static void Tb_BracketOpen(void) {
+    sTb->brAward = 0;
     sTb->brCur = 0;
     sTb->brPage = -1;
     sTb->lbPop = 0;
@@ -5559,7 +5584,13 @@ static void Tb_BracketStart(void) {
 static void Tb_BracketUpdate(s32 live) {
     Pad *pad = &gPad[0];
     PortLobbyView *v = &sTbLv;
-    s32 count = Tb_BracketCount();
+    s32 count;
+    if (sTb->brAward && (!Tb_CanAward() || v->tourCur != sTb->brAwardMatch ||
+        v->tourGen != sTb->brAwardGen || v->tourScore != sTb->brAwardScore)) {
+        sTb->brAward = sTb->brCur = 0;
+        return;
+    }
+    count = Tb_BracketCount();
 
     if (Tb_LobbyNews()) return;
     if (v->state != 2 || v->tour == 0) { /* closed, left, called off: the lobby's page says what there is to say */
@@ -5572,12 +5603,37 @@ static void Tb_BracketUpdate(s32 live) {
     }
     Ps_Prompt(0, "Enter");
     Ps_Prompt(2, "Back");
-    if (Tb_BracketCanStart()) {
+    if (!sTb->brAward && Tb_CanAward()) Ps_Prompt(1, "Award point");
+    if (!sTb->brAward && Tb_BracketCanStart()) {
         Ps_Prompt(7, Tb_BracketActName(BR_ACT_START));
     }
-    if (v->tourSize > LOBBY_CLASSIC_SLOTS) Ps_Prompt(3, "Change Bracket");
-    Ps_Prompt(8, "Export JSON");
+    if (!sTb->brAward && v->tourSize > LOBBY_CLASSIC_SLOTS) Ps_Prompt(3, "Change Bracket");
+    if (!sTb->brAward) Ps_Prompt(8, "Export JSON");
     if (!live) {
+        return;
+    }
+    if (!sTb->brAward && Tb_CanAward() && (pad->gamePressed & PADG_SQUARE)) {
+        sTb->brAward = 1;
+        sTb->brAwardMatch = v->tourCur;
+        sTb->brAwardGen = v->tourGen;
+        sTb->brAwardScore = v->tourScore;
+        sTb->brCur = 2; /* Cancel */
+        return;
+    }
+    if (sTb->brAward) {
+        if (pad->gamePressed & (PADG_TRIANGLE | PADG_CIRCLE)) {
+            sTb->brAward = sTb->brCur = 0;
+        } else if (Ps_Side()) {
+            sTb->brCur = (sTb->brCur + Ps_Side() + 3) % 3;
+            sTb->brAward = 1;
+        } else if (pad->gamePressed & PADG_CROSS) {
+            if (sTb->brCur == 2) sTb->brAward = sTb->brCur = 0;
+            else if (sTb->brAward == 1) sTb->brAward = 2;
+            else {
+                Port_LobbyAward(sTb->brCur, sTb->brAwardMatch, sTb->brAwardGen, sTb->brAwardScore);
+                sTb->brAward = sTb->brCur = 0;
+            }
+        }
         return;
     }
     if (pad->gamePressed & PADG_SELECT) {
@@ -5757,7 +5813,7 @@ static void Tb_DrawBracketText(void) {
     if (wins) {
         if (match == LOBBY_TOUR_BRONZE)
             snprintf(line, sizeof(line), Tb_Fmt("Third place (FT%d)"), (int)wins);
-        else snprintf(line, sizeof(line), "FT%d", (int)wins);
+        else snprintf(line, sizeof(line), "%d  -  %d    FT%d", sTbLv.tourScore & 3, sTbLv.tourScore >> 2, (int)wins);
         Ps_Align(1);
         Ps_TextRaw(256.0f, Ps_TextTop(64.0f, .46f), line, .46f, 155.0f, 2);
     }
@@ -5862,6 +5918,11 @@ static char *Tb_BracketHelp(void) {
     if (m < 0 || sTbLv.tourA[m] < 0 || sTbLv.tourB[m] < 0) {
         return "Waiting for the next match...";
     }
+    if (sTb->brAward) {
+        if (sTb->brAward == 1) return "Choose who gets one win. This may decide the series.";
+        Tb_Subst(line, 224, "Confirm one win for %s?", sTbLv.tourName[sTb->brCur ? sTbLv.tourB[m] : sTbLv.tourA[m]], NULL, 0);
+        return line;
+    }
     if (sTbLv.tourChoose >= 0 && sTbLv.tourOn < 0) { /* the two games disagreed twice: the owner's choice */
         Tb_Subst(line, 224, "%s vs %s", sTbLv.tourName[sTbLv.tourA[m]], sTbLv.tourName[sTbLv.tourB[m]], 0);
         Ps_Cat(line, ": ", 224);
@@ -5880,7 +5941,7 @@ static char *Tb_BracketHelp(void) {
         Ps_Cat(line, wait, 224);
     } else if (sTbLv.tourOn < 0) {
         Ps_Cat(line, " ", 224);
-        Ps_Cat(line, Tb_Fmt(sTbLv.owner ? "Start it when both are here!" : "The owner starts it."), 224);
+        Ps_Cat(line, Tb_Fmt(sTbLv.tourScore ? "Both players must confirm to fight again." : sTbLv.owner ? "Start it when both are here!" : "The owner starts it."), 224);
     }
     return line;
 }
@@ -6487,7 +6548,7 @@ static void Tb_DrawDiosTube(void) {
 
 static void Tb_Draw(void) {
     Tb_PageIn(1);
-    if(sTagHomeEntry&&sTb->mode!=TB_TAG&&sTb->mode!=TB_TAG_OPTIONS&&sTb->mode!=TB_TAG_HEALTH&&sTb->mode!=TB_TAG_RECOVERY&&sTb->mode!=TB_TAG_FUSION&&sTb->mode!=TB_TAG_BATTLE_RULES&&sTb->mode!=TB_TAG_SHARED){
+    if(sTagHomeEntry&&!Tb_ChoicePage()&&sTb->mode!=TB_TAG&&sTb->mode!=TB_TAG_OPTIONS&&sTb->mode!=TB_TAG_HEALTH&&sTb->mode!=TB_TAG_RECOVERY&&sTb->mode!=TB_TAG_FUSION&&sTb->mode!=TB_TAG_BATTLE_RULES&&sTb->mode!=TB_TAG_SHARED){
         u32 shade=Ps_Rgba(9,15,24,0x58);
         Ps_Rect(Ps_Left(),66,512-Ps_Left(),326,shade,shade);
     }
@@ -6623,7 +6684,7 @@ static void Tb_DrawText(void) {
     if(sTb->mode==TB_TAG_ROOM&&sTb->tagQuick&&Port_TagPhase()<2)heading="Quick Match";
 
     /* its capitals centred on the crest beside it (y 32); up to the player card */
-    if(sTagHomeEntry){
+    if(sTagHomeEntry && !Tb_ChoicePage()){
         f32 x=Ps_Left();
         if(sTb->mode==TB_TAG)heading=Tb_TagOffline()?"Local Battle":"Online Battles";
         else if(sTb->mode==TB_TAG_OPTIONS)heading="Options";

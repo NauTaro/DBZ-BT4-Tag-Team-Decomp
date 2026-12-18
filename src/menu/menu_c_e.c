@@ -12,6 +12,7 @@ extern s32 Port_NetSession(void);
 extern s32 ChrGrid_Random(const void *, s32, s32, s32 (*)(s32, s32), s32 *);
 #include "plat_songs.h"   /* the manifest of added songs (the music select) */
 #include "bt4_goku_costumes.h"
+#include "bt4_damage.h"
 #include <stdio.h>
 #include <stdlib.h>
 /* include/battle/view_a.h holds these, but pulling it in clashes with menu_d.h (MsgWin_Init); the values are
@@ -51,8 +52,9 @@ extern void Port_MenuMovie(int index);
  */
 
 CharSel *gCharSel = NULL;
+static int outfitDamage[2];
 
-extern void Bt4Costume_AttachCaption(MFlash *flash, MFlashRef *ref, s32 chara, s32 number, s32 total, const u16 *name, void *storage);
+extern void Bt4Costume_AttachCaption(MFlash *flash, MFlashRef *ref, s32 chara, s32 number, s32 total, const u16 *name, void *storage, s32 player, s32 damage);
 extern void TextBox_Init(MTextBox *box, void *text, u32 preset);
 extern void TextBox_SetUnk80(MTextBox *box, s32 value);
 extern void TextBox_AttachLine(MFlash *flash, MFlashRef *ref, s32 x, s32 y, s32 line, MTextBox *box);
@@ -97,6 +99,21 @@ extern void ItemHelp_Init(void *data);
 extern void ItemHelp_Term(void);
 extern void ItemHelp_Draw(s32 arg);
 
+#ifdef PORT
+/* Room for the duel viewer's ordering table in the original menu heap.
+   Heap_Free also owns big blocks. Keep the fallback for 32-bit hosts. */
+static void *Arena_MenuBuffer(s32 size,s32 alignment,s32 dir,s32 heap){
+    extern unsigned Port_GameBigAlloc(int);
+    extern int Port_Setting(const char *,int);
+    if(Port_Setting("arena_select",0) || ((gProgress->mode==39 || CSPROG->players!=1) && !Port_NetSession())){
+        unsigned mem=Port_GameBigAlloc(size);
+        if(mem)return (void *)mem;
+    }
+    return Heap_Alloc(size,alignment,dir,heap);
+}
+#else
+#define Arena_MenuBuffer Heap_Alloc
+#endif
 /* The six chips of the stage reel show the cursor's row of the stage grid. */
 #ifdef PORT
 #include "menu/port_mods.h"
@@ -532,6 +549,12 @@ void CharSel_UpdateStageLoad(void) {
 /* The stage under the cursor changed: start the cross fade, or abort a load in progress, and ask for the new picture. */
 void CharSel_RequestStage(void) {
 #ifdef PORT
+    /* The modern preview owns the file queue. Never cancel a 3D read
+       to decode a hidden thumbnail during rapid vertical navigation. */
+    extern int gArenaViewer;
+    if(gArenaViewer)return;
+#endif
+#ifdef PORT
     if(getenv("BT4_RENDER_TEST")&&getenv("BT4_MAP_BROWSE_TEST"))fprintf(stderr,"map browse request: stage=%d row=%d col=%d\n",gCharSel->stage->stage,gCharSel->stage->row,gCharSel->stage->col);
 #endif
     if (gCharSel->flags & CHARSEL_STAGE_READY) {
@@ -564,7 +587,7 @@ void CharSel_ClipGoto(s32 flash, s32 side, s32 kind, char *label) {
         sprintf(name, "mc_custom_plate_%d", gCharSel->side[side]->customPlate + 1);
         break;
     case CHARSEL_CLIP_COLOR_PLATE:
-        sprintf(name, "mc_color_plate_%d", gCharSel->side[side]->colorPlate + 1);
+        sprintf(name, "mc_color_plate_%d", gCharSel->side[side]->colorPlate<0 ? 1 : gCharSel->side[side]->colorPlate + 1);
         break;
     case CHARSEL_CLIP_CUSTOM_CHIP:
         sprintf(name, "mc_chara_chip_%03d", gCharSel->side[side]->customCol);
@@ -621,6 +644,7 @@ void CharSel_Init(s32 section) {
         return;
     }
 #endif
+    memset(outfitDamage,0,sizeof outfitDamage);
     gCharSel = Heap_Alloc(sizeof(CharSel), 0x20, 0, 2);
 #ifdef PORT
     if (gCharSel == NULL) {
@@ -977,13 +1001,13 @@ void CharSel_Init(s32 section) {
         }
     }
 
-    gCharSel->faceFile[0] = Heap_Alloc(0x16800, 0x40, 0, 2);
-    gCharSel->faceFile[1] = Heap_Alloc(0x16800, 0x40, 0, 2);
-    gCharSel->faceRes[0] = Heap_Alloc(0x20800, 0x20, 0, 2);
-    gCharSel->faceRes[1] = Heap_Alloc(0x20800, 0x20, 0, 2);
-    gCharSel->stageFile = Heap_Alloc(0x3B800, 0x40, 0, 2);
-    gCharSel->stageRes[0] = Heap_Alloc(0x43000, 0x20, 0, 2);
-    gCharSel->stageRes[1] = Heap_Alloc(0x43000, 0x20, 0, 2);
+    gCharSel->faceFile[0] = Arena_MenuBuffer(0x16800, 0x40, 0, 2);
+    gCharSel->faceFile[1] = Arena_MenuBuffer(0x16800, 0x40, 0, 2);
+    gCharSel->faceRes[0] = Arena_MenuBuffer(0x20800, 0x20, 0, 2);
+    gCharSel->faceRes[1] = Arena_MenuBuffer(0x20800, 0x20, 0, 2);
+    gCharSel->stageFile = Arena_MenuBuffer(0x3B800, 0x40, 0, 2);
+    gCharSel->stageRes[0] = Arena_MenuBuffer(0x43000, 0x20, 0, 2);
+    gCharSel->stageRes[1] = Arena_MenuBuffer(0x43000, 0x20, 0, 2);
 
     gCharSel->side[0] = &gCharSel->sideData[0];
     gCharSel->side[1] = &gCharSel->sideData[1];
@@ -1136,6 +1160,9 @@ void CharSel_Term(void) {
 
 /* Draws the screen: the stage picture cross fade, then the labels, texture rectangles and visibility of every
    clip of the five movies are set from the state, the movies are drawn, then the windows and the side panels. */
+#ifdef PORT
+#include "arena_select.inc"
+#endif
 void CharSel_Draw(void) {
     MFlashRef ref;
     MFlashUv uv;
@@ -1145,6 +1172,7 @@ void CharSel_Draw(void) {
     MFlash *f;
 
 #ifdef PORT
+    Arena_Tick();
     gUiNameIdx = -1; /* set again below only for a stage added from outside the disc */
     gUiSongIdx = -1; /* and only for a song added from outside the disc (set in the music-name block) */
 #endif
@@ -1177,7 +1205,7 @@ void CharSel_Draw(void) {
             Port_MenuPage(3); /* widescreen menus: this screen's page (port/src/gs_marker.c), the stage pictures filling the width */
         }
         Port_MenuFill(1);
-        Sprite_DrawPicture(gCharSel->bg[i], 0, 0, gCharSel->bgAlpha[i]);
+        if(!arenaShow || gArenaStage<0 || !arenaReady) Sprite_DrawPicture(gCharSel->bg[i], 0, 0, gCharSel->bgAlpha[i]);
         Port_MenuFill(0);
 #else
         Sprite_DrawPicture(gCharSel->bg[i], 0, 0, gCharSel->bgAlpha[i]);
@@ -1479,11 +1507,13 @@ void CharSel_Draw(void) {
             *(void **)((u8 *)&gCharSel->costumeBox[i] + 4) =
                 (u8 *)gCharSel->costumeText + ((u32 *)gCharSel->costumeText)[1 + labelChara];
             Flash_FindLabel(f, NULL, "mc_color_name_text", &ref);
-            if(gCharSel->side[i]->colorPlate>=0 && gCharSel->side[i]->colorPlate<gCharSel->colorCount[i]) {
+            if(gCharSel->side[i]->colorPlate==-2 && Bt4_DamageSlot(gCharSel->side[i]->chara)==-2){
+                Bt4Costume_AttachCaption(f, &ref, gCharSel->side[i]->chara, -1, gCharSel->colorCount[i]+1, NULL, &gCharSel->costumeBox[i],i,outfitDamage[i]);
+            }else if(gCharSel->side[i]->colorPlate>=0 && gCharSel->side[i]->colorPlate<gCharSel->colorCount[i]) {
                 u32 *row = *(u32 **)((u8 *)&gCharSel->costumeBox[i] + 4);
-                const u16 *label = Bt4Costume_IsGohanSaiyaman(gCharSel->side[i]->chara, gCharSel->side[i]->colorPlate) ? NULL :
+                const u16 *label = (Bt4_DamageBase(gCharSel->side[i]->chara, gCharSel->side[i]->colorPlate)>=0 || Bt4Costume_Grant(gCharSel->side[i]->chara, gCharSel->side[i]->colorPlate)) ? NULL :
                     (const u16 *)((u8 *)row + (row[1 + gCharSel->side[i]->colorPlate] & ~3u));
-                Bt4Costume_AttachCaption(f, &ref, gCharSel->side[i]->chara, gCharSel->side[i]->colorPlate + 1, gCharSel->colorCount[i], label, &gCharSel->costumeBox[i]);
+                Bt4Costume_AttachCaption(f, &ref, gCharSel->side[i]->chara, gCharSel->side[i]->colorPlate + 1, gCharSel->colorCount[i], label, &gCharSel->costumeBox[i],i,outfitDamage[i]);
             } else {
                 /* Native TextBox_AttachLine also clears its callback for line -1. */
                 TextBox_AttachLine(f, &ref, 0, 0, -1, &gCharSel->costumeBox[i]);
@@ -1559,17 +1589,28 @@ void CharSel_Draw(void) {
     Flash_PortPortraits(gCharSel->tex[23],gCharSel->tex[22]);
 #endif
     for (i = 0; i < CHARSEL_FLASH_NUM; i++) {
+        if(arenaShow)break;
         Port_MenuMovie(i); /* widescreen menus: which of the screen's movies (port/src/gs_marker.c) */
+#ifdef PORT
+        if(i>=3 && i<5 && gCharSel->side[i-3] && gCharSel->side[i-3]->state==CHARSEL_ST_COLOR){
+            extern void Flash_DrawOutfitPlate(MFlash *);
+            Flash_DrawOutfitPlate(&gCharSel->flash[i]);
+        }else
+#endif
         Flash_Draw(&gCharSel->flash[i]);
     }
     Port_MenuMovie(0);
     Flash_PortPortraits(NULL,NULL);
+    if(arenaShow){Port_MenuPage(0);Arena_Model();}
 #else
     for (i = 0; i < CHARSEL_FLASH_NUM; i++) {
         Flash_Draw(&gCharSel->flash[i]);
     }
 #endif
     Font_FlushAll();
+#ifdef PORT
+    if(arenaShow)return;
+#endif
     IconWin_Draw();
     ItemPanel_Draw(0);
     ItemPanel_Draw(1);
@@ -1722,6 +1763,37 @@ void CharSel_Input(s32 *running) {
                 }
             }
         }
+    }
+    if(getenv("BT4_RENDER_TEST") && getenv("BT4_ARENA_DEMO") && gProgress->mode==45 &&
+       (gCharSel->flash[0].flags&MFLASH_PAD) && (gCharSel->flags&CHARSEL_STARTED)){
+        extern int Arena_Demo(void);
+        int t=Arena_Demo();
+        static int last=-1,side=-1,sideStart;
+        if(side!=gCharSel->turn){side=gCharSel->turn;sideStart=t;}
+        int k=side?t-sideStart:t-254;
+        if(t!=last && t>0){
+            last=t;
+            if(t%15==0)fprintf(stderr,"demo %d side=%d k=%d state=%d char=%d map=%d\n",t,side,k,gCharSel->side[side]->state,gCharSel->side[side]->chara,gCharSel->stage->stage);
+            if(gCharSel->flags&CHARSEL_STAGE_PHASE){
+                if(t%48==0)gPad[0].gamePressed=PADG_CROSS;
+            }else if(k==60 || k==111 || (side && k==158))gPad[0].gameRepeat=PADG_RIGHT;
+            else if(k>=220 && (k-220)%44==0)gPad[0].gamePressed=PADG_CROSS;
+        }
+    }
+    /* Offline render regression. Exercise the regular selector using only its controller buttons. */
+    if (getenv("BT4_RENDER_TEST") && getenv("BT4_ARENA_3D_TEST") && arenaOpen &&
+        (gCharSel->flash[0].flags & MFLASH_PAD) && (gCharSel->flags & CHARSEL_STARTED)) {
+        static int tick;
+        ++tick;
+        switch (tick) {
+        case 75: case 210: case 250: gPad[0].gamePressed = PADG_CROSS; break;
+        case 110: case 290: case 435: case 510: gPad[0].gameRepeat = PADG_RIGHT; break;
+        case 361: case 382: case 403: gPad[0].gamePressed = PADG_TRIANGLE; break;
+        }
+        if(tick%10==0)fprintf(stderr,"Arena 3D tick=%d state=%d id=%d color=%d viewer=%d map=%d match=%d\n",
+            tick,gCharSel->side[0]->state,gCharSel->side[0]->chara,gCharSel->side[0]->colorPlate,
+            Mm_ViewKey(),arenaPic?arenaMap:-1,gCharSel->stage->stage);
+        if(tick==610)exit(0);
     }
     if (getenv("BT4_RENDER_TEST") && getenv("BT4_FIGHTER_SELECTION_TEST") &&
         (gCharSel->flash[0].flags & MFLASH_PAD) && (gCharSel->flags & CHARSEL_STARTED)) {
@@ -2157,7 +2229,7 @@ void CharSel_Input(s32 *running) {
                     Flash_GotoLabel(CS_PLATE, "fl_custom_in", 1);
                     CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CHIP, "fl_ok");
                     gCharSel->customRows[CS_N] = 4;
-                    gCharSel->colorCount[CS_N] = ChrTbl_WrapCostume(CS_SIDE->chara, &CS_SIDE->colorPlate);
+                    gCharSel->colorCount[CS_N] = ChrTbl_WrapCostumeForSide(CS_N, CS_SIDE->chara, &CS_SIDE->colorPlate);
                     CharSel_ClipGoto(CS_N + 3, CS_N, CHARSEL_CLIP_CUSTOM_PLATE, "fl_on_start");
                     CS_SIDE->state = CHARSEL_ST_ITEMSET;
                     Snd_PlaySe(1, 1);
@@ -2222,7 +2294,7 @@ void CharSel_Input(s32 *running) {
                     gCharSel->customRows[CS_N] = 4;
                 }
                 CharSel_ClipGoto(CS_N + 3, CS_N, CHARSEL_CLIP_CUSTOM_PLATE, "fl_on_start");
-                gCharSel->colorCount[CS_N] = ChrTbl_WrapCostume(CS_SIDE->chara, &CS_SIDE->colorPlate);
+                gCharSel->colorCount[CS_N] = ChrTbl_WrapCostumeForSide(CS_N, CS_SIDE->chara, &CS_SIDE->colorPlate);
                 CS_SIDE->state = CHARSEL_ST_ITEMSET;
                 Snd_PlaySe(1, 1);
             } else if (gPad[i].gamePressed & 0x400) {
@@ -2248,8 +2320,14 @@ void CharSel_Input(s32 *running) {
             }
             break;
 
-        case CHARSEL_ST_ITEMSET:
-            if (gPad[i].gameRepeat & 8) {
+        #ifdef PORT
+extern int Port_NetSession(void);
+#define R6_SETS (Port_NetSession() || Port_Setting("arena_select",0))
+#else
+#define R6_SETS 0
+#endif
+            case CHARSEL_ST_ITEMSET:
+            if (gPad[i].gameRepeat & (R6_SETS ? 9 : 8)) {
                 CharSel_ClipGoto(CS_N + 3, CS_N, CHARSEL_CLIP_CUSTOM_PLATE, "fl_off_start");
                 CS_SIDE->customPlate--;
                 if (CS_SIDE->customPlate < 0) {
@@ -2257,7 +2335,7 @@ void CharSel_Input(s32 *running) {
                 }
                 CharSel_ClipGoto(CS_N + 3, CS_N, CHARSEL_CLIP_CUSTOM_PLATE, "fl_on_start");
                 Snd_PlaySe(1, 0);
-            } else if (gPad[i].gameRepeat & 4) {
+            } else if (gPad[i].gameRepeat & (R6_SETS ? 6 : 4)) {
                 CharSel_ClipGoto(CS_N + 3, CS_N, CHARSEL_CLIP_CUSTOM_PLATE, "fl_off_start");
                 CS_SIDE->customPlate++;
                 if (!(CS_SIDE->customPlate < gCharSel->customRows[CS_N])) {
@@ -2268,7 +2346,7 @@ void CharSel_Input(s32 *running) {
             } else {
                     u32 pressed = gPad[i].gamePressed;
 
-                    if (CS_N == 0 ? (pressed & 2) : (pressed & 1)) {
+                    if (R6_SETS ? (pressed & 0x800) : CS_N == 0 ? (pressed & 2) : (pressed & 1)) {
                     /* towards the middle of the screen: look at the item set */
                     if (CS_SIDE->customPlate <= 0) {
                         continue;
@@ -2340,12 +2418,22 @@ void CharSel_Input(s32 *running) {
             break;
 
         case CHARSEL_ST_COLOR:
+#ifdef PORT
+            if((gPad[i].gamePressed & 0x800) && (unsigned)CS_N<2 ){
+                outfitDamage[CS_N]^=1; Snd_PlaySe(1,0);break;
+            }
+#endif
             if (gPad[i].gameRepeat & 1) {
                 CharSel_ClipGoto(CS_N + 3, CS_N, CHARSEL_CLIP_COLOR_PLATE, "fl_off_start");
-                CS_SIDE->colorPlate--;
+                
+#ifdef PORT
+                    CS_SIDE->colorPlate=Bt4_Cycle(sZwSel[CS_N]<0?CS_SIDE->chara:-1,CS_SIDE->colorPlate,gCharSel->colorCount[CS_N],-1);
+#else
+                    CS_SIDE->colorPlate--;
                 if (CS_SIDE->colorPlate < 0) {
                     CS_SIDE->colorPlate = gCharSel->colorCount[CS_N] - 1;
                 }
+#endif
                 CharSel_ClipGoto(CS_N + 3, CS_N, CHARSEL_CLIP_COLOR_PLATE, "fl_on_start");
 #ifdef PORT
                 if (sZwSel[CS_N] >= 0) { /* (a custom character's costume: its portrait) */
@@ -2356,10 +2444,15 @@ void CharSel_Input(s32 *running) {
                 Snd_PlaySe(1, 0);
             } else if (gPad[i].gameRepeat & 2) {
                 CharSel_ClipGoto(CS_N + 3, CS_N, CHARSEL_CLIP_COLOR_PLATE, "fl_off_start");
-                CS_SIDE->colorPlate++;
+                
+#ifdef PORT
+                    CS_SIDE->colorPlate=Bt4_Cycle(sZwSel[CS_N]<0?CS_SIDE->chara:-1,CS_SIDE->colorPlate,gCharSel->colorCount[CS_N],1);
+#else
+                    CS_SIDE->colorPlate++;
                 if (!(CS_SIDE->colorPlate < gCharSel->colorCount[CS_N])) {
                     CS_SIDE->colorPlate = 0;
                 }
+#endif
                 CharSel_ClipGoto(CS_N + 3, CS_N, CHARSEL_CLIP_COLOR_PLATE, "fl_on_start");
 #ifdef PORT
                 if (sZwSel[CS_N] >= 0) {
@@ -2618,7 +2711,7 @@ void CharSel_Input(s32 *running) {
                         CS_SIDE->customPlate = 0;
                     }
                     CharSel_ClipGoto(CS_N + 3, CS_N, CHARSEL_CLIP_CUSTOM_PLATE, "fl_on_start");
-                    gCharSel->colorCount[CS_N] = ChrTbl_WrapCostume(CS_SIDE->chara, &CS_SIDE->colorPlate);
+                    gCharSel->colorCount[CS_N] = ChrTbl_WrapCostumeForSide(CS_N, CS_SIDE->chara, &CS_SIDE->colorPlate);
                     CS_SIDE->state = CHARSEL_ST_ITEMSET;
                     Snd_PlaySe(1, 1);
                 }
@@ -2740,11 +2833,19 @@ s32 CharSel_Run(s32 section) {
     if (getenv("BT4_RENDER_TEST") && gProgress->mode == 0x2D)
         fprintf(stderr, "Character selector: Practice ready.\n");
 #endif
+#ifdef PORT
+    Arena_Start();
+#endif
     ColorFade_StartIn(0, 0, 0, 0x14);
     while (1) {
         Gfx_BeginFrame();
-        CharSel_UpdateFaceLoad();
-        CharSel_UpdateStageLoad();
+#ifdef PORT
+        if(!arenaBusy)
+#endif
+        {
+            CharSel_UpdateFaceLoad();
+            CharSel_UpdateStageLoad();
+        }
         Pad_Update();
         Snd_Update();
         ColorFade_Update();
@@ -2774,6 +2875,10 @@ s32 CharSel_Run(s32 section) {
             continue;
         }
         if (ColorFade_IsOutDone()) {
+#ifdef PORT
+            /* Local portrait reads must not extend the network timeline. */
+            { extern int Port_NetActive(void); if (Port_NetActive()) break; }
+#endif
             if (gCharSel->faceState == CHARSEL_LOAD_IDLE || gCharSel->stageState == CHARSEL_LOAD_IDLE) {
                 break;
             }
@@ -2791,6 +2896,12 @@ s32 CharSel_Run(s32 section) {
             CharSel_Input(&result);
         }
     }
+#ifdef PORT
+    /* Tear down the viewer before random stage selection and Battle_ClearWork.
+     * Native face/stage reads can still be queued when the fade completes. */
+    Arena_Stop();
+    File_CancelRequests();
+#endif
     if (result != 0) {
         s32 flag[2] = { 1, 1 };
         s32 mode;
@@ -2876,7 +2987,7 @@ s32 CharSel_Run(s32 section) {
             break;
         }
         for (i = 0; i < 2; i++) {
-            BattleSetup_SetMember(i, 0, gCharSel->side[i]->picked, gCharSel->side[i]->colorPlate, 0, cpuLevel, 100.0f,
+            BattleSetup_SetMember(i, 0, gCharSel->side[i]->picked, gCharSel->side[i]->colorPlate, outfitDamage[i], cpuLevel, 100.0f,
                                   gCharSel->side[i]->items.id);
         }
         BattleSetup_Finish();

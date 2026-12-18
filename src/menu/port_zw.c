@@ -1928,7 +1928,15 @@ static void Wk_CloudTick(void) {
             Wk_Open();
             Zw_Note("Published to the online Workshop.");
         } else {
-            Zw_Note("Workshop publication failed. Try again after signing in.");
+            Zw_Note(state==ZW_PUB_AUTH ? "Sign in to the Workshop again." :
+                    state==ZW_PUB_LIMIT ? "Workshop or creator storage limit reached." :
+                    state==ZW_PUB_CONFLICT ? "Duplicate or changed creation. Refresh the catalog." :
+                    state==ZW_PUB_SIZE ? "Package too large." :
+                    state==ZW_PUB_INVALID ? "Check the fighter, package and cover." :
+                    state==ZW_PUB_DENIED ? "Publishing permission denied." :
+                    state==ZW_PUB_NETWORK ? "Workshop connection failed." :
+                    state==ZW_PUB_BUSY ? "Workshop busy. Try later." :
+                    "Could not confirm publication. Check the catalog.");
         }
     }
     if (kind == ZW_CLOUD_REMOVE) {

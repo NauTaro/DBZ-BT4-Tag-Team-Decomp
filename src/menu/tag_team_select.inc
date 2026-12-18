@@ -271,6 +271,7 @@ s32 TeamSel_TagRun(s32 section){
     memset(gTsProgress->team,0,sizeof(gTsProgress->team));
     for(i=0;i<5;++i){gTsProgress->team[0].member[i].chara=-1;gTsProgress->team[1].member[i].chara=-1;}
     gTsProgress->players=TEAMSEL_PLAYERS_TWO;gTsProgress->battleType=1;TeamSel_Init(section);
+    if(gTeamSel)ModernTeamStart(gTeamSel->stageCount,gTeamSel->stageIds);
     sTagDraftSeat=-1;sTagChoiceHistoryCount=0;
     sTagPage[0]=sTagPage[1]=-1;sTagSelectActive=1;sTagFacesHidden=sTagTransition=sTagTurnSeconds=0;TagSelectTest_Reset();
     sTagPublishedStage=sTagPublishedBgm=sTagAppliedStage=sTagAppliedBgm=-1;
@@ -294,7 +295,7 @@ s32 TeamSel_TagRun(s32 section){
     while(!exit || !ColorFade_IsOutDone() || (keepRoom && Port_TagNetwork() && Port_TagDraftPending() && !Port_TagError()[0])){
         s32 ownTurn=0,before=0,beforeState=0,draft=-1,canInput;
         s32 simultaneous=Port_TagRulesV2();
-        Gfx_BeginFrame();TeamSel_UpdateFaceLoad();TeamSel_UpdateStageLoad();
+        Gfx_BeginFrame();if(!ModernTeamBusy()){TeamSel_UpdateFaceLoad();TeamSel_UpdateStageLoad();}
         Pad_Update();Snd_Update();ColorFade_Update();Port_TagPoll();
         if(!exit && Port_TagPhase()!=2){if(Port_TagNetwork()&&Port_TagPhase()==3)startLocal=1;keepRoom=Port_TagPhase()==1;exit=1;ColorFade_StartOut(0,0,0,0x14);}
         if(!exit){
@@ -424,6 +425,7 @@ s32 TeamSel_TagRun(s32 section){
         }
         ColorFade_Draw();Gfx_EndFrame(1);Dma_Flush();File_Stub264D90();
     }
+    ModernTeamEnd();
     while(gTeamSel->faceState!=TEAMSEL_LOAD_IDLE || gTeamSel->stageState!=TEAMSEL_LOAD_IDLE){TeamSel_UpdateFaceLoad();TeamSel_UpdateStageLoad();}
     TeamSel_Term();Dma_ResetBuffers();sTagSelectActive=sTagFacesHidden=0;
     if(startLocal){extern void TagBattle_SetArena(s32,s32);TagBattle_SetArena(chosenStage,chosenBgm);startLocal=TagBattle_ConfigureLocal();}
