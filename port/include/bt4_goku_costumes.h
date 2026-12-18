@@ -30,8 +30,24 @@ static inline int Bt4_GokuOutfitLabelChara(int chara) {
 #define BT4_GOHAN_SAIYAMAN_PART_INDEX 150000
 #define BT4_GOHAN_SAIYAMAN_FILE_COUNT 10
 #define BT4_GOHAN_GREAT_SAIYAMAN 20
+#define BT4_VIDEL 165
+#define BT4_VIDEL_EXCLUSIVE_SLOT 4
+#define BT4_VIDEL_EXCLUSIVE_PART_INDEX 150010
+#define BT4_EXCLUSIVE_MODEL_COUNT 12
+#define BT4_EXCLUSIVE_MODEL_PATH "tbo/exclusive-costumes/"
+#define BT4_COSTUME_GRANT_GOHAN 1u
+#define BT4_COSTUME_GRANT_VIDEL 2u
 
 int Port_GohanSaiyamanReady(void);
+#ifdef __cplusplus
+extern "C" {
+#endif
+int Port_ExclusiveCostumeAssetsReady(void);
+int Port_NetExclusiveCostumes(void);
+unsigned Port_ExclusiveCostumeGrants(int side);
+#ifdef __cplusplus
+}
+#endif
 
 static inline int Bt4Costume_GohanFormAt(int slot) {
     static const int forms[] = {17, 18, 19, 21, 205};
@@ -48,6 +64,18 @@ static inline int Bt4Costume_GohanFormIndex(int chara) {
 
 static inline int Bt4Costume_IsGohanSaiyaman(int chara, int costume) {
     return costume == BT4_GOHAN_SAIYAMAN_SLOT && Bt4Costume_GohanFormIndex(chara) >= 0;
+}
+
+static inline unsigned Bt4Costume_Grant(int chara, int costume) {
+    if (Bt4Costume_IsGohanSaiyaman(chara,costume)) return BT4_COSTUME_GRANT_GOHAN;
+    if (chara == BT4_VIDEL && costume == BT4_VIDEL_EXCLUSIVE_SLOT) return BT4_COSTUME_GRANT_VIDEL;
+    return 0;
+}
+
+static inline int Bt4Costume_Allowed(int side, int chara, int costume) {
+    const unsigned grant = Bt4Costume_Grant(chara,costume);
+    return !grant || (Port_NetExclusiveCostumes() && (Port_ExclusiveCostumeGrants(side) & grant)) ||
+           (grant == BT4_COSTUME_GRANT_GOHAN && Port_GohanSaiyamanReady());
 }
 
 #endif

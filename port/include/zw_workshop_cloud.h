@@ -34,7 +34,9 @@ int ZwCloud_Remove(const char *id, int revision);
 int ZwCloud_Report(const char *id);
 int ZwCloud_Favorite(const char *id, int liked);
 int ZwCloud_RecordInstall(const char *id, int revision);
-/* Poll returns 0 while idle or pending, 1 on success, and -1 on failure. */
+/* Poll returns 0 while idle or pending, 1 on success, and a negative value on failure. */
+enum { ZW_PUB_AUTH=-2, ZW_PUB_LIMIT=-3, ZW_PUB_CONFLICT=-4, ZW_PUB_SIZE=-5,
+       ZW_PUB_INVALID=-6, ZW_PUB_DENIED=-7, ZW_PUB_NETWORK=-8, ZW_PUB_BUSY=-9 };
 int ZwCloud_Poll(int *job);
 int ZwCloud_Busy(void);
 int ZwCloud_NewId(char out[16]);
