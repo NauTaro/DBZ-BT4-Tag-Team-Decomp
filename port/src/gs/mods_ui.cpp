@@ -489,11 +489,13 @@ extern "C" int Port_GameProfileLanguage(void);
 void ModsUi_Tab(void) {
     char saved[16];Port_SettingText("f1_language","",saved,sizeof(saved));
     int lang=!strcmp(saved,"es")?0:!strcmp(saved,"en")?1:!strcmp(saved,"pt")?2:Port_GameProfileLanguage();
+    if(ImGui::CollapsingHeader("Modern Renders###modern_renders",ImGuiTreeNodeFlags_DefaultOpen)){
     bool modern=Port_Setting("modern_renders",0)!=0;
-    if(ImGui::Checkbox("Modern Renders",&modern)){
+    if(ImGui::Checkbox(lang==1?"Enabled##renders":lang==2?"Ativado##renders":"Activado##renders",&modern)){
         Port_SettingSave("modern_renders",modern);Port_SettingsWrite();
     }
     ImGui::TextWrapped("%s",lang==1?"New fighter art and icons. Restart to apply.":lang==2?"Novas artes e ícones. Reinicie para aplicar.":"Nuevos retratos e iconos. Reiniciá para aplicar.");
+    }
     ImGui::Separator();
     ImGui::TextWrapped(M("Manage Lua presentation mods from %s. Each mod has its own folder and settings."), Mods_Folder());
     if (ImGui::Button(M("Reload the scripts"))) {

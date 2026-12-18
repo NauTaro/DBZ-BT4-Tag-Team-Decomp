@@ -342,7 +342,6 @@ extern const char *Port_TagPlayerName(int seat), *Port_TagCode(void), *Port_TagE
 #define TB_TAG_HEALTH 16
 #define TB_TAG_RECOVERY 17
 #define TB_TAG_FUSION 18
-#define TB_TAG_BATTLE_RULES 19
 #define TB_TAG_SHARED 20
 #define TB_TRAINING 21
 #define TB_TUTORIAL 22
@@ -614,7 +613,9 @@ static void Tb_Say(const char *line) {
     sTb->say = line[0] != 0 ? 600 : 0;
 }
 
+static s32 sBanPage,sBanAction;
 static void Tb_SetMode(s32 mode) {
+    if(mode==TB_BANNED && sTb->mode!=mode)sBanPage=sBanAction=0;
     sTb->typing = mode == TB_JOIN || mode == TB_NAME || mode == TB_ADDR; /* the keyboard types on a keypad (elsewhere I is triangle ...) */
     Port_TextMode(sTb->typing);
     if (sTb->mode != mode) { /* (the page that is up again, as when the rival comes on the search: it does not come in anew) */
@@ -1220,9 +1221,6 @@ extern int Port_TagStartOffline(int,int,int,int,int,int,int);
 extern int Port_TagOption(const char*,int),Port_TagSharedOption(const char*,int),Port_TagSharedSave(const char*,int);
 extern int Port_TagSharedHealth(int,int,s32*,int),Port_TagSharedHealthAll(s32 values[2][5][5]),Port_TagSharedReady(void);
 extern void Port_TagChoiceItems(int,int,const u16*);
-extern unsigned Port_TagBattleRules(void);
-extern int Port_TagRoomDelay(void);
-extern int Port_TagSetBattleRules(unsigned rules);
 extern void Port_TagOpenWithRules(int,int,int,const char *,unsigned long long,unsigned);
 extern s16 gBattleTimeLimitTbl[8];
 extern s32 Port_SpecialMoveCameras(s32);
@@ -1231,10 +1229,10 @@ extern int PortSpectator_Mode(void),PortSpectator_Speed(void),PortSpectator_Zoom
 extern void PortSpectator_SetMode(int),PortSpectator_SetSpeed(int),PortSpectator_SetZoom(int),
             PortSpectator_SetTarget(int),PortSpectator_ResetCamera(void);
 enum {TAG_OFF_MODE,TAG_OFF_LEFT,TAG_OFF_RIGHT,TAG_OFF_TIME,TAG_OFF_CPU,TAG_OFF_PRESETS,
-      TAG_OFF_RECOVERY,TAG_OFF_HEALTH,TAG_OFF_BATTLE_RULES,TAG_OFF_START,TAG_OFF_ROWS};
+      TAG_OFF_RECOVERY,TAG_OFF_HEALTH,TAG_OFF_START,TAG_OFF_ROWS};
 enum {TAG_OPT_CAMERA,TAG_OPT_TARGET,TAG_OPT_SPEED,TAG_OPT_ZOOM,TAG_OPT_RESET,TAG_OPT_LOCKON,TAG_OPT_JOINT,TAG_OPT_FUSION,TAG_OPT_ROWS};
 enum {TAG_NET_MODE,TAG_NET_LEFT,TAG_NET_RIGHT,TAG_NET_TIME,TAG_NET_CPU,TAG_NET_DIFFICULTY,
-      TAG_NET_CREATE,TAG_NET_JOIN,TAG_NET_QUICK,TAG_NET_BATTLE_RULES,TAG_NET_ROWS};
+      TAG_NET_CREATE,TAG_NET_JOIN,TAG_NET_QUICK,TAG_NET_SETTINGS,TAG_NET_ROWS};
 static char *sTagLocalModes[]={"Singleplayer","Two-player","Spectator Mode","Two-player co-op"};
 static char *sTagCameras[]={"Game camera","Free camera","Follow fighter","Fight overview"};
 static char *sTagOptions[]={"Camera mode","Fighter",
@@ -1248,7 +1246,8 @@ static s32 sTagOfflinePresets,sTagOfflineBeans;
 static s32 sTagConfigRoom,sTagSharedCur,sTagDetailReturn=TB_TAG;
 static s32 Tb_TagCameraFromShared(void){return sTagDetailReturn==TB_TAG_SHARED;}
 static s32 Tb_TagCameraRows(void){return Tb_TagCameraFromShared()?TAG_OPT_JOINT:TAG_OPT_ROWS;}
-static char *sTagSharedLabels[]={"Battle rules","Custom Presets","Fighter settings","Recovery settings","Joint attacks","Cooperative fusion","Camera mode"};
+enum {TAG_SHARED_PRESETS, TAG_SHARED_FIGHTERS, TAG_SHARED_RECOVERY, TAG_SHARED_JOINT, TAG_SHARED_FUSION, TAG_SHARED_CAMERA, TAG_SHARED_COUNT};
+static char *sTagSharedLabels[TAG_SHARED_COUNT]={"Custom Presets","Fighter settings","Recovery settings","Joint attacks","Cooperative fusion","Camera mode"};
 static s32 Tb_TagSharedLive(void){
     if(!sTagConfigRoom)return 1;Port_TagPoll();
     if(Port_TagPhase()!=1){sTagConfigRoom=0;Tb_SetMode(TB_TAG_ROOM);return 0;}
@@ -1339,104 +1338,15 @@ static s32 Tb_TagSetting(const char *key,s32 initial,s32 lo,s32 hi){
     return value<lo||value>hi?initial:value;
 }
 
-enum {TAG_RULE_REFEREE, TAG_RULE_STAGE, TAG_RULE_CPU_1, TAG_RULE_CPU_2, TAG_RULE_DELAY, TAG_RULE_ROLLBACK, TAG_RULE_ROWS};
-static s32 sTagBattleRuleRow, sTagBattleRuleReturn = TB_TAG;
-static s32 sTagNetworkRuleUiDone;
-static char *sTagBattleRuleLabels[TAG_RULE_ROWS] = {
-    "Referee", "Stage destruction", "Team 1 CPU transformations", "Team 2 CPU transformations", "Minimum Input Delay", "Local Rollback"
-};
-static const char *const sTagBattleRuleKeys[TAG_RULE_ROWS] = {
-    "tag_off_referee", "tag_off_destroy_stage", "tag_off_cpu_forms_1", "tag_off_cpu_forms_2"
-};
-static const char *const sTagNetworkRuleKeys[TAG_RULE_ROWS] = {
+static const char *const sTagNetworkRuleKeys[4] = {
     "tag_net_referee", "tag_net_destroy_stage", "tag_net_cpu_forms_1", "tag_net_cpu_forms_2"
 };
-static const char *const sTagReferees[] = {
-    "Ox-King", "Videl", "Supreme Kai", "Shenron", "Announcer 1", "Announcer 2", "Announcer 3"
-};
-static const s32 sTagBattleRuleDefault[TAG_RULE_ROWS] = {4, 0, 1, 1};
-static const s32 sTagBattleRuleMax[TAG_RULE_ROWS] = {6, 1, 1, 1};
-
-static s32 Tb_TagBattleRuleCount(void) {return Tb_TagOffline()?TAG_RULE_DELAY:TAG_RULE_ROWS;}
-
-static s32 Tb_TagBattleRuleValue(s32 row) {
-    if(row==TAG_RULE_ROLLBACK)return Tb_TagSetting("tag_net_rollback",0,0,4);
-    if(row==TAG_RULE_DELAY)return sTagBattleRuleReturn==TB_TAG_ROOM?Port_TagRoomDelay():Tb_TagSetting("tag_net_min_delay",0,0,12);
-    if(sTagBattleRuleReturn==TB_TAG_ROOM){
-        const unsigned rules=Port_TagBattleRules();
-        if(row==TAG_RULE_REFEREE)return (rules&7)?(rules&7)-1:4;
-        if(row==TAG_RULE_STAGE)return (rules&8)!=0;
-        return (rules&(16u<<(row-TAG_RULE_CPU_1)))==0;
-    }
-    const char *key=Tb_TagOffline()?sTagBattleRuleKeys[row]:sTagNetworkRuleKeys[row];
-    return Tb_TagSetting(key, sTagBattleRuleDefault[row], 0, sTagBattleRuleMax[row]);
-}
-
 static unsigned Tb_TagNetworkRules(void) {
     unsigned rules=Tb_TagSetting(sTagNetworkRuleKeys[0],4,0,6)+1;
     if(Tb_TagSetting(sTagNetworkRuleKeys[1],0,0,1))rules|=8;
     if(!Tb_TagSetting(sTagNetworkRuleKeys[2],1,0,1))rules|=16;
     if(!Tb_TagSetting(sTagNetworkRuleKeys[3],1,0,1))rules|=32;
     return rules;
-}
-
-static void Tb_TagBattleRulesUpdate(s32 live) {
-    const s32 room=sTagBattleRuleReturn==TB_TAG_ROOM;
-    if(room){
-        Port_TagPoll();
-        if(Port_TagPhase()!=1){Tb_SetMode(TB_TAG_ROOM);return;}
-    }
-    const s32 editable=!room||Port_TagHost();
-    if(editable||sTagBattleRuleRow==TAG_RULE_ROLLBACK){Ps_Prompt(3, "Change");Ps_Prompt(0, "Confirm");}
-    Ps_Prompt(2, "Back");
-    if (!live) return;
-    if(room&&getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_NET_RULE_UI_TEST")){
-        static s32 tick;++tick;
-        if(Port_TagHost()){
-            if(tick==10||tick==22)gPad[0].gameRepeat=PADG_DOWN;
-            if(tick==16||tick==28)gPad[0].gameRepeat=PADG_RIGHT;
-        }else if(tick%9==0)gPad[0].gameRepeat=PADG_RIGHT;
-        if(tick==40){extern void Port_TagUiCapture(int);Port_TagUiCapture(21);}
-        if(tick==65){gPad[0].gamePressed=PADG_TRIANGLE;sTagNetworkRuleUiDone=1;
-            fprintf(stderr,"tag net rules menu: host=%d rules=%u done=1\n",Port_TagHost(),Port_TagBattleRules());}
-    }
-    if (gPad[0].gamePressed & PADG_TRIANGLE) {
-        Port_SettingsWrite();
-        Tb_SetMode(sTagDetailReturn==TB_TAG_SHARED?TB_TAG_SHARED:sTagBattleRuleReturn);
-        Snd_PlaySe(1, 2);
-        return;
-    }
-    Ps_Move(&sTagBattleRuleRow, Tb_TagBattleRuleCount());
-    const s32 row = sTagBattleRuleRow;
-    if(!editable&&row!=TAG_RULE_ROLLBACK)return;
-    s32 dir = Ps_Side();
-    if (!dir && (gPad[0].gamePressed & PADG_CROSS)) dir = 1;
-    if (!dir) return;
-    if(row==TAG_RULE_ROLLBACK){
-        Port_SettingSave("tag_net_rollback",Ps_Wrap(Tb_TagBattleRuleValue(row)+dir,0,4));
-        Snd_PlaySe(1,0);
-        return;
-    }
-    if(row==TAG_RULE_DELAY){
-        if(!room){
-            Port_SettingSave("tag_net_min_delay",Ps_Wrap(Tb_TagBattleRuleValue(row)+dir,0,12));
-            Snd_PlaySe(1,0);
-        }
-        return;
-    }
-    const s32 next=Ps_Wrap(Tb_TagBattleRuleValue(row)+dir,0,sTagBattleRuleMax[row]);
-    if(room){
-        unsigned rules=Port_TagBattleRules();
-        if(row==TAG_RULE_REFEREE)rules=(rules&~7u)|(next+1);
-        else{
-            const unsigned bit=row==TAG_RULE_STAGE?8:16u<<(row-TAG_RULE_CPU_1);
-            const s32 bitOn=row==TAG_RULE_STAGE?next:!next;
-            rules=bitOn?rules|bit:rules&~bit;
-        }
-        if(!Port_TagSetBattleRules(rules)){Snd_PlaySe(1,2);return;}
-    }
-    Port_SettingSave(Tb_TagOffline()?sTagBattleRuleKeys[row]:sTagNetworkRuleKeys[row],next);
-    Snd_PlaySe(1, 0);
 }
 
 static void Tb_TagHealthSettings(s32 save) {
@@ -1634,13 +1544,6 @@ static void Tb_TagOfflineUpdate(s32 live){
         Snd_PlaySe(1, 1);
         return;
     }
-    if (sTb->tagCur == TAG_OFF_BATTLE_RULES && (pad->gamePressed & PADG_CROSS)) {
-        sTagBattleRuleRow = 0;
-        sTagBattleRuleReturn = TB_TAG;
-        Tb_SetMode(TB_TAG_BATTLE_RULES);
-        Snd_PlaySe(1, 1);
-        return;
-    }
     if(sTb->tagCur!=TAG_OFF_START&&!(pad->gamePressed&PADG_START)){
         ++sTb->tagCur;return;
     }
@@ -1732,7 +1635,7 @@ static void Tb_TagNetworkMove(void){
         if(sTb->tagPreset<2&&(row==TAG_NET_LEFT||row==TAG_NET_RIGHT))continue;
         order[count++]=row;
     }
-    order[count++]=TAG_NET_BATTLE_RULES;
+    order[count++]=TAG_NET_SETTINGS;
     order[count++]=TAG_NET_CREATE;
     order[count++]=TAG_NET_JOIN;
     for(s32 i=0;i<count;++i)if(order[i]==sTb->tagCur)cursor=i;
@@ -1922,10 +1825,10 @@ static void Tb_TagUpdate(s32 live){
     }
     if(pad->gamePressed&PADG_TRIANGLE){sTb->tagSetup=0;sTb->tagCur=1;return;}
     if(!(pad->gamePressed&PADG_CROSS))return;
-    if(sTb->tagCur==TAG_NET_BATTLE_RULES){
+    if(sTb->tagCur==TAG_NET_SETTINGS){
         sTagConfigRoom=0;sTagSharedCur=0;sTagDetailReturn=TB_TAG_SHARED;Tb_SetMode(TB_TAG_SHARED);return;
     }
-    if(sTb->tagCur<6){sTb->tagCur=sTb->tagCur==TAG_NET_DIFFICULTY?TAG_NET_BATTLE_RULES:sTb->tagCur+1;if(sTb->tagPreset<2&&sTb->tagCur==1)sTb->tagCur=3;return;}
+    if(sTb->tagCur<6){sTb->tagCur=sTb->tagCur==TAG_NET_DIFFICULTY?TAG_NET_SETTINGS:sTb->tagCur+1;if(sTb->tagPreset<2&&sTb->tagCur==1)sTb->tagCur=3;return;}
     if(sTagHomeEntry&&!Tb_NicknameCanPlay())return;
     if(sTb->tagCur==TAG_NET_QUICK){sTb->quickFromTag=1;sTb->queue=2;Tb_QuickStart();return;}
     if(sTb->tagCur==TAG_NET_JOIN){sTb->tagJoin=1;sTb->code[0]=0;sTb->codeLen=sTb->keyCol=sTb->keyRow=0;Tb_SetMode(TB_JOIN);return;}
@@ -1965,7 +1868,7 @@ static void Tb_TagRoomUpdate(s32 live){
     if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_ONLINE_MOVE_TEST")&&Port_TagHost()&&Port_TagPhase()==1&&Port_TagHumans()==2){
         static s32 moved;if(!moved){Port_TagMovePlayer(0,2);moved=1;return;}if(Port_TagSeat()!=2)return;
     }
-    if(!sTb->tagQuick&&getenv("BT4_TAG_DRAFT_TEST")&&(!getenv("BT4_TAG_ONLINE_TEST")||Port_TagHumans()>=(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_TEST_MIN_HUMANS")?atoi(getenv("BT4_TAG_TEST_MIN_HUMANS")):2))&&!getenv("BT4_TAG_VIDEO_TEST")&&!getenv("BT4_TAG_LOBBY_PREVIEW")&&!getenv("BT4_TAG_LOBBY_TEST")&&(!getenv("BT4_TAG_NET_RULE_UI_TEST")||sTagNetworkRuleUiDone)&&!sTb->tagTestSent&&Port_TagHost()&&Port_TagCanStart()){
+    if(!sTb->tagQuick&&getenv("BT4_TAG_DRAFT_TEST")&&(!getenv("BT4_TAG_ONLINE_TEST")||Port_TagHumans()>=(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_TEST_MIN_HUMANS")?atoi(getenv("BT4_TAG_TEST_MIN_HUMANS")):2))&&!getenv("BT4_TAG_VIDEO_TEST")&&!getenv("BT4_TAG_LOBBY_PREVIEW")&&!getenv("BT4_TAG_LOBBY_TEST")&&!sTb->tagTestSent&&Port_TagHost()&&Port_TagCanStart()){
         Port_TagCommand(3,0,0);sTb->tagTestSent=1;}
     s32 cpuSelected=Port_TagHost()&&!sTb->tagRoomAction&&sTb->tagMoving<0&&Port_TagCPU(sTb->tagRoomCur);
     Ps_Prompt(0,Port_TagHost()?(sTb->tagMoving>=0?"Move Here":sTb->tagRoomAction?"Confirm":cpuSelected?"Remove CPU":Port_TagPlayerName(sTb->tagRoomCur)[0]?"Move player":"Add CPU"):"Copy code");
@@ -1975,13 +1878,10 @@ static void Tb_TagRoomUpdate(s32 live){
     if(Port_TagHost()&&Port_TagCanStart())Ps_Prompt(7,"Start");
     if(!sTb->tagQuick&&Port_TagPhase()==1)Ps_Prompt(1,"Tag Team Settings");
     if(!live)return;
-    if(!sTagNetworkRuleUiDone&&Port_TagHumans()>=2&&getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_NET_RULE_UI_TEST")){
-        static s32 tick;if(++tick==12)pad->gamePressed=PADG_SQUARE;
-    }
     if(!sTb->tagQuick&&Port_TagPhase()==1&&(pad->gamePressed&PADG_SQUARE)){
         sTagConfigRoom=1;sTagSharedCur=0;sTagDetailReturn=TB_TAG_SHARED;
         sTb->tagLeft=Port_TagTeamSlots(0);sTb->tagRight=Port_TagTeamSlots(1);
-        Tb_SetMode(getenv("BT4_TAG_NET_RULE_UI_TEST")?TB_TAG_BATTLE_RULES:TB_TAG_SHARED);sTagBattleRuleReturn=TB_TAG_ROOM;Snd_PlaySe(1,1);return;
+        Tb_SetMode(TB_TAG_SHARED);Snd_PlaySe(1,1);return;
     }
     if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_LOBBY_TEST")&&Port_TagPhase()==1){
         static s32 tick;++tick;
@@ -2045,7 +1945,7 @@ static void Tb_OpenName(s32 required) {
     Tb_SetMode(TB_NAME);
 }
 
-static s32 sOnlineRule,sBanAction,sRankedPointsFilter,sRankedRegionFilter=1;
+static s32 sOnlineRule,sRankedPointsFilter,sRankedRegionFilter=1;
 static s32 sRankedTopFighter=-1;
 static s32 sRankedQueueFighter=-1;
 static s32 sRankedRoster[250], sRankedRosterCount, sRankedPick, sRankedPreviewOpen;
@@ -2064,6 +1964,7 @@ static const char *const sOnlineRules[][2]={
 #define ONLINE_RULE_COUNT ((s32)(sizeof(sOnlineRules) / sizeof(sOnlineRules[0])))
 static char *sBanActions[]={"Go to Discord","Exit Online"};
 
+#include "ban_panel.inc"
 static void Tb_OnlinePolicyUpdate(s32 live) {
     Ps_Prompt(2,"Back");
     if(!live)return;
@@ -2075,6 +1976,7 @@ static void Tb_OnlinePolicyUpdate(s32 live) {
         return;
     }
     Ps_Prompt(0,"Enter");
+    if(sBanPages>1 && Ps_Side())sBanPage=Ps_Wrap(sBanPage+Ps_Side(),0,sBanPages-1);
     Ps_Move(&sBanAction,2);
     if((gPad[0].gamePressed&PADG_CROSS)&&sBanAction==0){PortTbo_OpenCommunity();return;}
     if((gPad[0].gamePressed&(PADG_TRIANGLE|PADG_CIRCLE))||
@@ -3212,12 +3114,7 @@ static void Tb_DrawOnlinePolicyText(void){
         Tb_RankedRuleBlock(0,sOnlineRules[sOnlineRule][0],sOnlineRules[sOnlineRule][1],133);
         Tb_RankedRuleBlock(1,"Enforcement.","Reports and questions: open a ticket or contact a staff member.",245);
     }else{
-        char reason[768];
-        Port_OnlineBanReason(reason,sizeof(reason));
-        Ps_Text(28,78,reason[0]?"You have been banned for:":"You have been banned from the server.",.76f,420,2);
-        if(reason[0])Tb_RankedRuleBlock(0,"",reason,95);
-        Tb_RankedRuleBlock(1,"","If you believe this was unfair, please contact the official DBZ BT4 Decomp Discord.",217);
-        for(s32 i=0;i<2;i++)Ps_Text(36,260+27*i,sBanActions[i],.67f,420,i==sBanAction?1:0);
+        Tb_BanText();
     }
 }
 
@@ -3381,7 +3278,7 @@ static void Tb_DrawCreateText(void) {
 
 static s32 Tb_TagSetupRow(s32 i){
     if(sTagHomeEntry&&i==TAG_NET_QUICK)return 0;
-    if(i==TAG_NET_BATTLE_RULES)return (sTb->tagPreset>=2?6:4)+(sTagHomeEntry!=0);
+    if(i==TAG_NET_SETTINGS)return (sTb->tagPreset>=2?6:4)+(sTagHomeEntry!=0);
     return i-((sTb->tagPreset<2&&i>=3)?2:0)+(i>=TAG_NET_CREATE)+(sTagHomeEntry!=0);
 }
 static s32 Tb_TagCompactLocal(void) {
@@ -3438,18 +3335,6 @@ static void Tb_TagOptionText(s32 row,s32 selected,char *label,char *value){
     if(selected)Ps_TextEx(right-26,Ps_TextTop(y,.68f),value,.68f,valueWidth,dark,dark,rim);
     else Ps_Text(right-26,Ps_TextTop(y,.68f),value,.68f,valueWidth,3);
     Ps_Align(0);
-}
-
-static void Tb_DrawTagBattleRulesText(void) {
-    for (s32 row = 0; row < Tb_TagBattleRuleCount(); ++row) {
-        char value[48];
-        const s32 option = Tb_TagBattleRuleValue(row);
-        if((row==TAG_RULE_DELAY||row==TAG_RULE_ROLLBACK)&&option)snprintf(value,sizeof(value),Tb_Fmt("%d frames"),option);
-        else if(row==TAG_RULE_DELAY)Ps_Copy(value,"Automatic",sizeof(value));
-        else Ps_Copy(value, row == TAG_RULE_REFEREE ? sTagReferees[option] : option ? "Enabled" : "Disabled",
-                sizeof(value));
-        Tb_TagOptionText(row, row == sTagBattleRuleRow, sTagBattleRuleLabels[row], value);
-    }
 }
 
 static void Tb_DrawTagHealthText(void) {
@@ -3548,26 +3433,25 @@ static void Tb_TagSharedUpdate(s32 live){
     Ps_Prompt(0,"Confirm");Ps_Prompt(2,"Back");
     if(!Tb_TagSharedLive()||!live)return;
     if(gPad[0].gamePressed&PADG_TRIANGLE){Tb_SetMode(sTagConfigRoom?TB_TAG_ROOM:TB_TAG);sTagConfigRoom=0;sTagDetailReturn=TB_TAG;return;}
-    Ps_Move(&sTagSharedCur,7);s32 dir=Ps_Side(),press=(gPad[0].gamePressed&PADG_CROSS)!=0;
+    Ps_Move(&sTagSharedCur,TAG_SHARED_COUNT);s32 dir=Ps_Side(),press=(gPad[0].gamePressed&PADG_CROSS)!=0;
     if(!dir&&!press)return;
-    if(sTagSharedCur==1||sTagSharedCur==4){
+    if(sTagSharedCur==TAG_SHARED_PRESETS||sTagSharedCur==TAG_SHARED_JOINT){
         if(!Tb_TagSharedEditable())return;
-        const char *key=sTagSharedCur==1?"tag_off_custom":"tag_off_joint";
+        const char *key=sTagSharedCur==TAG_SHARED_PRESETS?"tag_off_custom":"tag_off_joint";
         Tb_TagOptionSave(key,!Tb_TagOptionValue(key,1));Snd_PlaySe(1,0);return;
     }
     if(!press)return;sTagDetailReturn=TB_TAG_SHARED;
     switch(sTagSharedCur){
-    case 0:sTagBattleRuleRow=0;sTagBattleRuleReturn=sTagConfigRoom?TB_TAG_ROOM:TB_TAG;Tb_SetMode(TB_TAG_BATTLE_RULES);break;
-    case 2:sTagHealthRow=sTagHealthSlot=sTagFighterPage=0;Tb_TagHealthSettings(0);Tb_SetMode(TB_TAG_HEALTH);break;
-    case 3:sTagRecoveryRow=0;Tb_SetMode(TB_TAG_RECOVERY);break;
-    case 5:sTagFusionRow=0;Tb_SetMode(TB_TAG_FUSION);break;
-    case 6:sTagSettingsRow=0;Tb_SetMode(TB_TAG_OPTIONS);break;
+    case TAG_SHARED_FIGHTERS:sTagHealthRow=sTagHealthSlot=sTagFighterPage=0;Tb_TagHealthSettings(0);Tb_SetMode(TB_TAG_HEALTH);break;
+    case TAG_SHARED_RECOVERY:sTagRecoveryRow=0;Tb_SetMode(TB_TAG_RECOVERY);break;
+    case TAG_SHARED_FUSION:sTagFusionRow=0;Tb_SetMode(TB_TAG_FUSION);break;
+    case TAG_SHARED_CAMERA:sTagSettingsRow=0;Tb_SetMode(TB_TAG_OPTIONS);break;
     }
     Snd_PlaySe(1,1);
 }
 static void Tb_DrawTagSharedText(void){
-    for(s32 i=0;i<7;++i){char value[48]={0};
-        if(i==1||i==4)Ps_Copy(value,Tb_TagOptionValue(i==1?"tag_off_custom":"tag_off_joint",1)?"Enabled":"Disabled",48);
+    for(s32 i=0;i<TAG_SHARED_COUNT;++i){char value[48]={0};
+        if(i==TAG_SHARED_PRESETS||i==TAG_SHARED_JOINT)Ps_Copy(value,Tb_TagOptionValue(i==TAG_SHARED_PRESETS?"tag_off_custom":"tag_off_joint",1)?"Enabled":"Disabled",48);
         Tb_TagOptionText(i,i==sTagSharedCur,sTagSharedLabels[i],value);
     }
 }
@@ -3591,15 +3475,15 @@ static void Tb_DrawTag(void){
     Ps_Panel(TBO_KIT_WINDOW,14+left,78,300,sTb->tagPreset>=2?347:321,0x80);
     for(i=0;i<8;++i){f32 y=82+29.0f*Tb_TagSetupRow(i);if(sTb->tagPreset<2&&(i==1||i==2))continue;
         Ps_Pill(i==sTb->tagCur?TBO_KIT_SEL:TBO_KIT_BAR,22+left,y,292,y+23,0x80);}
-    {f32 y=82+29.0f*Tb_TagSetupRow(TAG_NET_BATTLE_RULES);
-        Ps_Pill(sTb->tagCur==TAG_NET_BATTLE_RULES?TBO_KIT_SEL:TBO_KIT_BAR,22+left,y,292,y+23,0x80);}
+    {f32 y=82+29.0f*Tb_TagSetupRow(TAG_NET_SETTINGS);
+        Ps_Pill(sTb->tagCur==TAG_NET_SETTINGS?TBO_KIT_SEL:TBO_KIT_BAR,22+left,y,292,y+23,0x80);}
 }
 static void Tb_DrawTagText(void){
     char value[48];s32 i;f32 left=Tb_TagWideLeft();
     static char *labels[8]={"Mode","Team 1","Team 2","Time Limit","Empty Slots","CPU Difficulty","Create Room","Join Room"};
     if(Tb_TagOffline()){
         static char *offlineLabels[TAG_OFF_ROWS]={"Mode","Team 1","Team 2","Time Limit","CPU Difficulty",
-            "Custom Presets","Recovery settings","Fighter settings","Battle rules","Select Fighters"};
+            "Custom Presets","Recovery settings","Fighter settings","Select Fighters"};
         for(i=0;i<TAG_OFF_ROWS;++i){
             value[0]=0;
             switch(i){
@@ -3627,8 +3511,8 @@ static void Tb_DrawTagText(void){
         }
         return;
     }
-    if(sTagHomeEntry)Tb_TagOptionText(Tb_TagSetupRow(TAG_NET_BATTLE_RULES),sTb->tagCur==TAG_NET_BATTLE_RULES,"Tag Team Settings","");
-    else Ps_Text(36+left,Ps_TextTop(93+29.0f*Tb_TagSetupRow(TAG_NET_BATTLE_RULES),.56f),"Battle rules",.56f,240-left,sTb->tagCur==TAG_NET_BATTLE_RULES?1:0);
+    if(sTagHomeEntry)Tb_TagOptionText(Tb_TagSetupRow(TAG_NET_SETTINGS),sTb->tagCur==TAG_NET_SETTINGS,"Tag Team Settings","");
+    else Ps_Text(36+left,Ps_TextTop(93+29.0f*Tb_TagSetupRow(TAG_NET_SETTINGS),.56f),"Tag Team Settings",.56f,240-left,sTb->tagCur==TAG_NET_SETTINGS?1:0);
     if(!sTagHomeEntry)Ps_Text(26+left,65,"CREATE MATCH",.47f,274-left,2);
     for(i=0;i<8;++i){f32 y=82+29.0f*Tb_TagSetupRow(i);if(sTb->tagPreset<2&&(i==1||i==2))continue;
         value[0]=0;
@@ -5991,10 +5875,9 @@ static char *Tb_Help(void) {
             "Allow saved Custom 1, Custom 2 and Custom 3 presets.",
             "Set each team's revival rules, CPU rescues and Senzu Beans.",
             "Set health rules for each fighter in this local battle.",
-            "Choose the referee, stage destruction and CPU transformations for this local battle.",
             "Choose the fighters and the stage."};
         if(Tb_TagOffline())return offlineHelp[sTb->tagCur];
-        if(sTb->tagCur==TAG_NET_BATTLE_RULES)return "Set shared battle rules. The host's settings apply to everyone in this room.";
+        if(sTb->tagCur==TAG_NET_SETTINGS)return "Tag Team Settings";
         if(!sTb->tagSetup)return sTb->tagCur==0?"Search for a simultaneous 2 vs 2 battle.":sTb->tagCur==1?"Create a team battle or Free for All room for up to ten fighters.":"Join a room with its code.";
         static char *help[9]={
             "Choose team battles or Free for All with up to ten fighters.",
@@ -6010,19 +5893,7 @@ static char *Tb_Help(void) {
     case TB_TAG_OPTIONS:
         if(sTagSettingsRow==TAG_OPT_JOINT)return "Local battles: hold L2 and press R3 near a CPU ally to coordinate your energy attacks. Both fighters need ki and compatible techniques.";
         return "Set the camera for your Tag Team battles.";
-    case TB_TAG_BATTLE_RULES:
-        if(sTagBattleRuleRow==TAG_RULE_ROLLBACK)
-            return "Set how many frames your game can predict in online Tag Team battles.";
-        if(sTagBattleRuleReturn==TB_TAG_ROOM&&!Port_TagHost())return "These are the host's battle rules. All players use the same settings.";
-        if (sTagBattleRuleRow == TAG_RULE_DELAY)
-            return sTagBattleRuleReturn==TB_TAG_ROOM ?
-                "The minimum input delay was set when the room was created." :
-                "Set the minimum input delay in frames. Automatic adapts to the connection.";
-        if (sTagBattleRuleRow == TAG_RULE_REFEREE) return "Choose who announces the fight.";
-        if (sTagBattleRuleRow == TAG_RULE_STAGE)
-            return "Allow powerful attacks to destroy stages that have a destroyed version.";
-        return "Allow CPU fighters on this team to transform. Players and cooperative fusion have their own controls.";
-    case TB_TAG_SHARED:return "Set shared battle rules. The host's settings apply to everyone in this room.";
+    case TB_TAG_SHARED:return "Tag Team Settings";
     case TB_TAG_HEALTH:
         if(sTagFighterPage){
             if(sTagHealthRow==TAG_COMBAT_PRESET)return "Boss preset: no flinching, 150% damage dealt and 50% damage received. Health is set separately.";
@@ -6111,7 +5982,7 @@ static char *Tb_Help(void) {
 }
 
 /* Each page's title (by TB_ mode), as its heading shows it and the screen reader says it. */
-static char *sTbTitle[] = {"Tenkaichi Budokai Online","New Lobby","Join","Searching","Profile","Profile","Quick Match","Train While Waiting","Tenkaichi Budokai Online","Tag Team","Tag Team Room","Lobby","Join by Address","Tournament","Ranked","Tag Team Settings", [TB_TAG_HEALTH] = "Fighter settings", [TB_TAG_RECOVERY] = "Recovery settings", [TB_TAG_FUSION] = "Cooperative fusion", [TB_TAG_BATTLE_RULES] = "Battle rules", [TB_TAG_SHARED] = "Tag Team Settings", [TB_TRAINING] = "Training", [TB_TUTORIAL] = "Tag Team Tutorial", [TB_OPEN_ROOMS] = "Public Rooms", [TB_ROOM_PRIVACY] = "Room Access", [TB_ROOM_MENU] = "Public Rooms", [TB_DIOS_TUBE] = "Dios Tube", [TB_ONLINE_RULES] = "Online Game Rules", [TB_BANNED] = "Online Access Suspended"};
+static char *sTbTitle[] = {"Tenkaichi Budokai Online","New Lobby","Join","Searching","Profile","Profile","Quick Match","Train While Waiting","Tenkaichi Budokai Online","Tag Team","Tag Team Room","Lobby","Join by Address","Tournament","Ranked","Tag Team Settings", [TB_TAG_HEALTH] = "Fighter settings", [TB_TAG_RECOVERY] = "Recovery settings", [TB_TAG_FUSION] = "Cooperative fusion", [TB_TAG_SHARED] = "Tag Team Settings", [TB_TRAINING] = "Training", [TB_TUTORIAL] = "Tag Team Tutorial", [TB_OPEN_ROOMS] = "Public Rooms", [TB_ROOM_PRIVACY] = "Room Access", [TB_ROOM_MENU] = "Public Rooms", [TB_DIOS_TUBE] = "Dios Tube", [TB_ONLINE_RULES] = "Online Game Rules", [TB_BANNED] = "Online Access Suspended"};
 
 /* ---- the screen reader (port/src/gs/a11y.c; silent unless the player has it on). The game's own screens are read
    from their state by port/src/a11y_game.c; these pages say what they show themselves: the page's title as it opens,
@@ -6168,6 +6039,9 @@ static void Tb_Speak(void) {
     focus[0] = 0;
     now[0] = 0;
     switch (sTb->mode) {
+    case TB_BANNED:
+        Ps_Copy(focus,PortOnline_Text(sBanActions[sBanAction]),sizeof focus);
+        break;
     case TB_HUB:
         Ps_Copy(focus, sTbHubName[sTb->hubCur], 160);
         if (!sTbHubReady[sTb->hubCur]) {
@@ -6199,8 +6073,6 @@ static void Tb_Speak(void) {
         Ps_Copy(focus,sTagFusionLabels[sTagFusionRow],160);break;
     case TB_TAG_RECOVERY:
         Ps_Copy(focus,sTagRecoveryLabels[sTagRecoveryRow],160);break;
-    case TB_TAG_BATTLE_RULES:
-        Ps_Copy(focus, sTagBattleRuleLabels[sTagBattleRuleRow], 160); break;
     case TB_TAG_ROOM:
         sprintf(focus, "Tag Team Room, %d of %d fighters", Port_TagCount(), Port_TagCapacity()); break;
     case TB_CREATE:
@@ -6548,7 +6420,7 @@ static void Tb_DrawDiosTube(void) {
 
 static void Tb_Draw(void) {
     Tb_PageIn(1);
-    if(sTagHomeEntry&&!Tb_ChoicePage()&&sTb->mode!=TB_TAG&&sTb->mode!=TB_TAG_OPTIONS&&sTb->mode!=TB_TAG_HEALTH&&sTb->mode!=TB_TAG_RECOVERY&&sTb->mode!=TB_TAG_FUSION&&sTb->mode!=TB_TAG_BATTLE_RULES&&sTb->mode!=TB_TAG_SHARED){
+    if(sTagHomeEntry&&!Tb_ChoicePage()&&sTb->mode!=TB_TAG&&sTb->mode!=TB_TAG_OPTIONS&&sTb->mode!=TB_TAG_HEALTH&&sTb->mode!=TB_TAG_RECOVERY&&sTb->mode!=TB_TAG_FUSION&&sTb->mode!=TB_TAG_SHARED){
         u32 shade=Ps_Rgba(9,15,24,0x58);
         Ps_Rect(Ps_Left(),66,512-Ps_Left(),326,shade,shade);
     }
@@ -6557,10 +6429,10 @@ static void Tb_Draw(void) {
         Tb_DrawHub();
         break;
     case TB_ONLINE_RULES:
-    case TB_BANNED:
         Ps_Panel(TBO_KIT_WINDOW,14.0f,62.0f,488.0f,319.0f,0x80);
-        if(sTb->mode==TB_BANNED)
-            Ps_Pill(TBO_KIT_SEL,24.0f,255.0f+27*sBanAction,467.0f,280.0f+27*sBanAction,0x80);
+        break;
+    case TB_BANNED:
+        Tb_BanPanel();
         break;
     case TB_RANKED:
         Tb_DrawRanked();
@@ -6584,7 +6456,7 @@ static void Tb_Draw(void) {
     }
     case TB_TAG:
         Tb_DrawTag(); break;
-    case TB_TAG_SHARED:Tb_TagOptionsPlate(sTagSharedCur,7);break;
+    case TB_TAG_SHARED:Tb_TagOptionsPlate(sTagSharedCur,TAG_SHARED_COUNT);break;
     case TB_TAG_OPTIONS:
         Tb_TagOptionsPlate(sTagSettingsRow,Tb_TagCameraRows());break;
     case TB_TAG_HEALTH:
@@ -6593,8 +6465,6 @@ static void Tb_Draw(void) {
         Tb_TagOptionsPlate(sTagFusionRow,2);break;
     case TB_TAG_RECOVERY:
         Tb_TagOptionsPlate(sTagRecoveryRow,TAG_REC_ROWS);break;
-    case TB_TAG_BATTLE_RULES:
-        Tb_TagOptionsPlate(sTagBattleRuleRow, Tb_TagBattleRuleCount()); break;
     case TB_TAG_ROOM:
         Tb_DrawTagRoom(); break;
     case TB_CREATE:
@@ -6736,8 +6606,6 @@ static void Tb_DrawText(void) {
         Tb_DrawTagFusionText();break;
     case TB_TAG_RECOVERY:
         Tb_DrawTagRecoveryText();break;
-    case TB_TAG_BATTLE_RULES:
-        Tb_DrawTagBattleRulesText(); break;
     case TB_TAG_ROOM:
         Tb_DrawTagRoomText(); break;
     case TB_CREATE:
@@ -7051,7 +6919,6 @@ s32 PortTbo_Run(void) {
                     gPad[0].gamePressed = PADG_CROSS;
                 }
                 if(section==8){sTb->tagCur=TAG_OFF_RECOVERY;gPad[0].gamePressed=PADG_CROSS;}
-                if(section==19){sTb->tagCur=TAG_OFF_BATTLE_RULES;gPad[0].gamePressed=PADG_CROSS;}
             }
             if(sTb->frames==134&&section==5&&sTb->mode==TB_TAG){
                 sTb->tagCur=TAG_NET_JOIN;
@@ -7059,14 +6926,8 @@ s32 PortTbo_Run(void) {
             }
             if(sTb->frames==70&&section==TAG_CAMERA&&sTb->mode==TB_TAG_OPTIONS&&getenv("BT4_TAG_JOINT_MENU_TEST"))
                 sTagSettingsRow=TAG_OPT_JOINT;
-            if(sTb->frames==70&&section==20&&sTb->mode==TB_TAG){sTb->tagCur=TAG_NET_BATTLE_RULES;gPad[0].gamePressed=PADG_CROSS;}
+            if(sTb->frames==70&&section==20&&sTb->mode==TB_TAG){sTb->tagCur=TAG_NET_SETTINGS;gPad[0].gamePressed=PADG_CROSS;}
             if(sTb->frames==70&&section==9&&sTb->mode==TB_TAG_OPTIONS){sTagSettingsRow=TAG_OPT_FUSION;gPad[0].gamePressed=PADG_CROSS;}
-            if (section == 19 && sTb->mode == TB_TAG_BATTLE_RULES) {
-                if (sTb->frames == 100 || sTb->frames == 108) gPad[0].gameRepeat = PADG_DOWN;
-                if (sTb->frames == 96 || sTb->frames == 104 || sTb->frames == 112)
-                    gPad[0].gameRepeat = PADG_RIGHT;
-                if (sTb->frames == 124) gPad[0].gamePressed = PADG_TRIANGLE;
-            }
             if(sTb->frames==175&&section==5&&sTb->mode==TB_JOIN)gPad[0].gamePressed=PADG_TRIANGLE;
             if(sTb->frames==161&&section==TAG_ONLINE)sTb->tagCur=TAG_NET_CREATE;
             if(section==5&&sTb->frames==191){
@@ -7261,8 +7122,6 @@ s32 PortTbo_Run(void) {
             Tb_TagFusionUpdate(live);break;
         case TB_TAG_RECOVERY:
             Tb_TagRecoveryUpdate(live);break;
-        case TB_TAG_BATTLE_RULES:
-            Tb_TagBattleRulesUpdate(live); break;
         case TB_TAG_ROOM:
             Tb_TagRoomUpdate(live); break;
         case TB_CREATE:

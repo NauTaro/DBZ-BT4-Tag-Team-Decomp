@@ -99,7 +99,7 @@ static void Arena_Tick(void) {
         if(ModernStageTick(gCharSel->stage->stage,gCharSel->stage->row,gCharSel->stage->col,
             gCharSel->stage->state==CHARSEL_ST_BGM,gCharSel->stage->bgm,gCharSel->stage->bgmPlaying,
             gCharSel->stageCount,gCharSel->stageIds,gCharSel->bgmCount,gCharSel->bgmIds,
-            gCharSel->faceState!=CHARSEL_LOAD_READ && gCharSel->stageState==CHARSEL_LOAD_IDLE))return;
+            gCharSel->faceState!=CHARSEL_LOAD_READ && gCharSel->stageState==CHARSEL_LOAD_IDLE,!!(gCharSel->flags&CHARSEL_LEAVING)))return;
     }
     if(!Map_Leave())return;
     if(arenaDual){Arena_TickPair();return;}

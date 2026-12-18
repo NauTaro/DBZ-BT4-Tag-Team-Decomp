@@ -671,6 +671,7 @@ static void tag_movie_idle(void) {
 
 #include "../../include/bt4_dios_tube.h"
 
+#include "ban_art.h"
 static GsTex tbo_texture(uint32_t id) {
     char path[1024] = {0};
     SDL_Surface *png = NULL, *rgba = NULL;
@@ -782,11 +783,17 @@ static GsTex tbo_texture(uint32_t id) {
     if (id >= TBO_TEXT_BASE && id < TBO_TEXT_BASE + TBO_TEXT_SLOTS) {
         return tbo_text_texture(id);
     }
+    static GsTex banArt;
+    static unsigned char banMissing;
+    if(id==TBO_BAN_ART){
+        cached=&banArt;missing=&banMissing;
+    }else{
     if (!languageArt && !tagEmblem && (id >= TBO_ART_COUNT || kTboNames[id] == NULL)) {
         return gsWhite;
     }
     cached = tagEmblem ? &sMainTagEmblem : languageArt ? &sLangTex[id - TBO_LANG_BG] : &sTboTex[id];
     missing = tagEmblem ? &sMainTagEmblemMissing : languageArt ? &sLangMissing[id - TBO_LANG_BG] : &sTboMissing[id];
+    }
     if (*missing) return gsWhite;
     if (*cached != 0) {
         return *cached;
@@ -794,7 +801,10 @@ static GsTex tbo_texture(uint32_t id) {
     if (sBackend->texSlotsLeft() <= 0) {
         return gsWhite; /* (no room this frame: the next one tries again) */
     }
-    if (languageArt) {
+    if(id==TBO_BAN_ART){
+        SDL_IOStream *stream=SDL_IOFromConstMem(bt4BanPng,sizeof bt4BanPng);
+        if(stream)png=SDL_LoadPNG_IO(stream,true);
+    }else if (languageArt) {
         if (MenuLabels_LanguageArtPixels((int)id, &native, &nativeW, &nativeH)) {
             w = (uint32_t)nativeW;
             h = (uint32_t)nativeH;
@@ -1238,6 +1248,25 @@ static uint32_t page_fold(uint32_t first, uint32_t last) {
     return gen;
 }
 
+#include "zw_reel.h"
+/* Embedded mip chain. Entries 252..254 in CSM1 occupy x=12..14, y=15.
+   This is UI art even with replacement packs disabled. */
+static int zw_reel_pack(uint32_t cbp,TexPackImage *out,int slots){
+    if(slots<1 || Gs_VramRead(cbp,1,0,12,15)!=0x0344575au ||
+       Gs_VramRead(cbp,1,0,13,15)!=0x014c4545u ||
+       Gs_VramRead(cbp,1,0,14,15)!=0x020510abu)return 0;
+    memset(out,0,sizeof *out);
+    out->w=out->h=256;
+    unsigned offset=0;
+    for(int width=256;width && out->levels<slots;width/=2){
+        int i=out->levels++;
+        out->bytes[i]=width*width*4;
+        out->data[i]=zwReel+offset;
+        offset+=out->bytes[i];
+    }
+    return 1;
+}
+
 static GsTex texture_get(int ctx, int menuHd) {
     uint64_t t0 = gGs.tex0[ctx] & 0x1FFFFFFFFFFFFFFFull, texa = gGs.texa;
     uint32_t tbp = t0 & 0x3FFF, tbw = (t0 >> 14) & 0x3F, psm = (t0 >> 20) & 0x3F, tw = 1u << ((t0 >> 26) & 15), th = 1u << ((t0 >> 30) & 15);
@@ -1337,8 +1366,11 @@ static GsTex texture_get(int ctx, int menuHd) {
     }
     tex_t0 = gpu_now();
     selectedFont = MenuText_WantsTexture((int)tw, (int)th, bits <= 8, (int)tbp, (int)cbp);
-    /* a texture pack's replacement for this texture, if there is one (gs_texpack.c) */
-    if (usePack) {
+    if(tw==64 && th==64 && psm==0x13 && cpsm==0 &&
+       zw_reel_pack(cbp,&pack,sBackend->texSlotsLeft())){
+        replaced=1;rw=pack.w;rh=pack.h;packMaxAlpha=128;
+        gGpuTexReplaced++;
+    }else if (usePack) {
         int id = TexPack_Lookup(tbp, tbw, psm, tw, th, (uint32_t)((t0 >> 34) & 1), cbp, cpsm, &packMaxAlpha);
         int got = id >= 0 ? TexPack_Get(id, &pack) : -1;
         if (got > 0 && sBackend->texSlotsLeft() >= pack.levels && pack_budget_take(&pack)) {

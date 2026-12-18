@@ -449,11 +449,13 @@ s32 ChrView_StepLoadStage(ChrViewJob *job) {
             /* Same full-detail stage bank as battle_work.h, never the preview image. */
             s32 id = gArenaStage >= 0 ? 0x5F3 + gArenaStage : CHRVIEW_FILE_STAGE;
             s32 size = File_GetSize(id);
-            void *dst = size > 0 ? (void *)Port_GameBigAlloc(size) : NULL;
+            extern unsigned Port_GamePreviewAlloc(int);
+            void *dst = (void *)Port_GamePreviewAlloc(size);
             if (!dst) {
                 gArenaStage = -1;
                 id = CHRVIEW_FILE_STAGE;
-                dst = (void *)Port_GameBigAlloc(File_GetSize(id));
+                /* Ordinary viewer backdrop. Keep the request externally owned even on cancel. */
+                dst = Heap_Alloc(File_GetSize(id),0x40,0,HEAP_ANY);
             }
             res->stage = File_Request3(id,dst,0);
         } else

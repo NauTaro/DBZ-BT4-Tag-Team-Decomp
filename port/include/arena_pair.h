@@ -31,5 +31,5 @@ static inline void ArenaVisibleCells(int *a,const int *ids,int count,int cursor)
     a[5]=first;a[6]=rows;
     for(i=0;i<35;i++)a[18+i]=first*7+i<n?visible[first*7+i]:164;
 }
-int ModernStageTick(int,int,int,int,int,int,int,int*,int,int*,int);
+int ModernStageTick(int,int,int,int,int,int,int,int*,int,int*,int,int);
 #endif

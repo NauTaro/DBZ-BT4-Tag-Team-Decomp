@@ -69,8 +69,10 @@ int main(){
     extra++;assert(Bt4_DamageBase(i,count)>=0);
     if(count==-2){
        for(int c=1;c<=9;c++){
-         assert(Bt4_Cycle(i,0,c,-1)==-2 && Bt4_Cycle(i,-2,c,1)==0);
-         assert(Bt4_Cycle(i,c-1,c,1)==-2 && Bt4_Cycle(i,-2,c,-1)==c-1);
+         /* R5 toggles damage separately. Color navigation wraps within the real slots. */
+         assert(Bt4_Cycle(i,0,c,-1)==c-1 && Bt4_Cycle(i,c-1,c,1)==0);
+         assert(Bt4_Cycle(i,-2,c,1)==0 && Bt4_Cycle(i,-2,c,-1)==0);
+         for(int j=0;j<c;j++)assert(Bt4_Cycle(i,Bt4_Cycle(i,j,c,1),c,-1)==j);
        }
     }else assert(count>=1&&count<8);
  }

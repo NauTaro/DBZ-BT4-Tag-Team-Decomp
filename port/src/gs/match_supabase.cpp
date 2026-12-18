@@ -1836,7 +1836,10 @@ extern "C" int Port_OnlineNicknameView(char name[20]){
 }
 extern "C" void Port_OnlineBanReason(char *out,unsigned size){
     std::lock_guard<std::mutex> guard(rankedLock);
-    if(size&&!Bt4Signal_Ban(out,size))snprintf(out,size,"%s",banReason.c_str());
+    if(!out||!size)return;
+    profileRoute();
+    bool banned=Bt4Signal_Ban(out,size);
+    if(!banned||!*out)snprintf(out,size,"%s",banReason.c_str());
 }
 extern "C" int Port_OnlineNicknameSubmit(const char *name){
     std::lock_guard<std::mutex> guard(rankedLock);
