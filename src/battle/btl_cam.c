@@ -61,8 +61,15 @@ extern View gDbgCamView;
 extern s32 gDbgCamLocked;
 #ifdef PORT
 PORT_HOST static BtlCamView sPortFreeCam;
+PORT_HOST static u32 replayBlank;
+PORT_HOST static int replaySeen;
+extern u32 gPortLiveBlanks;
+static int correcting(void){
+    return replaySeen && (u32)(gPortLiveBlanks-replayBlank)<5;
+}
 PORT_HOST static Vec4 sPortFreeCamPos, sPortFreeCamRot;
-PORT_HOST static s32 sPortFreeCamLive;
+PORT_HOST static s32 sPortFreeCamLive, sPortFreeCamMode;
+extern int gPortResim;
 #endif
 
 /* Rebuilds the projection matrices of a view from its parameters. */
@@ -194,7 +201,8 @@ void View_UpdateMatrices(View *view, Vec4 *pos) {
            fight. The view is held to the shape of now: its two factors as View_SetProjection makes them of
            `aspect` (the larger becomes 1), and the projection again when they are not those. With the shape
            unchanged the factors are the same numbers and nothing is done. */
-        f32 y = view->aspect * Port_WideFactor();
+        extern int gArenaViewer, Port_PageAspectMilli(void);
+        f32 y = view->aspect * (gArenaViewer ? 1.f : Port_WideFactor());
         f32 x = 1.0f;
         f32 dx, dy;
         if (view->aspect > 0.0f) {
@@ -202,6 +210,8 @@ void View_UpdateMatrices(View *view, Vec4 *pos) {
                 x = 1.0f / y;
                 y = 1.0f;
             }
+            /* Keep vertical framing and extend the map horizontally with the viewport. */
+            if(gArenaViewer) x *= 1333.33333f / (f32)Port_PageAspectMilli();
             dx = view->aspectX - x;
             dy = view->aspectY - y;
             if (dx > 0.0005f || dx < -0.0005f || dy > 0.0005f || dy < -0.0005f) {
@@ -407,7 +417,7 @@ PORT_HOST static s32 sPortZoomView[2] = {1000, 1000};
  * twice during one blank, and rollback can rebuild old blanks. Neither should
  * advance Lua inertia or stage-collision hysteresis a second time. */
 PORT_HOST static struct {
-    s32 valid, side, obj, zoom;
+    s32 valid, side, obj, zoom, stage, modified;
     u32 blank;
     Vec4 pos, rot;
 } sPortCameraPose[2];
@@ -496,13 +506,16 @@ void BtlCam_BuildView(BtlCamView *view, s32 apply) {
 /* Clears the camera block, rebuilds the views, selects view 0 and resets the demo camera. */
 void BtlCam_Reset(void) {
 #ifdef PORT
+    if(!gPortResim){
     sPortFreeCamLive = 0;
+    replaySeen=0;
     memset(sPortCameraPose, 0, sizeof(sPortCameraPose));
     memset(sOnlineCamera, 0, sizeof(sOnlineCamera));
     sPortCollisionHeld[0] = sPortCollisionHeld[1] = 1.0f;
     memset(sPortCollisionClear, 0, sizeof(sPortCollisionClear));
     sPortCollisionObj[0] = sPortCollisionObj[1] = -1;
     PortSpectator_EndBattle();
+    }
 #endif
     memset(gBtlCam, 0, sizeof(BtlCam));
     BtlCam_InitViews();
@@ -520,8 +533,7 @@ void BtlCam_Init(void) {
 /* Frees the camera block and the demo camera. */
 void BtlCam_Term(void) {
 #ifdef PORT
-    sPortFreeCamLive = 0;
-    PortSpectator_EndBattle();
+    if(!gPortResim){ sPortFreeCamLive = 0; PortSpectator_EndBattle(); }
 #endif
     Heap_Free(gBtlCam);
     gBtlCam = NULL;
@@ -531,6 +543,7 @@ void BtlCam_Term(void) {
 #ifdef PORT
 static void BtlCam_BlendOnlinePose(BtlCamView *view, Vec4 *previousPos, Vec4 *previousRot) {
     f32 weight = Vec3_DistSq(previousPos, &view->pos) > 64.0f ? 0.32f : 0.80f;
+    if(correcting() && weight>.36f)weight=.36f;
     for (s32 i = 0; i < 3; ++i) {
         f32 *pos = (f32 *)&view->pos, *rot = (f32 *)&view->rot;
         const f32 oldPos = ((f32 *)previousPos)[i], oldRot = ((f32 *)previousRot)[i];
@@ -574,11 +587,22 @@ static void BtlCam_PortMods(BtlCamView *view,s32 side,s32 objId) {
         extern s32 gPortResim;
         extern u32 gPortLiveBlanks;
         extern void Port_NaturalFightCamera(s32,s32,s32);
-        extern void Port_ModsCamera(s32 side, s32 objId, s32 pos, s32 rot, s32 paused); /* (addresses in game memory) */
+        extern int Port_ModsCamera(s32 side, s32 objId, s32 pos, s32 rot, s32 paused); /* (addresses in game memory) */
         extern s32 Port_ModsCamZoom(s32 side);
         extern s32 Port_ModsCamCollide(s32 side);
         s32 k = view->index & 1;
-        if (gPortResim) return;
+        /* A replay can leave a view feeding the next submitted list. Keep
+         * its last presentation pose without running Lua, input or smoothing. */
+        if (gPortResim) {
+            if (sPortCameraPose[k].valid && sPortCameraPose[k].modified && sPortCameraPose[k].side==side &&
+                sPortCameraPose[k].obj==objId && sPortCameraPose[k].stage==Battle_GetStage() &&
+                !PortSpectator_Mode() && Mods_WantCamera()){
+                view->pos=sPortCameraPose[k].pos;
+                view->rot=sPortCameraPose[k].rot;
+                sPortZoomView[k]=sPortCameraPose[k].zoom;
+            }
+            return;
+        }
         if(Mods_SplitScreen()&&!Port_PresentationSplitDrawing(-1)){
             sPortZoomView[k]=1000;
             return;
@@ -591,7 +615,7 @@ static void BtlCam_PortMods(BtlCamView *view,s32 side,s32 objId) {
             sPortCameraPose[k]=sPortCameraPose[k^1];
         }
 #endif
-        if (sPortCameraPose[k].valid && sPortCameraPose[k].blank == gPortLiveBlanks &&
+        if (sPortCameraPose[k].valid && sPortCameraPose[k].stage==Battle_GetStage() && sPortCameraPose[k].blank == gPortLiveBlanks &&
             sPortCameraPose[k].side == side && sPortCameraPose[k].obj == objId) {
             view->pos = sPortCameraPose[k].pos;
             view->rot = sPortCameraPose[k].rot;
@@ -599,7 +623,7 @@ static void BtlCam_PortMods(BtlCamView *view,s32 side,s32 objId) {
             return;
         }
         Port_NaturalFightCamera(objId,(s32)(u32)&view->pos,(s32)(u32)&view->rot);
-        Port_ModsCamera(side, objId, (s32)(u32)&view->pos, (s32)(u32)&view->rot, (Battle_GetWork()->flags & BATTLE_FLAG_PAUSE)!=0);
+        sPortCameraPose[k].modified=Port_ModsCamera(side, objId, (s32)(u32)&view->pos, (s32)(u32)&view->rot, (Battle_GetWork()->flags & BATTLE_FLAG_PAUSE)!=0);
         sPortZoomView[view->index & 1] = Port_ModsCamZoom(side); /* (the zoom, the stage: what they also asked) */
         BtlCam_SmoothOnline(view, objId);
         if (Port_ModsCamCollide(side)) {
@@ -609,6 +633,7 @@ static void BtlCam_PortMods(BtlCamView *view,s32 side,s32 objId) {
         sPortCameraPose[k].blank = gPortLiveBlanks;
         sPortCameraPose[k].side = side;
         sPortCameraPose[k].obj = objId;
+        sPortCameraPose[k].stage = Battle_GetStage();
         sPortCameraPose[k].pos = view->pos;
         sPortCameraPose[k].rot = view->rot;
         sPortCameraPose[k].zoom = sPortZoomView[k];
@@ -814,6 +839,26 @@ void BtlCam_SelectView(s32 idx) {
 
 /* Loads the selected view's matrices (and scissor) for drawing. */
 void BtlCam_ApplyView(s32 scissor) {
+#ifdef PORT
+    /* A restored frame can rebind the native view after camera selection. */
+    if(Port_NetView()>=0 && correcting() && sPortFreeCamLive &&
+       sPortFreeCamMode && sPortFreeCamMode==PortSpectator_Mode()){
+        View_Apply(&sPortFreeCam.view,scissor);
+        return;
+    }
+    if(Port_NetView()>=0 && correcting() && !PortSpectator_Mode() && Mods_WantCamera()){
+        int k=gBtlCam->cur->index&1;
+        if(k==Port_NetView() && sPortCameraPose[k].valid && sPortCameraPose[k].modified &&
+           sPortCameraPose[k].stage==Battle_GetStage() && sPortCameraPose[k].side==k &&
+           sPortCameraPose[k].obj==BattleSide_GetObjId(k) &&
+           (u32)(gPortLiveBlanks-sPortCameraPose[k].blank)<=1){
+            gBtlCam->cur->pos=sPortCameraPose[k].pos;
+            gBtlCam->cur->rot=sPortCameraPose[k].rot;
+            sPortZoomView[k]=sPortCameraPose[k].zoom;
+            BtlCam_BuildView(gBtlCam->cur,0);
+        }
+    }
+#endif
     View_Apply(&gBtlCam->cur->view, scissor);
 }
 
@@ -877,9 +922,13 @@ static s32 BtlCam_PortFreeCamera(s32 selected) {
     extern f32 BtlCharApi_GetHeight(s32),BtlCharApi_GetRadius(s32);
     BtlCamView *native;
     Vec4 targets[10],eye,rotation,previous,nativeEye,nativeRotation;
-    f32 zoom,tanY;
+    f32 zoom,projection[2];
     s32 count,i,idx,mode=PortSpectator_Mode();
-    if(gPortResim)return 0;
+    if(gPortResim){
+        if(!mode || !sPortFreeCamLive || mode!=sPortFreeCamMode || !gBtlCam)return 0;
+        View_Apply(&sPortFreeCam.view,1);
+        return 1;
+    }
     PortSpectator_SetInputActive(gBtlCam!=NULL && !(Battle_GetWork()->flags&BATTLE_FLAG_PAUSE_MENU));
     if(!mode){sPortFreeCamLive=0;return 0;}
     if(!gBtlCam || !gBtlCam->cur)return 0;
@@ -898,16 +947,23 @@ static s32 BtlCam_PortFreeCamera(s32 selected) {
         targets[i].y-=height*.5f;targets[i].w=fmaxf(fabsf(height)*.65f,fabsf(radius))+2;
     }
     previous=sPortFreeCamLive?sPortFreeCamPos:native->pos;
-    tanY=224.f/gBtlCam->layouts[0].screenDist;
+    projection[0]=224.f/gBtlCam->layouts[0].screenDist;
+    projection[1]=Port_Setting("aspect_milli",1333)/1000.f;
     if(!PortSpectator_Camera((f32 *)&native->pos,(f32 *)&native->rot,(f32 *)targets,count,
-        tanY,Port_Setting("aspect_milli",1333)/1000.f,(f32 *)&eye,(f32 *)&rotation,&zoom))return 0;
-    if(sPortFreeCamLive)SpecCamera_AvoidStage(&eye,&previous);
+        projection,(f32 *)&eye,(f32 *)&rotation,&zoom))return 0;
+    if(correcting() && Port_NetView()>=0 && sPortFreeCamLive && mode==sPortFreeCamMode){
+        BtlCamView next;
+        next.pos=eye;next.rot=rotation;
+        BtlCam_BlendOnlinePose(&next,&sPortFreeCamPos,&sPortFreeCamRot);
+        eye=next.pos;rotation=next.rot;
+    }
+    SpecCamera_AvoidStage(&eye,&previous);
     PortSpectator_ResolveEye((f32 *)&eye);
     sPortFreeCam.view=gBtlCam->layouts[0];sPortFreeCamPos=eye;sPortFreeCamRot=rotation;
     sPortFreeCam.view.screenDist*=zoom;View_BuildProjection(&sPortFreeCam.view);
     View_SetTransform(&sPortFreeCam.view.world2view,&sPortFreeCam.view.world2view2,&sPortFreeCamPos,&sPortFreeCamRot);
     View_UpdateMatrices(&sPortFreeCam.view,&sPortFreeCamPos);View_Apply(&sPortFreeCam.view,1);
-    sPortFreeCamLive=1;
+    sPortFreeCamMode=mode; sPortFreeCamLive=1;
     if(getenv("BT4_RENDER_TEST") && getenv("BT4_FREE_CAMERA_AUDIT")) {
         PORT_HOST static s32 ticks;
         for(i=0;i<4;i++)if(((f32 *)&nativeEye)[i]!=((f32 *)&native->pos)[i] ||
@@ -1137,6 +1193,9 @@ s32 BtlCam_UpdateOverride(void) {
         return 1;
     }
 
+#ifdef PORT
+    if(gPortResim && Port_NetView()>=0){replayBlank=gPortLiveBlanks;replaySeen=1;}
+#endif
     if (!Battle_IsSplitScreen() || BattleReplay_IsActive() != 0) {
         idx = BtlCam_GetPriorityView();
         if (idx < 0) {

@@ -285,12 +285,13 @@ void HudTeam_ClearFaceTexMark(s32 side) {
 static void HudTeam_DrawReservePortrait(HudSprite *spr, HudRes *res) {
     if (!res->tex || res->texCount < 1) return;
     const s32 screen = HUD_SCR(gHudTeam->side);
-    const s32 tex = screen < res->texCount ? screen : 0;
+    /* Standby sheets store the full portrait in slot zero. The second
+       entry may be a narrow crop. Mirror the same face on the other side. */
+    const s32 tex = 0;
     res->tex[tex].mark = 0;
     HudSprite_InitTex(spr, res, tex, 0);
-    HudSprite_SetRect(spr, 0, 0x20, 0, 0x20);
+    HudSprite_SetRect(spr, -10, 10, -10, 10);
     HudSprite_SetMirror(spr, screen != 0);
-    HudSprite_Move(spr, -10, -11);
     HudSprite_DrawAt(spr, res, 0, 0x2C00, 0x2CD0);
     res->tex[tex].mark = 0;
 }

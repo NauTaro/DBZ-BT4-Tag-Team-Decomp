@@ -461,6 +461,9 @@ s32 BtlObj_FreeId(s32 id) {
 
 /* Returns the object with this id, NULL if the id is free. */
 BtlObj *BtlObj_Get(s32 id) {
+#ifdef PORT
+    if ((u32)id >= BTL_OBJ_MAX) return NULL;
+#endif
     return gBtlObjTbl[id];
 }
 
@@ -536,6 +539,11 @@ s32 BtlObj_Destroy(s32 id) {
         return 0;
     }
     BtlObjMdl_Destroy(obj);
+#ifdef PORT
+    /* The arena can replace a model between BeginFrame and the draw pass. */
+    { extern int gArenaViewer;
+      if (gArenaViewer) gBtlObjTbl[id] = NULL; }
+#endif
     return 1;
 }
 
@@ -603,6 +611,9 @@ void BtlObj_Init(s32 prealloc) {
     memset(gBtlObjWork, 0, BTL_OBJ_WORK_SIZE);
     BtlRes_Init(prealloc);
     BtlObj_InitTable();
+#ifdef PORT
+    BtlObj_RebuildTable();
+#endif
     BtlObjPoolE0_Init();
     BtlObjPool70_Init();
     ObjShadow_InitPool();
@@ -628,6 +639,9 @@ void BtlObj_Term(void) {
     ObjShadow_TermPool();
     Heap_Free(gBtlObjWork);
     gBtlObjWork = NULL;
+#ifdef PORT
+    memset(gBtlObjTbl, 0, sizeof(gBtlObjTbl));
+#endif
     for(actor=0;actor<10;++actor)if(gTagCharaWork[actor]!=NULL){Heap_Free(gTagCharaWork[actor]);gTagCharaWork[actor]=NULL;}
 }
 
@@ -1050,6 +1064,19 @@ void BtlObj_UpdateAll(void) {
         }
     }
 }
+
+#ifdef PORT
+/* The load job and the two displayed slots share one object list. An object
+ * can exist for a frame before publication, including after a rollback.
+ * Only the published pair may contribute geometry or shadows. */
+void BtlObj_ArenaPair(s32 left, s32 right) {
+    BtlObjNode *node;
+    for (node = (BtlObjNode *)List_GetHead(BtlObj_GetUsedList()); node;
+         node = (BtlObjNode *)List_GetNext(&node->link)) {
+        node->obj.active = node->id == left || node->id == right;
+    }
+}
+#endif
 
 /* Builds every object's record and the draw list for one view (the current gBtlCamView). */
 void BtlObj_UpdateVisibility(s32 view) {

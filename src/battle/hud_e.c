@@ -212,6 +212,17 @@ void HudNotice_Show(s32 id) {
             HudNode_SetPos(node, 256, 224);
             node->update = HudNotice_UpdateBandB;
             node->draw = HudNotice_DrawBandB;
+            /* Band B can precede an evaded strike. Consume the same random
+               value on every peer. Only the finish state may announce a KO. */
+#ifdef PORT
+            {
+                extern int Port_NetActive(void), TagBattle_Network(void), Port_NetSession(void);
+                if(Port_NetActive() || TagBattle_Network() || Port_NetSession()){
+                    (void)Rand_Range(2);
+                    break;
+                }
+            }
+#endif
             if (Rand_Range(2)) {
                 StreamSe_PlayDefault(0, HudNotice_GetVoiceBase() + Battle_GetAnnouncer() * 7 + 2);
             } else {

@@ -44,7 +44,8 @@ const s32 gBtlSndBankMask[8] = { 4, 8, 0x10, 0x20, -1, -1, -1, -1 };
 #ifdef PORT
 extern s32 Port_WarriorVoiceApply(s32 player, s32 slot, s32 volume, s32 pan);
 extern s32 Port_WarriorVoiceActive(s32 player, s32 slot);
-extern s32 gPortResim;
+/* The technique and cue number belong to the saved battle state, including
+ * silent rollback passes. Port_WarriorVoiceApply gates local playback. */
 static s32 sWarriorVoiceTechnique[2], sWarriorVoiceCue[2];
 extern s32 TagBattle_Active(void),BtlChar_IsDead(BtlFlagChr *);
 extern s32 BattleSide_GetStartChara(s32),TagBattle_VoiceBank(s32),Voice_CharaFile(s32,s32);
@@ -454,7 +455,7 @@ static void BtlCharSnd_WarriorTechnique(BtlFlagChr *chr, s32 slot, s32 line) {
     s32 player = chr->player;
     Vec4 pos;
 
-    if (slot < 2 || slot > 4 || player < 0 || player > 1 || gPortResim || sWarriorVoiceCue[player] >= 4) {
+    if (slot < 2 || slot > 4 || player < 0 || player > 1 || sWarriorVoiceCue[player] >= 4) {
         BtlCharSnd_PlayVoice(chr, line);
         return;
     }
@@ -471,7 +472,7 @@ void BtlCharSnd_PlayTechSounds(BtlFlagChr *chr) {
     s32 slot = BtlAct_GetCurrentClass(chr);
 
 #ifdef PORT
-    if (!gPortResim && chr->player >= 0 && chr->player < 2 && sWarriorVoiceTechnique[chr->player] != slot) {
+    if (chr->player >= 0 && chr->player < 2 && sWarriorVoiceTechnique[chr->player] != slot) {
         sWarriorVoiceTechnique[chr->player] = slot;
         sWarriorVoiceCue[chr->player] = 0;
     }

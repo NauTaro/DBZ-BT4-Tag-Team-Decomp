@@ -3,6 +3,7 @@
 #ifdef PORT
 #include "battle/bt4_balance.h"
 #include "bt4_goku_costumes.h"
+#include "bt4_damage.h"
 #endif
 #include "sys/common.h"
 #include "sys/save.h"
@@ -38,10 +39,20 @@ s32 ChrTbl_WrapCostume(s32 chara, s32 *costume) {
     if (chara == BT4_GINYU && count <= BT4_GINYU_TAGOMA_OUTFIT) {
         count = BT4_GINYU_TAGOMA_OUTFIT + 1;
     }
+    /* Damage is a variant, never a color. */
 #endif
     if (costume != NULL && !(*costume < count)) {
         *costume = 0;
     }
+    return count;
+}
+
+s32 ChrTbl_WrapCostumeForSide(s32 side, s32 chara, s32 *costume) {
+    s32 count = ChrTbl_WrapCostume(chara, NULL);
+#ifdef PORT
+    if (Bt4Costume_Grant(chara,count) && Bt4Costume_Allowed(side,chara,count)) ++count;
+#endif
+    if (costume && (*costume < 0 || *costume >= count)) *costume = 0;
     return count;
 }
 

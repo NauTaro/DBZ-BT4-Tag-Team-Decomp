@@ -20,6 +20,7 @@ static int sRankedSkill[2][3];
 #ifdef BT4_TAG_TEAM_EXPANDED
 #include "battle/bt4_balance.h"
 #include "bt4_goku_costumes.h"
+#include "bt4_damage.h"
 #endif
 #endif
 
@@ -1757,12 +1758,22 @@ void BattleSetup_SetMemberByItemIds(s32 sideNo, s32 idx, s32 chara, s32 costume,
     for (i = 0; i < 8; i++) {
         items.id[i] = *(u16 *)&itemIds[i] + 1;
     }
+#ifdef PORT
+    if(!Bt4Costume_Allowed(sideNo,chara,costume)) costume=0;
+    {int base=Bt4_DamageBase(chara,costume);
+     if(base>=0){costume=base;variant=1;}}
+#endif
     BtlMember_Init(m, chara, costume, variant, cpuLevel, health, &items);
 }
 
 /* Sets one team member (items: 1-based u16 ids or NULL). */
 void BattleSetup_SetMember(s32 sideNo, s32 idx, s32 chara, s32 costume, s32 variant, s32 cpuLevel, f32 health,
                            BattleItemSet *items) {
+#ifdef PORT
+    if(!Bt4Costume_Allowed(sideNo,chara,costume)) costume=0;
+    {int base=Bt4_DamageBase(chara,costume);
+     if(base>=0){costume=base;variant=1;}}
+#endif
     BtlMember_Init(Member(sideNo, idx), chara, costume, variant, cpuLevel, health, items);
 }
 

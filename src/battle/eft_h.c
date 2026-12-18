@@ -1661,6 +1661,11 @@ void EftEmit_SpawnType16(EftSet *set, EftSetHandles *handles, s32 flags, s32 typ
             texB = set->pairAt[EFT_SET_PAIR + g->firstPair + idx].b;
             {
                 EftEmitArgA arg = { ZERO_VEC, ZERO_VEC, chr, part->unk2, rate, size, res, texA, texB };
+#ifdef PORT
+                /* Consumers copy the complete aligned 0x40-byte record to
+                   rollback memory. Do not copy padding from the stack. */
+                memset((u8*)&arg+0x3c,0,4);
+#endif
 
                 if (part->flags & 0x40) {
                     Vec4_Copy((Vec4 *)&arg.pos, pos);
@@ -1894,6 +1899,12 @@ void EftEmit_SpawnType14(EftSet *set, EftSetHandles *handles, s32 flags, s32 typ
             tex = set->pair[g->firstPair + idx].a;
             {
                 EftEmitArg14 arg = { chr, part->unk4, rate, ZERO_VEC, ZERO_VEC, size, tex, res };
+#ifdef PORT
+                /* Consumers copy the complete aligned 0x40-byte record to
+                   rollback memory. Do not copy padding from the stack. */
+                memset((u8*)&arg+0x3c,0,4); 
+                memset((u8*)&arg+0x0c,0,4);
+#endif
 
                 if (part->flags & 0x40) {
                     Vec4_Copy((Vec4 *)&arg.pos, pos);
@@ -1968,6 +1979,11 @@ void EftEmit_SpawnType5(EftSet *set, EftSetHandles *handles, s32 flags, s32 type
             texB = set->pairAt[EFT_SET_PAIR + g->firstPair + idx].b;
             {
                 EftEmitArgA arg = { ZERO_VEC, ZERO_VEC, chr, part->unk2, rate, size, res, texA, texB };
+#ifdef PORT
+                /* Consumers copy the complete aligned 0x40-byte record to
+                   rollback memory. Do not copy padding from the stack. */
+                memset((u8*)&arg+0x3c,0,4);
+#endif
 
                 if (part->flags & 0x40) {
                     Vec4_Copy((Vec4 *)&arg.pos, pos);

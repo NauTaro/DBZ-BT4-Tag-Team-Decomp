@@ -1478,7 +1478,10 @@ void EftGfx_UpdateClipPlanes(void) {
     EftVec eye;
     f32 angle = 30.0f * 3.14159265f / 180.0f;
 #ifdef PORT
-    f32 aspect = 0.75f / Port_WideFactor(); /* the side planes of a 16:9 view */
+    /* OrbitCam extends the scene to the menu viewport. The ordinary
+       menu factor stays at 1 and would clip clouds to the central strip. */
+    extern int gArenaViewer, Port_PageAspectMilli(void);
+    f32 aspect = gArenaViewer ? 1000.f / Port_PageAspectMilli() : 0.75f / Port_WideFactor();
     extern f32 Port_CamCull(void); /* a camera mod's wider view (btl_cam.c): its half angle widened as much */
     extern f32 tanf(f32 x);
     if (Port_CamCull() != 1.0f) {

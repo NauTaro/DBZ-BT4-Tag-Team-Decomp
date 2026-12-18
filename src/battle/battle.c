@@ -217,6 +217,9 @@ extern void BtlScript_Update(void);
 #ifdef PORT
 extern void PortPanels_SetBattleActive(s32 active);
 #endif
+#ifdef PORT
+#include "duel_round.inc"
+#endif
 /* Puts every battle subsystem back to the start of a match (first start and rematch) and fades in over 1 s. */
 s32 Battle_Restart(void) {
 #ifdef PORT
@@ -259,6 +262,9 @@ s32 Battle_Restart(void) {
 s32 Battle_Init(void) {
     DevRules_Reset();
     {extern void Port_TagBattleRenderSet(s32);Port_TagBattleRenderSet(TagBattle_Active());}
+#ifdef PORT
+    Duel_EnterRound(0);
+#endif
     Battle_Load();
     StgFx_Init();
     StgModel_InitStage();
@@ -489,6 +495,9 @@ void Battle_Loop(void) {
     do {
         s32 devPauseOwned=0;
         if (Battle_GetWork()->flags & BATTLE_FLAG_RESTART) {
+#ifdef PORT
+            Duel_EnterRound(0);
+#endif
             Battle_Restart();
             Battle_GetWork()->flags &= ~BATTLE_FLAG_RESTART;
         }

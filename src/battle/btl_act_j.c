@@ -311,7 +311,8 @@ s32 BtlAct_QueueTransform(BtlActJChr *chr, s32 index) {
         const s32 source = BtlMember_GetActive(chr)->chara;
         const s32 extra = Bt4_ExtraTransformTarget(chr, index);
 
-        if (chr->form.costume == BT4_GOHAN_SAIYAMAN_SLOT && Port_GohanSaiyamanReady() &&
+        if (chr->form.costume == BT4_GOHAN_SAIYAMAN_SLOT && (Port_GohanSaiyamanReady() ||
+            (Port_NetExclusiveCostumes() && (Port_ExclusiveCostumeGrants(chr->player) & BT4_COSTUME_GRANT_GOHAN))) &&
             (Bt4Costume_GohanFormIndex(source) >= 0 || source == BT4_GOHAN_GREAT_SAIYAMAN) &&
             (Bt4Costume_GohanFormIndex(chara) >= 0 || chara == BT4_GOHAN_GREAT_SAIYAMAN)) {
             chr->form.unk28 = chr->form.costume;

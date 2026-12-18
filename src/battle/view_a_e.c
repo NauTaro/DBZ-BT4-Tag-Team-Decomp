@@ -784,8 +784,10 @@ s32 StgGrid_MoveRightWrap(s32 *ids, s32 *col, s32 row) {
 
 /* Moves the stage cursor down (wrapping) to a row with an unlocked stage. */
 void StgGrid_MoveDown(s32 *ids, s32 *col, s32 *row, s32 rows) {
-    /* the first exit is a break and the second a return: only the first is moved to the loop's end */
-    for (;;) {
+    if(!ids||!col||!row||rows<1)return;
+    if((unsigned)*col>=STGGRID_COLS)*col=0;
+    if((unsigned)*row>=(unsigned)rows)*row=0;
+    for (int tries=0; tries<rows; ++tries) {
         (*row)++;
         if (*row > rows - 1) {
             *row = 0;
@@ -801,8 +803,10 @@ void StgGrid_MoveDown(s32 *ids, s32 *col, s32 *row, s32 rows) {
 
 /* Moves the stage cursor up (wrapping) to a row with an unlocked stage. */
 void StgGrid_MoveUp(s32 *ids, s32 *col, s32 *row, s32 rows) {
-    /* the first exit is a break and the second a return: only the first is moved to the loop's end */
-    for (;;) {
+    if(!ids||!col||!row||rows<1)return;
+    if((unsigned)*col>=STGGRID_COLS)*col=0;
+    if((unsigned)*row>=(unsigned)rows)*row=0;
+    for (int tries=0; tries<rows; ++tries) {
         (*row)--;
         if (*row < 0) {
             *row = rows - 1;

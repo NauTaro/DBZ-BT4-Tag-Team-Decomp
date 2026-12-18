@@ -622,6 +622,12 @@ INCLUDE_ASM("asm/nonmatchings/battle/eft_g", EftStorm_DrawBolts);
 
 /* Storm draw callback. */
 void EftStorm_Draw(void) {
+#ifdef PORT
+    /* The roster uses OrbitCam. A stage may register its storm callback
+       even though there is no active battle camera for this draw pass. */
+    extern int gArenaViewer;
+    if(gArenaViewer || !gEftStorm || !gBtlCam || !gBtlCam->cur || !gBtlCamView)return;
+#endif
     EftStorm_DrawBolts(gEftStorm->bolt);
     EftStorm_DrawRain();
 }
@@ -793,7 +799,14 @@ void EftStorm_DrawRain(void) {
     Vec4 streak;
     Vec4 delta;
     Mtx44 cam;
+#ifdef PORT
+    extern int gArenaViewer;
+    if(gArenaViewer || !gEftStorm || !gBtlCam || !gBtlCam->cur || !gBtlCamView)return;
+#endif
     s32 view = gBtlCam->cur->index;
+#ifdef PORT
+    if((unsigned)view>=sizeof(gEftStorm->prevCam)/sizeof(gEftStorm->prevCam[0]))return;
+#endif
 
     Vec4_Set(&center, 0.0f, 0.0f, 150.0f, 1.0f);
     Vec4_Set(&streak, 0.0f, 100.0f, 0.0f, 0.0f);
