@@ -307,12 +307,15 @@ void TexPack_Init(void) {
             root=nextToProgram;
         }
     }
+    extern int Port_Setting(const char *,int);
+    if(!getenv("BT4_SAFE_MODE") && Port_Setting("modern_renders",0))
+        add_zip("modern_renders/Modern.zip");
     size_t n = strlen(root);
     char *dir = malloc(n + 2);
     uint32_t i, dup = 0;
     SDL_PathInfo info;
 
-    if (root[0] == '\0' || !SDL_GetPathInfo(root, &info) || info.type != SDL_PATHTYPE_DIRECTORY) {
+    if (!sCount && (root[0] == '\0' || !SDL_GetPathInfo(root, &info) || info.type != SDL_PATHTYPE_DIRECTORY)) {
         free(dir);
         return;
     }

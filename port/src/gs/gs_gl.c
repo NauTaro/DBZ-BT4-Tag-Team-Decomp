@@ -78,6 +78,7 @@ typedef void GLvoid; typedef ptrdiff_t GLsizeiptr; typedef ptrdiff_t GLintptr; t
     X(glBindBufferBase, void, (GLenum, GLuint, GLuint), (GLenum, GLuint, GLuint))     X(glBindBufferRange, void, (GLenum, GLuint, GLuint, GLintptr, GLsizeiptr), (GLenum, GLuint, GLuint, GLintptr, GLsizeiptr)) \
     X(glGenBuffers, void, (GLsizei, GLuint *), (GLsizei, GLuint *)) \
     X(glBindBuffer, void, (GLenum, GLuint), (GLenum, GLuint)) \
+    X(glGetBufferParameteriv, void, (GLenum, GLenum, GLint *), (GLenum, GLenum, GLint *)) \
     X(glBufferData, void, (GLenum, GLsizeiptr, const void *, GLenum), (GLenum, GLsizeiptr, const void *, GLenum)) \
     X(glBufferSubData, void, (GLenum, GLintptr, GLsizeiptr, const void *), (GLenum, GLintptr, GLsizeiptr, const void *)) \
     X(glGenVertexArrays, void, (GLsizei, GLuint *), (GLsizei, GLuint *)) \
@@ -298,11 +299,29 @@ static GLuint compile(GLenum stage, const char *src, const char *tag) {
     return sh;
 }
 
+/* Borrow compiled stages across links only during this context's startup. */
+static struct { const unsigned char *src; GLenum stage; GLuint shader; } sStages[24];
+static unsigned sStagesUsed;
+static GLuint shared_stage(GLenum stage, const unsigned char *src, const char *tag) {
+    for (unsigned i = 0; i < sStagesUsed; ++i)
+        if (sStages[i].src == src && sStages[i].stage == stage) return sStages[i].shader;
+    char *code = translate((const char *)src, stage == GL_VERTEX_SHADER);
+    GLuint shader = compile(stage, code, tag);
+    free(code);
+    if (sStagesUsed == sizeof(sStages) / sizeof(sStages[0])) {
+        /* Linked programs keep their attachments even if the cache fills. */
+        while (sStagesUsed) glDeleteShader(sStages[--sStagesUsed].shader);
+    }
+    sStages[sStagesUsed].src = src;
+    sStages[sStagesUsed].stage = stage;
+    sStages[sStagesUsed++].shader = shader;
+    return shader;
+}
+
 static GLuint make_program(const unsigned char *vsrc, const unsigned char *fsrc, const char *tag, const char *const *samplers, int ns) {
-    char *vt = translate((const char *)vsrc, 1), *ft = translate((const char *)fsrc, 0);
-    GLuint v = compile(GL_VERTEX_SHADER, vt, tag), f = compile(GL_FRAGMENT_SHADER, ft, tag), p;
+    GLuint v = shared_stage(GL_VERTEX_SHADER, vsrc, tag);
+    GLuint f = shared_stage(GL_FRAGMENT_SHADER, fsrc, tag), p;
     GLint ok = 0, i;
-    free(vt); free(ft);
     p = glCreateProgram();
     glAttachShader(p, v);
     glAttachShader(p, f);
@@ -317,8 +336,6 @@ static GLuint make_program(const unsigned char *vsrc, const unsigned char *fsrc,
         free(log);
         exit(1);
     }
-    glDeleteShader(v);
-    glDeleteShader(f);
     glUseProgram(p);
     for (i = 0; i < ns; i++) {
         glUniform1i(glGetUniformLocation(p, samplers[i]), i);
@@ -366,6 +383,27 @@ static SDL_Window *sWindow;
 static SDL_GLContext sCtx;
 static GLuint sMainProg[9]; /* gs.vert / vu0 / vu4 / vu6 + gs.frag; 4..7: the same with gsnz.frag (key bit 23); 8: gs.vert + gswb.frag (bit 25) */
 static GLuint sOutlineProg, sKeyProg, sDclutProg, sPresentProg;
+static size_t sGsBytes, sVuBytes, sIdxBytes;
+/* Same buffer names and VAO bindings. Grow only before replacing a whole stream. */
+static void stream_reserve(GLenum target, size_t *capacity, size_t need, size_t limit) {
+    if (need <= *capacity) return;
+    size_t bytes = *capacity ? *capacity : need;
+    while (bytes < need && bytes < limit) bytes = bytes > limit / 2 ? limit : bytes * 2;
+    if (bytes < need) { fprintf(stderr, "bt3: GL geometry limit exceeded\n"); exit(2); }
+    GLint available = 0;
+    glBufferData(target, (GLsizeiptr)bytes, NULL, GL_STREAM_DRAW);
+    glGetBufferParameteriv(target, 0x8764 /* GL_BUFFER_SIZE */, &available);
+    if (available < (GLint)need && bytes != need) {
+        glBufferData(target, (GLsizeiptr)need, NULL, GL_STREAM_DRAW);
+        glGetBufferParameteriv(target, 0x8764, &available);
+    }
+    if (available < (GLint)need) {
+        fprintf(stderr, "bt3: GL cannot allocate %zu bytes for geometry\n", need);
+        exit(2);
+    }
+    *capacity = (size_t)available;
+}
+
 static GLuint sVaoGs, sVaoVu, sVboGs, sVboVu, sIboVu;
 static GLuint sSamplers[16];
 static GLuint sWhite;
@@ -717,24 +755,36 @@ static void prepare_uniforms(void) {
     sUniformBatch = 0;
     if (getenv("BT4_GL_LEGACY_UNIFORMS") || !pbytes || !sParamStride) { return; }
     if (pbytes > sParamCapacity) {
-        unsigned char *p = realloc(sParamStaging, pbytes);
-        if (!p) { return; } sParamStaging = p; sParamCapacity = pbytes;
+        size_t cap = (pbytes + 65535) & ~(size_t)65535;
+        unsigned char *p = realloc(sParamStaging, cap);
+        if (!p) { return; }
+        memset(p + sParamCapacity, 0, cap - sParamCapacity);
+        sParamStaging = p;
+        sParamCapacity = cap;
     }
-    if (ubytes > sUCapacity) {
-        unsigned char *p = realloc(sUStaging, ubytes);
-        if (!p) { return; } sUStaging = p; sUCapacity = ubytes;
+    if (sUStride != sizeof(Vu0Uniform) && ubytes > sUCapacity) {
+        size_t cap = (ubytes + 65535) & ~(size_t)65535;
+        unsigned char *p = realloc(sUStaging, cap);
+        if (!p) { return; }
+        memset(p + sUCapacity, 0, cap - sUCapacity);
+        sUStaging = p;
+        sUCapacity = cap;
     }
-    memset(sParamStaging, 0, pbytes);
     for (n = 0; n < gsDrawCount; n++) {
-        if (gsDraws[n].native < 4) { draw_params(&gsDraws[n], (GlParams *)(sParamStaging + n * sParamStride)); }
+        GlParams *p = (GlParams *)(sParamStaging + n * sParamStride);
+        if (gsDraws[n].native < 4) draw_params(&gsDraws[n], p);
+        else memset(p, 0, sizeof(*p));
     }
     glBindBuffer(GL_UNIFORM_BUFFER, sUboParams);
     glBufferData(GL_UNIFORM_BUFFER, (GLsizeiptr)pbytes, sParamStaging, GL_STREAM_DRAW);
     if (ubytes) {
-        memset(sUStaging, 0, ubytes);
-        for (n = 0; n < gsVuUniCount; n++) { memcpy(sUStaging + n * sUStride, &gsVuUni[n], sizeof(Vu0Uniform)); }
+        const void *data = gsVuUni;
+        if (sUStride != sizeof(Vu0Uniform)) {
+            for (n = 0; n < gsVuUniCount; n++) memcpy(sUStaging + n * sUStride, &gsVuUni[n], sizeof(Vu0Uniform));
+            data = sUStaging;
+        }
         glBindBuffer(GL_UNIFORM_BUFFER, sUboU);
-        glBufferData(GL_UNIFORM_BUFFER, (GLsizeiptr)ubytes, sUStaging, GL_STREAM_DRAW);
+        glBufferData(GL_UNIFORM_BUFFER, (GLsizeiptr)ubytes, data, GL_STREAM_DRAW);
     }
     sUniformBatch = 1;
 }
@@ -801,11 +851,15 @@ static int gl_init(void) {
     sOutlineProg = make_program(kFxVertGlsl, kOutlineFragGlsl, "outline", sOneSampler, 1);
     sKeyProg = make_program(kFxVertGlsl, kAlphakeyFragGlsl, "alphakey", sOneSampler, 1);
     sDclutProg = make_program(kFxVertGlsl, kDclutFragGlsl, "dclut", sDclutSamplers, 3);
+    while (sStagesUsed) glDeleteShader(sStages[--sStagesUsed].shader);
     sPresentProg = make_present_program();
 
+    const char *dynamicEnv = getenv("BT4_DYNAMIC_GEOMETRY");
+    int dynamic = !dynamicEnv || atoi(dynamicEnv);
+    sGsBytes = sVuBytes = sIdxBytes = 0;
     glGenBuffers(1, &sVboGs);
     glBindBuffer(GL_ARRAY_BUFFER, sVboGs);
-    glBufferData(GL_ARRAY_BUFFER, MAX_VERTS * sizeof(Vtx), NULL, GL_STREAM_DRAW);
+    stream_reserve(GL_ARRAY_BUFFER, &sGsBytes, (dynamic ? 16384 : MAX_VERTS) * sizeof(Vtx), MAX_VERTS * sizeof(Vtx));
     glGenVertexArrays(1, &sVaoGs);
     glBindVertexArray(sVaoGs);
     glBindBuffer(GL_ARRAY_BUFFER, sVboGs);
@@ -818,7 +872,7 @@ static int gl_init(void) {
 
     glGenBuffers(1, &sVboVu);
     glBindBuffer(GL_ARRAY_BUFFER, sVboVu);
-    glBufferData(GL_ARRAY_BUFFER, MAX_VU_VERTS * 48, NULL, GL_STREAM_DRAW);
+    stream_reserve(GL_ARRAY_BUFFER, &sVuBytes, (dynamic ? 16384 : MAX_VU_VERTS) * 48, MAX_VU_VERTS * 48);
     glGenVertexArrays(1, &sVaoVu);
     glBindVertexArray(sVaoVu);
     glBindBuffer(GL_ARRAY_BUFFER, sVboVu);
@@ -828,7 +882,7 @@ static int gl_init(void) {
     }
     glGenBuffers(1, &sIboVu); /* the triangles' indices (gsVuIdx); the binding is part of the vertex array's state */
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, sIboVu);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, MAX_VU_IDX * sizeof(uint32_t), NULL, GL_STREAM_DRAW);
+    stream_reserve(GL_ELEMENT_ARRAY_BUFFER, &sIdxBytes, (dynamic ? 32768 : MAX_VU_IDX) * sizeof(uint32_t), MAX_VU_IDX * sizeof(uint32_t));
     glBindVertexArray(0);
 
     glGenBuffers(1, &sUboU);
@@ -933,14 +987,17 @@ static void frame_end(void) {
 
     if (gsVertCount != 0) {
         glBindBuffer(GL_ARRAY_BUFFER, sVboGs);
+        stream_reserve(GL_ARRAY_BUFFER, &sGsBytes, gsVertCount * sizeof(Vtx), MAX_VERTS * sizeof(Vtx));
         glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)(gsVertCount * sizeof(Vtx)), gsVerts);
     }
     if (gsVuVertCount != 0) {
         glBindBuffer(GL_ARRAY_BUFFER, sVboVu);
+        stream_reserve(GL_ARRAY_BUFFER, &sVuBytes, gsVuVertCount * 48, MAX_VU_VERTS * 48);
         glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)(gsVuVertCount * 48), gsVuVerts);
     }
     if (gsVuIdxCount != 0) {
         glBindVertexArray(sVaoVu);
+        stream_reserve(GL_ELEMENT_ARRAY_BUFFER, &sIdxBytes, gsVuIdxCount * sizeof(uint32_t), MAX_VU_IDX * sizeof(uint32_t));
         glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, (GLsizeiptr)(gsVuIdxCount * sizeof(uint32_t)), gsVuIdx);
         glBindVertexArray(0);
     }
@@ -1115,7 +1172,7 @@ static void frame_end(void) {
         glEnable(GL_SCISSOR_TEST);
         if (best >= 0 && gsTargets[best].cleared) {
             extern int Port_PageAspectMilli(void); /* plat_stub.c: 4:3 while the menus run, if asked for */
-            float want = (float)Port_PageAspectMilli() / 1000.0f;
+            float want = Arena_PresentAspect(sw,sh,Port_PageAspectMilli());
             int w = sw, h = sh, dx, dy;
             if ((float)sw > (float)sh * want) { w = (int)((float)sh * want + 0.5f); } else { h = (int)((float)sw / want + 0.5f); }
             dx = (sw - w) / 2;

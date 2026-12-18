@@ -5,6 +5,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+void Bt4DuelRequest(const char *,unsigned);
+int Bt4DuelPending(void);
+long Bt4DuelRead(int,long,void *,size_t);
 int Bt4Signal_Open(void);
 int Bt4Signal_Ban(char *reason, size_t capacity);
 int Bt4Signal_Status(void); /* 0 connecting, 1 subscribed, -1 failed */
@@ -17,6 +20,12 @@ void Bt4Signal_Close(void);
 const char *Bt4Signal_Project(void);
 void Bt4Signal_ReleaseRoom(const char *generation);
 enum {
+    BT4_ONLINE_LOGIN_LOCAL = -6,
+    BT4_ONLINE_LOGIN_REAUTH = -7,
+    BT4_ONLINE_LOGIN_DENIED = -8,
+    BT4_ONLINE_LOGIN_WAIT = -9,
+    BT4_ONLINE_LOGIN_OFFLINE = -10,
+    BT4_ONLINE_LOGIN_SERVER = -11,
     BT4_ONLINE_LOGIN_UNAVAILABLE = -5,
     BT4_ONLINE_LOGIN_NAME_TAKEN = -4,
     BT4_ONLINE_LOGIN_NAME_MISMATCH = -3,

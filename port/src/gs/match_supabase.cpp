@@ -31,6 +31,7 @@ extern "C" void Port_RankedShutdown(void);
 using Dj=nlohmann::json;
 #include "profile_image_codec.inc"
 #include "../../include/bt4_version.h"
+#include "../../include/bt4_goku_costumes.h"
 #include "../../include/bt4_dios_tube.h"
 #include "dios_preview.inc"
 namespace {
@@ -386,6 +387,20 @@ void metadata(const Dj &body){
     const bool admitted=!d.descriptor.is_object();
     d.descriptor=body;d.waiting=false;
     if(d.ranked)rankedRound=int(std::min(number(body,"ranked_round"),3u));auto members=body.find("members");if(members==body.end()||!members->is_array())return;
+    if(text(body,"mode")=="duel"){
+        unsigned mask=0,players=0;
+        for(const auto &m:*members){
+            if(!m.is_object()||text(m,"role")!="player")continue;
+            ++players;
+            auto grants=m.find("costumes");
+            if(grants==m.end()||!grants->is_array())continue;
+            for(const auto &id:*grants){
+                if(id=="gohan-black-saiyaman")mask|=1;
+                if(id=="videl-great-saiyawoman")mask|=2;
+            }
+        }
+        Bt4DuelRequest(generation.c_str(),players==2?mask:0);
+    }
     if((d.ranked||d.quick)&&!d.rockRoundEnded){
         const unsigned seed=number(body,d.ranked?"ranked_rock_seed":"quick_rock_seed");
         if(seed && seed<=8388608)rankedRockSeed=seed;
@@ -546,6 +561,7 @@ extern "C" void Bt4Discovery_CreatePrivacy(int listed,int tournament){
 extern "C" int Bt4Discovery_Begin(unsigned generation,int role,int protocol,uint64_t content,const char *name,const char *code,const char *addresses,const char *queue){
     std::lock_guard<std::mutex> g(lock);if(generation<d.generation||!name||!addresses)return 0;
     Dj local=Dj::parse(addresses,nullptr,false);if(!local.is_array()||local.empty()||local.size()>4)return 0;
+    Bt4DuelRequest("",0);
     d.generation=generation;d.on=true;d.waiting=false;d.status={};d.status.state=1;d.descriptor=Dj();d.addresses.clear();d.announced.clear();d.localAddresses=local;
     d.announcements.clear();d.retryAt.clear();d.earlySignals.clear();d.reconcile=0;d.reconcileAt=0;d.refreshRoom=false;
     d.ranked=rankedNext&&role==3;rankedNext=false;rankedRound=0;d.sawFight=false;d.reportPending=false;
@@ -620,7 +636,9 @@ extern "C" int Bt4Discovery_Poll(unsigned generation,Bt4DiscoveryStatus *out){
         if(!pending)retry=true;
     }
     if(retry&&d.descriptor.is_object())metadata(d.descriptor);
-    *out=d.status;return 1;
+    *out=d.status;
+    if(out->state==3 && Bt4DuelPending()){out->state=2;out->peerCount=0;}
+    return 1;
 }
 extern "C" int Bt4Discovery_TakeTurn(unsigned generation,Bt4RoomTurn *out){
     std::lock_guard<std::mutex> g(lock);
@@ -638,6 +656,7 @@ extern "C" void Bt4Discovery_TurnReady(unsigned generation,const char *address){
 extern "C" void Bt4Discovery_End(unsigned generation){std::lock_guard<std::mutex> g(lock);if(!d.on||generation!=d.generation)return;
     // Realtime is only the discovery channel. Cancellation and leave are HTTP
     // operations, so always queue them even if the inbox is disconnected.
+    Bt4DuelRequest("",0);
     if(d.waiting)rpc("cancel",Dj::object());
     if(d.ranked&&d.sawFight){auto m=text(d.descriptor,"generation");for(auto &w:rankedWatches)if(w.match==m&&!w.until){w.until=SDL_GetTicks()+120000;w.next=0;}}
     Dj leave=Dj::object();auto generationId=text(d.descriptor,"generation");if(!generationId.empty())leave["generation"]=generationId;
@@ -791,6 +810,33 @@ extern "C" void Port_MatchChatCheck(const char *player){
     Bt4MatchChat_Check(player);
 }
 extern "C" int Port_RankedActive(void){return rankedActive.load();}
+extern "C" unsigned Port_ExclusiveCostumeGrants(int side){
+    if(side<0 || side>1) return 0;
+    std::lock_guard<std::mutex> guard(lock);
+    if(!d.on || !d.descriptor.is_object() || text(d.descriptor,"mode")!="duel" ||
+       text(d.descriptor,"generation").empty()) return 0;
+    const auto members=d.descriptor.find("members");
+    const unsigned host=number(d.descriptor,"host"), self=number(d.descriptor,"self");
+    if(!host || !self || members==d.descriptor.end() || !members->is_array()) return 0;
+    unsigned players=0, mask=0;
+    bool sawHost=false, sawSelf=false;
+    for(const auto &member:*members){
+        if(!member.is_object() || text(member,"role")!="player") continue;
+        const unsigned peer=number(member,"peer");
+        if(!peer) return 0;
+        ++players;
+        sawHost |= peer==host;
+        sawSelf |= peer==self;
+        if((peer==host ? 0 : 1)!=side) continue;
+        const auto grants=member.find("costumes");
+        if(grants==member.end() || !grants->is_array()) continue;
+        for(const auto &grant:*grants){
+            if(grant=="gohan-black-saiyaman") mask|=BT4_COSTUME_GRANT_GOHAN;
+            if(grant=="videl-great-saiyawoman") mask|=BT4_COSTUME_GRANT_VIDEL;
+        }
+    }
+    return players==2 && sawHost && sawSelf ? mask : 0;
+}
 extern "C" int Port_RankedRivalPoints(const char *name){
     if(!name||!*name)return -1;
     std::lock_guard<std::mutex> guard(lock);
@@ -1167,6 +1213,7 @@ int rankedTopFighter=-1;
 bool rankedMasteryAvailable=false;
 bool rankedMasteryRatingsReady=false;
 std::array<int,250> rankedMasteryRatings;
+static std::array<bool,250> arenaReported;
 unsigned rankedStatusRequest=0,rankedTopRequest=0,nicknameRequest=0,rankedSerial=800000;
 Uint64 nextRankedStatus=0,nextRankedTop=0,rankedStatusDeadline=0,rankedTopDeadline=0,nicknameDeadline=0;
 Uint64 nextNicknameCheck=0;
@@ -1357,6 +1404,7 @@ void profilePump(Uint64 now){
             if(rankedMasteryRatingsReady){
                 for(unsigned fighter=0;fighter<rankedMasteryRatings.size();++fighter){
                     const auto value=mastery->find(std::to_string(fighter));
+                    arenaReported[fighter]=value!=mastery->end() && value->is_number_integer();
                     rankedMasteryRatings[fighter]=value!=mastery->end() && value->is_number_integer()
                         ? std::clamp(value->get<int>(),0,100000) : 1000;
                 }
@@ -1710,6 +1758,25 @@ extern "C" int Port_RankedMasteryRating(int fighter){
     std::lock_guard<std::mutex> guard(rankedLock);
     return rankedMasteryRatingsReady && rankedView.state==1 &&
            fighter>=0 && (unsigned)fighter<rankedMasteryRatings.size() ? rankedMasteryRatings[fighter] : -1;
+}
+// Only read the signed-in profile. Never initiate login, matchmaking or a leaderboard request.
+extern "C" void Port_ArenaRatings(int fighter,int *account,int *mastery){
+    *account=*mastery=-1;
+    if(getenv("BT4_RENDER_TEST") || Bt4OnlineLogin_Status()!=BT4_ONLINE_LOGIN_DONE)return;
+    std::lock_guard<std::mutex> guard(rankedLock);
+    profileRoute();
+    Uint64 now=SDL_GetTicks();
+    profilePump(now);
+    if(!rankedStatusRequest && now>=nextRankedStatus){
+        rankedStatusRequest=profileRequest("ranked_status",R"({"ruleset":"solo"})");
+        nextRankedStatus=now+15000;
+        rankedStatusDeadline=now+ProfileTimeout;
+        if(!rankedStatusRequest)rankedView.state=-1;
+    }
+    if(rankedView.state!=1 || profileAccountGeneration!=Bt4Signal_AccountGeneration())return;
+    *account=rankedView.rating;
+    if(rankedMasteryAvailable && rankedMasteryRatingsReady && (unsigned)fighter<arenaReported.size())
+        *mastery=rankedMasteryRatings[fighter];
 }
 extern "C" void Port_RankedTopFighter(int fighter){
     std::lock_guard<std::mutex> guard(rankedLock);

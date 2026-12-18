@@ -6,6 +6,7 @@
 extern "C" {
 #endif
 
+float Arena_PresentAspect(int width, int height, int fallbackMilli);
 typedef struct PortVideo {
     float scale;     /* internal resolution multiplier: .5, .75, 1..8 */
     int performance; /* reversible quality preset, independent of graphics API */
@@ -55,7 +56,10 @@ void GsDraw_FullscreenToggle(void); /* F11: switch, save it, write the settings 
 const char *PortInput_ActionLabel(int action);
 int *PortInput_Keys(int player);       /* [PORT_ACTIONS] SDL scancodes, 0 = none */
 int *PortInput_PadButtons(int player); /* [PORT_PAD_BUTTONS] controller source, -1 = none */
-int *PortInput_PadSlot(int player);    /* which connected controller: -1 none, 0 = first, ... */
+void PortInput_Rescan(void);
+int *PortInput_PadSlot(int player); /* session slot, -1 none */
+#define PORT_PAD_SLOTS 8
+int PortInput_PadList(SDL_JoystickID ids[PORT_PAD_SLOTS]); /* zero marks a vacant slot */
 int *PortInput_OverlayKey(void);       /* the key that opens and closes the settings window (scancode, 0 = none) */
 int *PortInput_OverlayPad(void);       /* the controller button that does (-1 = none; START + SELECT always do) */
 int PortInput_Hotkey(const SDL_Event *ev); /* 1 = the event opens or closes the settings window */

@@ -31,6 +31,7 @@
 #endif
 #include "supabase_signal.h"
 #include "net_update.h"
+#include "update_sign.h"
 #include "online_route.h"
 #include <ctime>
 #include "voice_platform.inc"
@@ -137,14 +138,15 @@ static bool emit(int consumer,const Sj &j){
     if(state.events[consumer].size()>=128){state.status=-1;return false;}
     state.events[consumer].push_back(std::move(body));return true;
 }
-static bool http(const std::string &path,const Sj &body,bool authenticated,Sj &answer,bool optional=false,const char *hostOverride=nullptr,const std::string *accessOverride=nullptr,bool get=false,long *status=nullptr){
+static bool http(const std::string &path,const Sj &body,bool authenticated,Sj &answer,bool optional=false,const char *hostOverride=nullptr,const std::string *accessOverride=nullptr,bool get=false,long *status=nullptr,std::string *binary=nullptr){
+    if(binary && (!authenticated || !hostOverride || !accessOverride || path!="/v5/duel-model"))return false;
     if(status)*status=0;
     const std::string data=get?std::string():body.dump();std::string result;long code=0;
     const bool replayTransfer=hostOverride&&path=="/v5/dios-tube/replay";
     const bool previewTransfer=hostOverride&&path=="/v5/dios-tube/preview";
     const size_t sendLimit=hostOverride&&path=="/v5/profile/media"?BT4_PROFILE_MEDIA_WIRE_CAP+128:
         previewTransfer?BT4_DIOS_GIF_WIRE+256:replayTransfer?152128:20000;
-    const size_t receiveLimit=hostOverride&&path=="/v5/api"&&body.value("op",std::string())=="profile_media_get"
+    const size_t receiveLimit=binary?1048576:hostOverride&&path=="/v5/api"&&body.value("op",std::string())=="profile_media_get"
         ? BT4_PROFILE_MEDIA_WIRE_CAP : previewTransfer?BT4_DIOS_GIF_WIRE+256:replayTransfer?152128:65536;
     if(data.size()>sendLimit)return false;
 #ifdef _WIN32
@@ -155,6 +157,13 @@ static bool http(const std::string &path,const Sj &body,bool authenticated,Sj &a
     HINTERNET connection=WinHttpConnect(session,pathWide(hostOverride?hostOverride:endpoint().host).c_str(),443,0);
     std::wstring wide(path.begin(),path.end());
     HINTERNET request=connection?WinHttpOpenRequest(connection,get?L"GET":L"POST",wide.c_str(),nullptr,WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,WINHTTP_FLAG_SECURE):nullptr;
+    if(request && binary){
+        DWORD policy=WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        if(!WinHttpSetOption(request,WINHTTP_OPTION_REDIRECT_POLICY,&policy,sizeof(policy))){
+            WinHttpCloseHandle(request);request=nullptr;
+        }
+        WinHttpSetTimeouts(session,2500,2500,2500,5000);
+    }
     std::string headers="Content-Type: application/json\r\n";
     if(!hostOverride)headers+="apikey: "+std::string(endpoint().key)+"\r\n";
     if(authenticated)headers+="Authorization: Bearer "+(accessOverride?*accessOverride:currentIdentity().access)+"\r\n";
@@ -184,6 +193,7 @@ static bool http(const std::string &path,const Sj &body,bool authenticated,Sj &a
     curl_easy_cleanup(request);curl_slist_free_all(headers);if(rc!=CURLE_OK)return false;
 #endif
     if(status)*status=code;
+    if(binary){if(code!=200)return false;*binary=std::move(result);return true;}
     answer=Sj::parse(result,nullptr,false);
     return code>=200&&code<300&&!answer.is_discarded();
 }

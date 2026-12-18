@@ -108,6 +108,8 @@ static int sPipeCount;
 #define MAX_PENDING 4096
 static struct { SDL_GPUTexture *tex; uint32_t w, h; uint32_t *px; uint32_t bytes, level; /* bytes 0: w * h * 4 */ } sPending[MAX_PENDING];
 static int sPendingCount;
+static SDL_GPUTransferBuffer *sTexTransfer;
+static Uint32 sTexCapacity, sTexQuietFrames;
 
 static uint64_t gpu_now(void) { return SDL_GetTicksNS(); }
 
@@ -733,6 +735,8 @@ static void init_failed(void) {
         DROP(SDL_ReleaseGPUShader, sFxVs); DROP(SDL_ReleaseGPUShader, sDclutFs);
         DROP(SDL_ReleaseGPUBuffer, sVbuf); DROP(SDL_ReleaseGPUBuffer, sVuVbuf); DROP(SDL_ReleaseGPUBuffer, sVuIbuf);
         DROP(SDL_ReleaseGPUTransferBuffer, sVxfer); DROP(SDL_ReleaseGPUTransferBuffer, sVuXfer); DROP(SDL_ReleaseGPUTransferBuffer, sVuIXfer);
+        DROP(SDL_ReleaseGPUTransferBuffer, sTexTransfer);
+        sTexCapacity = sTexQuietFrames = 0;
         DROP(SDL_ReleaseGPUTexture, sWhite); DROP(SDL_ReleaseGPUTexture, sAuxCopy); DROP(SDL_ReleaseGPUTexture, sDateCopy);
         for (i = 0; i < 16; i++) { DROP(SDL_ReleaseGPUSampler, sSamplers[i]); }
 #undef DROP
@@ -1329,6 +1333,79 @@ static void dios_capture_gpu(int target){
     pendingEpoch=epoch;ready=SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
 }
 
+static Uint32 pending_size(int i) {
+    return sPending[i].bytes ? sPending[i].bytes : sPending[i].w * sPending[i].h * 4;
+}
+
+/* Cycle the transfer buffer between batches. A large pack must not force a
+   permanent, pack-sized allocation. Never split a mip or change upload order. */
+static void texture_uploads(SDL_GPUCopyPass *copy) {
+    const Uint32 budget = 16u << 20;
+    Uint32 peak = 0;
+    for (int first = 0; first < sPendingCount; ) {
+        int end = first;
+        Uint32 total = 0;
+        while (end < sPendingCount) {
+            Uint32 bytes = pending_size(end);
+            if (end > first && (total >= budget || bytes > budget - total)) break;
+            total += (bytes + 15u) & ~15u;
+            ++end;
+        }
+        if (total > peak) peak = total;
+        if (total > sTexCapacity) {
+            SDL_GPUTransferBufferCreateInfo ti = {0};
+            ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+            ti.size = 256u << 10;
+            while (ti.size < total && ti.size < budget) ti.size *= 2;
+            if (ti.size < total) ti.size = total;
+            if (sTexTransfer) SDL_ReleaseGPUTransferBuffer(sDev, sTexTransfer);
+            sTexTransfer = SDL_CreateGPUTransferBuffer(sDev, &ti);
+            if (!sTexTransfer && ti.size != total) {
+                ti.size = total;
+                sTexTransfer = SDL_CreateGPUTransferBuffer(sDev, &ti);
+            }
+            sTexCapacity = sTexTransfer ? ti.size : 0;
+        }
+        Uint8 *p = sTexTransfer ? SDL_MapGPUTransferBuffer(sDev, sTexTransfer, true) : NULL;
+        if (p) {
+            Uint32 at = 0;
+            for (int i = first; i < end; ++i) {
+                Uint32 bytes = pending_size(i);
+                memcpy(p + at, sPending[i].px, bytes);
+                at += (bytes + 15u) & ~15u;
+            }
+            /* SDL requires unmapping before the first command reads this data. */
+            SDL_UnmapGPUTransferBuffer(sDev, sTexTransfer);
+            at = 0;
+            for (int i = first; i < end; ++i) {
+                SDL_GPUTextureTransferInfo src = {0};
+                SDL_GPUTextureRegion dst = {0};
+                src.transfer_buffer = sTexTransfer;
+                src.offset = at;
+                dst.texture = sPending[i].tex;
+                dst.mip_level = sPending[i].level;
+                dst.w = sPending[i].w;
+                dst.h = sPending[i].h;
+                dst.d = 1;
+                SDL_UploadToGPUTexture(copy, &src, &dst, false);
+                at += (pending_size(i) + 15u) & ~15u;
+            }
+        } else {
+            fprintf(stderr, "bt3: texture transfer failed (%u bytes): %s\n", total, SDL_GetError());
+        }
+        for (int i = first; i < end; ++i) free(sPending[i].px);
+        first = end;
+    }
+    sPendingCount = 0;
+    if (sTexCapacity > (4u << 20) && peak <= sTexCapacity / 4) {
+        if (++sTexQuietFrames >= 240) {
+            SDL_ReleaseGPUTransferBuffer(sDev, sTexTransfer);
+            sTexTransfer = NULL;
+            sTexCapacity = sTexQuietFrames = 0;
+        }
+    } else sTexQuietFrames = 0;
+}
+
 static void vk_frame_end(void) {
     hud_geometry_audit();
     fx_frame();
@@ -1495,54 +1572,7 @@ static void vk_frame_end(void) {
         dst.size = gsVuIdxCount * sizeof(uint32_t);
         SDL_UploadToGPUBuffer(copy, &src, &dst, true);
     }
-    if (sPendingCount != 0) {
-        /* The frame's textures through one upload buffer, each level at its own offset (16-byte aligned), mapped
-           once: a buffer made, mapped and let go for every level (a pack's picture has up to 11) cost the frame
-           and the driver's hand-over after it most of a large pack's time. The buffer stays and grows; SDL hands a
-           fresh one (cycle) while the last frame's is still being read. */
-        static SDL_GPUTransferBuffer *tb;
-        static uint32_t tbSize;
-        uint32_t total = 0, at = 0;
-        uint8_t *p;
-        for (i = 0; i < sPendingCount; i++) {
-            total += ((sPending[i].bytes ? sPending[i].bytes : sPending[i].w * sPending[i].h * 4) + 15) & ~15u;
-        }
-        if (tb == NULL || total > tbSize) {
-            SDL_GPUTransferBufferCreateInfo ti;
-            if (tb != NULL) {
-                SDL_ReleaseGPUTransferBuffer(sDev, tb);
-            }
-            SDL_zero(ti);
-            ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-            ti.size = tbSize = total > (4u << 20) ? (total + 0xFFFFF) & ~0xFFFFFu : 4u << 20;
-            tb = SDL_CreateGPUTransferBuffer(sDev, &ti);
-        }
-        p = tb != NULL ? SDL_MapGPUTransferBuffer(sDev, tb, true) : NULL;
-        for (i = 0; i < sPendingCount; i++) {
-            uint32_t bytes = sPending[i].bytes ? sPending[i].bytes : sPending[i].w * sPending[i].h * 4;
-            if (p != NULL) {
-                SDL_GPUTextureTransferInfo src;
-                SDL_GPUTextureRegion dst;
-                memcpy(p + at, sPending[i].px, bytes);
-                SDL_zero(src);
-                src.transfer_buffer = tb;
-                src.offset = at;
-                SDL_zero(dst);
-                dst.texture = sPending[i].tex;
-                dst.mip_level = sPending[i].level;
-                dst.w = sPending[i].w;
-                dst.h = sPending[i].h;
-                dst.d = 1;
-                SDL_UploadToGPUTexture(copy, &src, &dst, false);
-                at += (bytes + 15) & ~15u;
-            }
-            free(sPending[i].px);
-        }
-        if (p != NULL) {
-            SDL_UnmapGPUTransferBuffer(sDev, tb);
-        }
-    }
-    sPendingCount = 0;
+    texture_uploads(copy);
     /* A picture the game uploaded straight into a display buffer (a movie frame): from GS memory into a 512 x 448
        texture here, then scaled into that buffer's texture before the frame's draws (a fade goes on top). */
     for (i = 0; i < 2; i++) {
@@ -2084,7 +2114,7 @@ static void vk_frame_end(void) {
             /* The picture keeps its shape whatever the window's: 4:3, or 16:9 in widescreen, centred, the rest
                black. (The 512 x 448 buffer is not square-pixelled: it always fills a 4:3 or 16:9 screen.) */
             extern int Port_PageAspectMilli(void); /* plat_stub.c: 4:3 while the menus run, if asked for */
-            float want = (float)Port_PageAspectMilli() / 1000.0f;
+            float want = Arena_PresentAspect(sw,sh,Port_PageAspectMilli());
             Uint32 w = sw, h = sh;
             if ((float)sw > (float)sh * want) {
                 w = (Uint32)((float)sh * want + 0.5f);

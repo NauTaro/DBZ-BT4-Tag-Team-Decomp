@@ -122,6 +122,7 @@ typedef struct PortLobbyView {
     int tourChamp;              /* the champion (an entrant), -1 none yet */
     int tourChoose;             /* the match whose winner the owner chooses (its two games disagreed twice), -1 none */
     int tourReadySides, tourReadySeconds;
+    int tourScore; /* low two bits: left, next two: right, current pairing */
     int tourContinuing;
     int readyCount;             /* places marked ready */
     int entrants;               /* the player places: 2 in versus, up to LOBBY_TOUR in tournament */
@@ -131,7 +132,7 @@ typedef struct PortLobbyView {
 } PortLobbyView;
 
 enum { LOBBY_START = 1, LOBBY_BACK, LOBBY_LEAVE, LOBBY_KICK, LOBBY_MOVE, LOBBY_RULE, LOBBY_READY, LOBBY_OK,
-       LOBBY_TOUR_NEW, LOBBY_TOUR_CALLOFF, LOBBY_TOUR_CHOOSE };
+       LOBBY_TOUR_NEW, LOBBY_TOUR_CALLOFF, LOBBY_TOUR_CHOOSE, LOBBY_TOUR_POINT };
 enum { LOBBY_RULE_BATTLE = 0, LOBBY_RULE_TIME, LOBBY_RULE_SPEED, LOBBY_RULE_ROLLBACK, LOBBY_RULE_DELAY, LOBBY_RULE_MODE,
        LOBBY_RULE_ENTRANTS, LOBBY_RULE_BEAM_CLASH, LOBBY_RULE_ZW_BALANCE };
 #define LOBBY_LONG_BEAM_CLASH (1u << 28)
@@ -153,6 +154,7 @@ static inline int Lobby_TournamentWinsNeeded(int size, int match) {
    places, drawn), TOUR_CALLOFF (the tournament that is on ends without a champion), TOUR_CHOOSE a (the owner's choice
    of the winner of the match its games disagreed on twice: side a, 0 or 1). Done at the game's next blank. */
 void Port_LobbyDo(int what, int a, int b);
+void Port_LobbyAward(int side, int match, unsigned generation, int score);
 void Port_LobbySay(const char *text);     /* a line of chat to everyone in the lobby */
 /* A new lobby, owned by this copy: with a room code (byCode) or on `port`. The rules to start from. 1 = under way. */
 int Port_LobbyCreate(int byCode, int port, int battle, int time, int speed, int rollback, int delay);

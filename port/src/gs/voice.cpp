@@ -8,6 +8,7 @@
 #include "update_sign.h"
 #include "voice_platform.inc"
 #include "voice.h"
+#include "audio_focus.h"
 #include "net_chat.h"
 #include "supabase_signal.h"
 #include "spatial_audio.h"
@@ -308,7 +309,7 @@ static int voiceThread(void *){
             }
             auto &pub=publicPeers[count++];pub.id=p.id;pub.seat=p.seat;pub.team=p.team;pub.muted=p.muted;pub.speaking=now-p.speaking<250&&p.speaking;pub.direct=p.connected;pub.proximity=proximity;SDL_strlcpy(pub.name,p.name.c_str(),sizeof(pub.name));direct+=pub.direct;
         }
-        {short outputPcm[320];for(int i=0;i<320;++i)outputPcm[i]=(short)std::max(-32768.f,std::min(32767.f,mixed[i]*(options.volume/100.f)));if(testAudio)fwrite(outputPcm,sizeof(short),320,testAudio);if(playback)playback.write(outputPcm);}
+        {short outputPcm[320];for(int i=0;i<320;++i)outputPcm[i]=(short)std::max(-32768.f,std::min(32767.f,mixed[i]*(options.volume/100.f)));if(testAudio)fwrite(outputPcm,sizeof(short),320,testAudio);if(playback){Bt4AudioFilter(outputPcm,sizeof(outputPcm));playback.write(outputPcm);}}
         {std::lock_guard<std::mutex>g(v.lock);v.state.capture=(bool)capture||(!options.muted&&!samples.empty()&&inName!="@none");v.state.decoded+=decodedFrames;v.state.count=count;v.state.transmitting=talk;v.state.speaking=speaking;v.state.level=level;memcpy(v.state.peers,publicPeers,sizeof(publicPeers));
             SDL_strlcpy(v.state.status,!playback?"Voice output unavailable; check your audio device.":options.muted?"Listening; microphone muted.":!v.state.capture?"Listening; microphone unavailable.":count==0?"Voice connected; waiting for another player.":direct==count?"Voice connected directly.":"Voice connected; relay available.",sizeof(v.state.status));
             if(getenv("BT4_RENDER_TEST")&&now-stats>=2000){fprintf(stderr,"bt4 voice stats: peers=%d sent=%u received=%u direct=%u relay=%u capture=%d played=%u\n",count,v.state.sent,v.state.received,v.state.direct,v.state.relayed,v.state.capture,playback.played());fflush(stderr);stats=now;}

@@ -24,16 +24,26 @@ static bool cloudStoreSession(const Sj &reply,Identity &i=identities[2]){
     if(u==reply.end()||!u->is_object()||str(*u,"id").size()!=36||access.empty()||access.size()>8192||refresh.empty()||refresh.size()>1024)return false;
     i.access=std::move(access);i.refresh=std::move(refresh);i.user=str(*u,"id");i.renewAt=SDL_GetTicks()+840000;saveIdentityFor(i);return true;
 }
-static bool cloudAuthenticate(long *status=nullptr,bool allowNew=true){
+static bool cloudAuthenticate(long *status=nullptr,bool allowNew=true,Sj *failure=nullptr){
     long httpStatus=0;
     long *requestStatus=status?status:&httpStatus;
     *requestStatus=0;
     auto &i=identities[2];if(!i.access.empty()&&SDL_GetTicks()<i.renewAt)return true;
     if(!identitySlotFor(i,cloudPreview()?"cloudflare-v5-diostube-preview":"cloudflare-v5"))return false;
-    Sj answer;
+    Sj scratch;
+    Sj &answer=failure?*failure:scratch;
+    answer=Sj();
     const bool recovering=!i.user.empty()||!i.refresh.empty();
     if(!i.refresh.empty()){
-        if(http("/v5/auth/refresh",{{"refresh_token",i.refresh}},false,answer,false,cloudHost,nullptr,false,requestStatus))return cloudStoreSession(answer);
+        // Only retry renewal. Never repeat creation, migration, or password submission.
+        for(int attempt=0;attempt<2;++attempt){
+            answer=Sj();
+            if(http("/v5/auth/refresh",{{"refresh_token",i.refresh}},false,answer,false,cloudHost,nullptr,false,requestStatus))return cloudStoreSession(answer);
+            const long code=*requestStatus;
+            if(!failure||attempt||state.quit||(code!=0&&code!=502&&code!=503&&code!=504))break;
+            SDL_Delay(400);
+            if(state.quit)return false;
+        }
         // A rejected local token must not permanently block every menu. Recover
         // using an existing, authenticated legacy identity, never a nickname or
         // a fresh anonymous account. Temporary transport failures keep the token.
@@ -71,7 +81,11 @@ static bool cloudAuthenticate(long *status=nullptr,bool allowNew=true){
         break;
     }
     activeProject=previous;
-    if(found||recovering||!allowNew)return success;
+    if(found||recovering||!allowNew){
+        if(!success&&failure&&str(answer,"error").empty()&&(*requestStatus==401||(*requestStatus==0&&recovering&&!found)))
+            answer=Sj{{"error","AUTH_REQUIRED"}};
+        return success;
+    }
     return http("/v5/auth/start",Sj::object(),false,answer,false,cloudHost,nullptr,false,requestStatus)&&cloudStoreSession(answer);
 }
 static void cloudRecordBan(const Sj &body);
@@ -85,7 +99,103 @@ static void cloudRecordBan(const Sj &body){
     state.banned=true;
     state.banReason=str(body,"reason");
 }
+
+// Only the signaling thread supplies an authenticated session. The file
+// reader sees one complete generation or nothing, never partial downloads.
+struct DuelStore {
+    std::mutex mutex;
+    std::string generation;
+    unsigned mask=0, epoch=0;
+    Uint64 deadline=0;
+    bool started=false, done=false, ready=false;
+    std::array<std::string,6> bytes;
+} duelStore;
+extern "C" void Bt4DuelRequest(const char *generation,unsigned mask){
+    auto &s=duelStore;
+    std::lock_guard<std::mutex> g(s.mutex);
+    if(s.generation==generation && s.mask==mask)return;
+    ++s.epoch;s.mask=mask;s.generation=generation;s.bytes={};
+    s.started=s.done=s.ready=false;s.deadline=SDL_GetTicks()+12000;
+}
+extern "C" int Bt4DuelPending(void){
+    auto &s=duelStore;
+    std::lock_guard<std::mutex> g(s.mutex);
+    if(!s.mask||s.done)return 0;
+    if(SDL_GetTicks()<s.deadline)return 1;
+    ++s.epoch;s.done=true;return 0;
+}
+extern "C" long Bt4DuelRead(int index,long offset,void *dst,size_t count){
+    auto &s=duelStore;
+    std::lock_guard<std::mutex> g(s.mutex);
+    if(!s.ready)return -1;
+    if(index==-1)return 1;
+    if(index<0||index>=6||offset<0||s.bytes[index].empty())return -1;
+    const auto &b=s.bytes[index];
+    if(!dst)return (long)b.size();
+    if((size_t)offset>=b.size())return 0;
+    count=std::min(count,b.size()-(size_t)offset);
+    memcpy(dst,b.data()+offset,count);
+    return (long)count;
+}
+struct DuelTransfer {
+    std::string generation,access;
+    unsigned epoch,mask;
+    std::atomic<bool> finished{false};
+    SDL_Thread *thread=nullptr;
+    static int run(void *arg){
+        auto &job=*static_cast<DuelTransfer*>(arg);
+        static const struct {size_t size;const char *hash;} manifest[]={
+            {534528,"042533c50a8de5d37c12547370534a40326fe81d740d8c0e05ae072b8314883a"},
+            {567296,"abbcf4a0ac5b6482d37b0c014887268644cb70caf1cea9e7262986b25810c3bc"},
+            {573440,"d087d8cc13ded1655a4d39d626a2e9267cdcd50becd173dc9afebf9463c8bb45"},
+            {647168,"d883e9d8c68cfb25b24e3ca0658ee3ae6b85cb2c88cec9eac7d47ab12094e1c6"},
+            {714752,"ba636826ff230e4d393ebaedcdc33e7922ae18af2579c26b401c890f61b5e5ba"},
+            {976896,"b800bd6f64304f3da4ed3669fc6a1dae41359679f648285f9364595a59518406"},
+        };
+        auto &s=duelStore;
+        std::array<std::string,6> data;
+        bool ok=true;
+        for(int i=0;i<6 && ok;i++){
+            if(!(job.mask&(i==5?2u:1u)))continue;
+            {
+                std::lock_guard<std::mutex> g(s.mutex);
+                if(s.epoch!=job.epoch || SDL_GetTicks()>=s.deadline){ok=false;break;}
+            }
+            Sj unused;
+            ok=http("/v5/duel-model",{{"index",i},{"generation",job.generation}},true,unused,
+                    false,cloudHost,&job.access,false,nullptr,&data[i]);
+            if(!ok||data[i].size()!=manifest[i].size){ok=false;break;}
+            char hash[65];UpdSha256_Hex(data[i].data(),data[i].size(),hash);
+            ok=!strcmp(hash,manifest[i].hash);
+        }
+        {
+            std::lock_guard<std::mutex> g(s.mutex);
+            if(s.epoch==job.epoch){
+                s.done=true;
+                if(ok && SDL_GetTicks()<s.deadline){s.bytes=std::move(data);s.ready=true;}
+            }
+        }
+        job.access.clear();job.finished=true;return 0;
+    }
+    void poll(bool authenticated){
+        if(thread && finished){SDL_WaitThread(thread,nullptr);thread=nullptr;}
+        if(thread||!authenticated||cloudPreview()||identities[2].access.empty())return;
+        auto &s=duelStore;
+        std::lock_guard<std::mutex> g(s.mutex);
+        if(!s.mask||s.started||s.done)return;
+        epoch=s.epoch;generation=s.generation;mask=s.mask;access=identities[2].access;
+        s.started=true;finished=false;
+        thread=SDL_CreateThread(run,"BT4 duel models",this);
+        if(!thread){s.done=true;access.clear();}
+    }
+    ~DuelTransfer(){
+        Bt4DuelRequest("",0);
+        if(thread)SDL_WaitThread(thread,nullptr);
+    }
+};
+
 static int cloudEntry(void*){
+    DuelTransfer transfer;
     const bool diagnostics=SDL_getenv("BT4_SIGNAL_DIAGNOSTICS")!=nullptr;
     const bool forceHttp=SDL_getenv("BT4_SIGNAL_HTTPS_ONLY")!=nullptr;
     std::unique_ptr<VoiceWs> socket;bool ready=false,onlineMenu=false,authSent=false,identityReady=false;
@@ -136,6 +246,7 @@ static int cloudEntry(void*){
         auto now=SDL_GetTicks();bool wanted;
         const int login = cloudAccountTick();
         if (login == 2) {
+            Bt4DuelRequest("",0);
             pending.clear();
             disconnect();
             searching = {false,false};
@@ -202,6 +313,7 @@ static int cloudEntry(void*){
         }
         bool expired=false;for(const auto &p:pending)if(now>p.second.second+12000){expired=true;break;}
         if(expired){disconnect();continue;}
+        transfer.poll(identityReady);
         Job job;bool have=false;
         // A proxy may permit HTTPS but reject WebSocket upgrades. Retained
         // descriptors/signals make that fallback usable without lost offers.

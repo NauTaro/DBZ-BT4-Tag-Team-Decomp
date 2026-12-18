@@ -1623,7 +1623,16 @@ void Port_GsVif1Chain(uint32_t tadr, int tte) {
         extern void GsGpu_InterpHurry(int on); /* gs_draw.c: the next list is here: the tick's real picture at once */
         GsGpu_InterpHurry(1);
         render_wait(); /* the previous list must be finished before this one starts (the PS2's sceGsSyncPath) */
-    } else {
+    }
+    /* At this handoff both back ends are idle. Sample the non-rollback clock
+       here, not from a renderer that may still be finishing an older tick. */
+    {
+        extern void GsGpu_DuelBegin(uint64_t now, unsigned live, uint64_t waited, int replay);
+        extern unsigned gPortLiveBlanks;
+        extern uint64_t gPortNetWaitNs;
+        GsGpu_DuelBegin(now_ns(),gPortLiveBlanks,gPortNetWaitNs,gPortResim);
+    }
+    if (!sThreaded) {
         run_chain(tadr, tte);
     }
     /* The frame's work ends here. Time it (BT3_GS_VERBOSE), then keep 30 frames per second. */

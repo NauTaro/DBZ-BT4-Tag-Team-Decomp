@@ -19,7 +19,7 @@ enum { ZWS_FAILURE_BUILD, ZWS_FAILURE_TIMEOUT, ZWS_FAILURE_TRANSFER, ZWS_FAILURE
 static const char sharingTimeout[]="Sharing characters timed out. No match was started.";
 static const char transferFailure[]="The character transfer failed. No match was started.";
 static const char rosterMismatch[]="The reconstructed characters differ between the two games.";
-extern unsigned long long Port_ModsFingerprint(void);
+extern unsigned long long Port_ModsCommitFingerprint(void);
 typedef struct ZwSyncLink {struct ZwSync *s;int id;ZwTransfer *t;} ZwSyncLink;
 struct ZwSync {
     ZwsSend send;void *context;
@@ -136,7 +136,7 @@ ZwSync *Zws_Member(ZwsSend send,void *ctx){return make(send,ctx);}
 ZwSync *Zws_SpectatorOwner(uint32_t epoch,ZwsSend send,void *ctx){
     ZwSync *s=make(send,ctx);if(!s)return NULL;
     s->owner=1;s->peers=2;s->epoch=epoch|1u;s->phase=2;s->buildDone=1;
-    s->manifest=Port_ModsFingerprint();s->readyMask=s->commitMask=1;
+    s->manifest=Port_ModsCommitFingerprint();s->readyMask=s->commitMask=1;
     if(!PortZw_NetCatalog(&s->combined,&s->combinedSize) || !link_new(s,1) ||
        !Zwt_StartBorrowed(s->link[1].t,s->combined,s->combinedSize,(uint64_t)s->epoch+0x100000000ull,SDL_GetTicksNS()/NS_MS))
         fail(s,"Could not share the match's characters with the spectator.");
@@ -207,13 +207,19 @@ void Zws_Receive(ZwSync *s,int peer,const uint8_t *b,int n,uint64_t now){
     if(s->owner && peer>0 && peer<s->peers){
         uint64_t h=(uint64_t)ZwRecipe_Get(b+16)|(uint64_t)ZwRecipe_Get(b+20)<<32;
         if(type==ZWS_READY && phase==2 && s->buildDone){
-            if(h!=s->manifest)fail(s,rosterMismatch);
+            if(h!=s->manifest){
+                fprintf(stderr,"bt3: warriors net: roster fingerprint mismatch local=%016llx peer=%016llx\n",(unsigned long long)s->manifest,(unsigned long long)h);
+                fail(s,rosterMismatch);
+            }
             else s->readyMask|=1u<<peer;
         }
         if(type==ZWS_COMMITTED && phase==2 && s->buildDone && (s->readyMask&(1u<<peer)))s->commitMask|=1u<<peer;
     }else if(!s->owner && peer==0 && type==ZWS_COMMIT && s->buildDone){
         uint64_t h=(uint64_t)ZwRecipe_Get(b+16)|(uint64_t)ZwRecipe_Get(b+20)<<32;
-        if(h!=s->manifest)fail(s,rosterMismatch);
+        if(h!=s->manifest){
+                fprintf(stderr,"bt3: warriors net: roster fingerprint mismatch local=%016llx peer=%016llx\n",(unsigned long long)s->manifest,(unsigned long long)h);
+                fail(s,rosterMismatch);
+            }
         else {s->state=1;s->committed=1;control(s,0,ZWS_COMMITTED,0,0);}
     }
 }
@@ -240,7 +246,7 @@ void Zws_Tick(ZwSync *s,uint64_t now){
             if(!s->owner && s->phase==1 && !Zwt_StartBorrowed(s->link[0].t,s->own,s->ownSize,s->epoch,now/NS_MS))fail(s,"Could not send character recipes.");
         }else if(s->state>=0){
             if(PortZw_NetBuildStep(s->error,sizeof(s->error))!=1)fail(s,s->error);
-            else {s->buildDone=1;s->manifest=Port_ModsFingerprint();s->readyMask|=1;s->commitMask|=1;}
+            else {s->buildDone=1;s->manifest=Port_ModsCommitFingerprint();s->readyMask|=1;s->commitMask|=1;}
         }
     }
     for(i=0;i<8;i++)if(s->link[i].t && !s->state){

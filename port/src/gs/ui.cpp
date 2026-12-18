@@ -152,6 +152,7 @@ int Port_NetSpecStatus(int *out);                            // ... catching up 
 int Port_NetWatchers(void);                                  // how many watch this match (the players)
 const char *Port_NetWatcher(int i);                          // ... their names
 }
+static std::atomic<bool> modernMouse;
 static bool sReady, sOpen;
 static MenuTranslationOption sLanguages[256];
 static int sLanguageCount, sLanguageChoice;
@@ -175,6 +176,9 @@ static int sForceTab = -1;                     // BT3_UI_OPEN=<tab>: open at sta
 static int sTab;                               // the settings tab that is open
 #ifdef BT4_SETTINGS_REDESIGN
 static int sOptionsCategory = -1;
+static bool padIndex=true, padEnter=false, padBlocked=false, padUsing=false;
+static int padPage[6]={0,2,4,3,7,9};
+extern void Bt4SettingsPadMode(bool enabled);
 static Uint64 sOptionsOpened, sOptionsChanged;
 static SDL_AtomicInt sOptionsSound;
 extern "C" int Ui_TakeOptionsSound(void) { return SDL_SetAtomicInt(&sOptionsSound,0)-1; }
@@ -326,9 +330,6 @@ static const char *f1_text(const char *english) {
         {"Camera speed", "Velocidad de cámara", "Velocidade da câmera"},
         {"Camera zoom", "Zoom de cámara", "Zoom da câmera"},
         {"Reset camera", "Restablecer cámara", "Redefinir câmera"},
-        {"Close F1 to control the camera. WASD: move; Q/E: descend/ascend; arrows: turn; Shift: accelerate; +/-: zoom.", "Cierra F1 para controlar la cámara. WASD: mover; Q/E: bajar/subir; flechas: girar; Shift: acelerar; +/-: zoom.", "Feche F1 para controlar a câmera. WASD: mover; Q/E: descer/subir; setas: girar; Shift: acelerar; +/-: zoom."},
-        {"Controller: left stick moves, right stick turns, L1/R1 descend/ascend, L2/R2 zoom, L3 accelerates.", "Mando: palanca izquierda para mover, derecha para girar, L1/R1 para bajar/subir, L2/R2 para zoom y L3 para acelerar.", "Controle: analógico esquerdo move, direito gira, L1/R1 descem/sobem, L2/R2 ajustam o zoom e L3 acelera."},
-        {"Camera controls replace your local fighter controls during battle. Start still opens the pause menu.", "Durante el combate, los controles de cámara sustituyen a los de tu luchador local. Start sigue abriendo el menú de pausa.", "Durante a batalha, os comandos da câmera substituem os do seu lutador local. Start continua abrindo o menu de pausa."},
         {"Spanish (text and voices)", "Español (textos y voces)", "Espanhol (texto e vozes)"},
         {"English (text and voices)", "Inglés (textos y voces)", "Inglês (texto e vozes)"},
         {"New update available. Restart required.", "Nueva actualización disponible, requiere reiniciar.", "Nova atualização disponível. É necessário reiniciar."},
@@ -380,6 +381,11 @@ static const char *f1_text(const char *english) {
         {"Test", "Probar", "Testar"},
         {"Reset", "Restablecer", "Redefinir"},
         {"Internal resolution", "Resolución interna", "Resolução interna"},
+        {"Stage detail distance","Distancia de detalle del escenario","Distância de detalhes do cenário"},
+        {"Automatic","Automática","Automática"},
+        {"Near","Corta","Curta"},
+        {"Medium distance","Media","Média"},
+        {"Full distance","Completa","Completa"},
         {"Performance mode", "Modo rendimiento", "Modo de desempenho"},
         {"Disables DirectInput to reduce controller-related stutter. Takes effect after restarting the game.", "Desactiva DirectInput para reducir los tirones causados por el mando. Se aplica al reiniciar.", "Desativa o DirectInput para reduzir travamentos causados pelo controle. Entra em vigor ao reiniciar."},
         {"Reduces resolution, post-processing and weather. Attack effects stay visible. Disable it to restore your previous quality settings.", "Reduce la resolución, el posprocesado y los efectos ambientales. Los ataques siguen siendo visibles. Al desactivarlo, recuperas tus ajustes de calidad anteriores.", "Reduz a resolução, o pós-processamento e os efeitos ambientais. Os ataques continuam visíveis. Desative para restaurar suas configurações de qualidade anteriores."},
@@ -446,7 +452,7 @@ static const char *f1_text(const char *english) {
         {"Strength", "Intensidad", "Intensidade"},
         {"No controller", "Sin mando", "Sem controle"},
         {"None", "Ninguno", "Nenhum"},
-        {"Performance mode: 1x resolution, reduced post-processing and no HD texture pack. Your other renderers keep their saved quality settings.", "Modo de rendimiento: resolución 1x, posprocesado reducido y sin paquete de texturas HD. Los demás renderizadores conservan sus ajustes de calidad.", "Modo de desempenho: resolução 1x, pós-processamento reduzido e sem pacote de texturas HD. Os outros renderizadores mantêm as configurações de qualidade salvas."},
+        {"Performance mode: 0.75x resolution, reduced post-processing and no HD texture pack. Your other renderers keep their saved quality settings.", "Modo de rendimiento: resolución 0,75x, posprocesado reducido y sin paquete de texturas HD. Los demás renderizadores conservan sus ajustes de calidad.", "Modo de desempenho: resolução 0,75x, pós-processamento reduzido e sem pacote de texturas HD. Os outros renderizadores mantêm as configurações de qualidade salvas."},
         {"4:3 (original)", "4:3 (original)", "4:3 (original)"},
         {"How finely the game is drawn. 1x is the PlayStation 2's own resolution.\nHigher is sharper and uses more video memory.", "Nivel de detalle de la imagen. 1x es la resolución original de PlayStation 2.\nLos valores mayores ofrecen más nitidez y usan más memoria de vídeo.", "Nível de detalhe da imagem. 1x é a resolução original do PlayStation 2.\nValores maiores oferecem mais nitidez e usam mais memória de vídeo."},
         {"How the display of a fight, the menus and text are drawn above 1x internal resolution.\nSharp: each of the PlayStation 2's pixels is a block. Smooth: as an emulator shows them.\nNo difference at 1x.", "Cómo se muestran los combates, los menús y los textos por encima de la resolución interna 1x.\nNítido: cada píxel de PlayStation 2 forma un bloque. Suave: como en un emulador.\nNo hay diferencia en 1x.", "Como as lutas, os menus e os textos são exibidos acima da resolução interna 1x.\nNítido: cada pixel do PlayStation 2 forma um bloco. Suave: como em um emulador.\nNão há diferença em 1x."},
@@ -1080,7 +1086,10 @@ static void language_choose(int choice) {
     sLanguageRestartPending = true;
 }
 
+extern "C" void Bt4AudioWindow(SDL_Window *);
+extern "C" void Bt4AudioEvent(const SDL_Event *);
 int Ui_Init(SDL_Window *window, SDL_GPUDevice *device, void *gl_context, const char *gpu_name) {
+    Bt4AudioWindow(window);
     sGL = 0;
     static const char *fonts[] = { // a proportional system font if there is one; else the library's built-in font
         "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -1234,9 +1243,11 @@ static void set_open(bool open) {
     if (open != sOpen) {
         options_sound(open ? 1 : 2);
         if (open) {
+            padIndex=true;
+            padEnter=false;
+            padUsing=false;
             sOptionsCategory = 0;
-            sForceTab = 0;
-            sTab = 0;
+            sForceTab = sTab = padPage[0];
             sOptionsOpened = sOptionsChanged = SDL_GetTicks();
         }
     }
@@ -1250,7 +1261,7 @@ static void set_open(bool open) {
 
 static void capture(int kind, int player, int action) {
     sCapKind = kind; sCapPlayer = player; sCapAction = action; gPortInputCapture = 1;
-    sCapUntil = SDL_GetTicks() + 5000;
+    sCapUntil = SDL_GetTicks() + (kind==2?5000:15000);
     sPadHold = true;
 }
 
@@ -1829,6 +1840,7 @@ static int chat_event(const SDL_Event *ev) {
 }
 
 int Ui_Event(const SDL_Event *ev) {
+    Bt4AudioEvent(ev);
     PortVoice_Event(ev);
     if (!sReady) {
         return 0;
@@ -1905,6 +1917,9 @@ int Ui_Event(const SDL_Event *ev) {
                ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev->type == SDL_EVENT_MOUSE_BUTTON_UP || ev->type == SDL_EVENT_MOUSE_WHEEL;
     }
     if (!sOpen) {
+        if(modernMouse.load() && (ev->type==SDL_EVENT_MOUSE_WHEEL || ev->type==SDL_EVENT_MOUSE_MOTION ||
+            ev->type==SDL_EVENT_MOUSE_BUTTON_DOWN || ev->type==SDL_EVENT_MOUSE_BUTTON_UP))
+            ImGui_ImplSDL3_ProcessEvent(ev);
         return 0;
     }
     if (sCapKind != 0) { // the next key or button is the binding; Esc leaves it as it was, Delete clears it
@@ -1924,6 +1939,10 @@ int Ui_Event(const SDL_Event *ev) {
                    (ev->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || ev->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
             bind(ev->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? PORT_PAD_LT : PORT_PAD_RT);
             done = true;
+        }
+        if (sCapKind==1 && ev->type==SDL_EVENT_GAMEPAD_BUTTON_DOWN && ev->gbutton.button==SDL_GAMEPAD_BUTTON_EAST) {
+            sPadHold=true;
+            done=true;
         }
         if (done) {
             sCapKind = 0;
@@ -2023,6 +2042,17 @@ static void video_tab(PortVideo &v) {
     if(ImGui::Button(hudLabel))PortHud_Toggle();
     ImGui::Separator();
     bool performance = v.performance != 0;
+    int distance=ImClamp(Port_Setting("stage_detail",0),0,3);
+    const char *choices[]={"Automatic","Near","Medium distance","Full distance"};
+    if(ImGui::BeginCombo(options_value_label("Stage detail distance"),f1_text(choices[distance]))){
+        for(int k=0;k<4;k++){
+            if(ImGui::Selectable(f1_text(choices[k]),k==distance)){
+                Port_SettingSave("stage_detail",k);Port_SettingsWrite();
+            }
+            if(k==distance)ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
     if (options_toggle("Performance mode", &performance)) v.performance = performance;
     ImGui::SetItemTooltip(f1_text("Reduces resolution, post-processing and weather. Attack effects stay visible. Disable it to restore your previous quality settings."));
 #ifdef _WIN32
@@ -2636,13 +2666,56 @@ static void online_tab(void) {
 
 // The existing free, tracking and overview camera controls.
 static void spectator_tab(void) {
-    bool cinematic=Port_SpecialMoveCameras(-1)!=0;
-    if(ImGui::Checkbox(f1_text("Special-move cinematic cameras"),&cinematic))Port_SpecialMoveCameras(cinematic);
-    ImGui::SetItemTooltip(f1_text("Turn off to keep the regular fight framing during special and ultimate moves. Attack animations, damage and timing are unchanged."));
-    ImGui::Separator();
     int mode=PortSpectator_Mode();
     const char *modes[]={"Game camera","Free camera","Follow fighter","Fight overview"};
+    const int lang=f1_language();
+    const bool xbox=PortInput_XboxGlyphs(0);
+    const char *guide[][3]={
+        {"Cámara libre","Free camera","Câmera livre"},
+        {"Mando","Controller","Controle"},
+        {"Teclado","Keyboard","Teclado"},
+        {"Mover","Move","Mover"},
+        {"Girar","Turn","Girar"},
+        {"Bajar / subir","Down / up","Descer / subir"},
+        {"Alejar / acercar","Zoom out / in","Afastar / aproximar"},
+        {"Acelerar","Speed up","Acelerar"},
+        {"Palanca izquierda","Left stick","Analógico esquerdo"},
+        {"Palanca derecha","Right stick","Analógico direito"},
+        {"Flechas","Arrow keys","Setas"},
+        {"Selecciona Cámara libre y cierra el menú para mover la cámara.",
+         "Select Free camera and close the menu to move the camera.",
+         "Selecione Câmera livre e feche o menu para mover a câmera."},
+        {"Mientras controlas la cámara, no puedes mover a tu luchador. Pulsa Start para pausar.",
+         "While you control the camera, you cannot move your fighter. Press Start to pause.",
+         "Enquanto controla a câmera, você não pode mover seu lutador. Pressione Start para pausar."}
+    };
+    const char *pad[]={guide[8][lang],guide[9][lang],xbox?"LB / RB":"L1 / R1",xbox?"LT / RT":"L2 / R2",xbox?"LS":"L3"};
+    const char *keys[]={"W A S D",guide[10][lang],"Q / E","- / +","Shift"};
+    const float width=ImGui::GetContentRegionAvail().x;
+    const float size=ImGui::GetFontSize();
+    const bool side=width>=36*size;
+    ImGui::BeginGroup();
     for(int n=0;n<4;n++)if(ImGui::RadioButton(f1_text(modes[n]),mode==n)){PortSpectator_SetMode(n);mode=n;}
+    ImGui::EndGroup();
+    if(side) ImGui::SameLine(width*.36f);
+    ImGui::PushFont(nullptr,size*.82f);
+    if(ImGui::BeginTable("camera-guide",3,ImGuiTableFlags_RowBg|ImGuiTableFlags_SizingStretchProp)){
+        ImGui::TableSetupColumn("action",ImGuiTableColumnFlags_WidthStretch,35);
+        ImGui::TableSetupColumn("pad",ImGuiTableColumnFlags_WidthStretch,40);
+        ImGui::TableSetupColumn("keys",ImGuiTableColumnFlags_WidthStretch,25);
+        for(int i=0;i<6;++i){
+            ImGui::TableNextRow();
+            if(!i) ImGui::PushStyleColor(ImGuiCol_Text,options_accent());
+            for(int j=0;j<3;++j){
+                ImGui::TableSetColumnIndex(j);
+                ImGui::TextWrapped("%s",!i?guide[j][lang]:j==0?guide[i+2][lang]:j==1?pad[i-1]:keys[i-1]);
+            }
+            if(!i) ImGui::PopStyleColor();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::PopFont();
+    ImGui::Separator();
     ImGui::BeginDisabled(mode==0);
     if(mode==2) {
         int actor=PortSpectator_Target()+1,count=PortSpectator_Count();
@@ -2657,9 +2730,8 @@ static void spectator_tab(void) {
     ImGui::EndDisabled();ImGui::Separator();
     bool hidden=PortHud_Hidden()!=0;
     if(ImGui::Checkbox(f1_text("Hide HUD"),&hidden))PortHud_SetHidden(hidden);
-    ImGui::TextWrapped("%s",f1_text("Close F1 to control the camera. WASD: move; Q/E: descend/ascend; arrows: turn; Shift: accelerate; +/-: zoom."));
-    ImGui::TextWrapped("%s",f1_text("Controller: left stick moves, right stick turns, L1/R1 descend/ascend, L2/R2 zoom, L3 accelerates."));
-    ImGui::TextWrapped("%s",f1_text("Camera controls replace your local fighter controls during battle. Start still opens the pause menu."));
+    ImGui::TextWrapped("%s",guide[11][lang]);
+    ImGui::TextWrapped("%s",guide[12][lang]);
 }
 
 static void update_prompt_draw(void) {
@@ -2714,6 +2786,86 @@ static void update_prompt_draw(void) {
     ImGui::EndPopup();
 }
 
+static std::atomic<int> modernPose[2];
+extern "C" int ModernPose(int side){return modernPose[side&1].load();}
+static void modernControls(bool visible,bool single=false){
+    static float yaw[2],zoom[2]={1,1};
+    static int drag=-1,previous=-1;
+    const int owner=visible && !single && Port_NetActive() && !Port_NetSpectating() ? (Port_NetMe()&1) : -1;
+    if(!visible || previous!=owner){
+        for(int i=0;i<2;i++){yaw[i]=0;zoom[i]=1;modernPose[i]=0;}
+        drag=-1;previous=owner;if(!visible)return;
+    }
+    if(sOpen)return;
+    auto &io=ImGui::GetIO();
+    int hover=owner>=0?owner:!single && io.MousePos.x>=gUiPresentX+gUiPresentW*.5f;
+    if(ImGui::IsMouseClicked(0))drag=hover;
+    if(!ImGui::IsMouseDown(0))drag=-1;
+    float dt=ImClamp(io.DeltaTime,.001f,.05f);
+    for(int i=0;i<2;i++){
+        if(owner>=0 && i!=owner){modernPose[i]=0;continue;}
+        PortStickView v={};PortInput_StickView(owner>=0?0:i,&v);
+        auto axis=[](float x){return (x<0?-1.f:1.f)*ImMax(0.f,(fabsf(x)-.2f)*1.25f);};
+        yaw[i]+=axis(v.raw[1][0])*dt*3.f;
+        zoom[i]-=axis(v.raw[1][1])*dt*.65f;
+        if(i==drag)yaw[i]+=io.MouseDelta.x*7.f/ImMax(1.f,(float)gUiPresentW);
+        if(i==hover){zoom[i]+=io.MouseWheel*.075f;if(ImGui::IsMouseDoubleClicked(0)){yaw[i]=0;zoom[i]=1;}}
+        zoom[i]=ImClamp(zoom[i],.72f,1.32f);yaw[i]=fmodf(yaw[i],6.2831853f);
+        modernPose[i]=((int)(zoom[i]*1000+.5f)<<16)|((int)(yaw[i]*1000)&65535);
+    }
+}
+#include "arena_ui.inc"
+// Offline training input fixture. The same settings controls persist the change.
+static std::atomic<int> demoTick{0};
+static ImVec2 demoTarget;
+extern "C" int Arena_Demo(){
+    int zero=0;
+    demoTick.compare_exchange_strong(zero,1);
+    return demoTick.load();
+}
+static void modernOptions() {
+    bool arena=Port_Setting("arena_select",0)!=0;
+    if(ImGui::Checkbox("Modern Roster",&arena)){
+        Port_SettingSave("arena_select",arena); Port_SettingsWrite();
+    }
+    if(demoTick.load()>0){
+        demoTarget=ImGui::GetItemRectMin();
+        demoTarget.x+=12; demoTarget.y+=12;
+    }
+    if(arena){
+        int volume=ImClamp(Port_Setting("arena_zip_volume",30),0,100);
+        if(ImGui::SliderInt(profile_label("Teleport volume","Volumen del teletransporte","Volume do teletransporte"),&volume,0,100,"%d%%",ImGuiSliderFlags_AlwaysClamp)){
+            Port_SettingSave("arena_zip_volume",volume);Port_SettingsWrite();
+        }
+        bool soft=Port_Setting("arena_zip_soft",0)!=0;
+        if(ImGui::Checkbox(profile_label("Lower teleport pitch","Teletransporte más grave","Teletransporte mais grave"),&soft)){
+            Port_SettingSave("arena_zip_soft",soft);Port_SettingsWrite();
+        }
+        // B14 Rev2 map IDs (decimal), excluding markers and the random tile.
+        static const int ids[]={-1,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,39,40,41,42,44,45,46,47,48,50,51,52,56,57,58,59,60,61,65,66,67,68,70,72,73,75,76,78,79,80};
+        int stage=Port_Setting("arena_stage",0);
+        auto mapLabel=[](int id,char *out){
+            const char *name=id<0?profile_label("Original","Original","Original"):
+                id==0?profile_label("Grassland","Pradera","Pradaria"):
+                id==25?profile_label("Night","Noche","Noite"):nullptr;
+            if(id<0)snprintf(out,80,"%s",name);
+            else snprintf(out,80,"%02d  %s",id,name?name:"");
+        };
+        char preview[80];mapLabel(stage,preview);
+        if(ImGui::BeginCombo(profile_label("3D stage","Escenario 3D","Cenário 3D"),preview)){
+            for(int id:ids){
+                char option[80];mapLabel(id,option);
+                if(ImGui::Selectable(option,id==stage)){
+                    Port_SettingSave("arena_stage",id);Port_SettingsWrite();
+                }
+                if(id==stage)ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::TextWrapped("%s",profile_label("Right stick or left drag to rotate. Stick up/down or wheel to zoom. Reopen to change stage.","Girá con la palanca derecha o arrastrando con clic izquierdo. Acercá con la palanca vertical o la rueda. Volvé a entrar para cambiar el mapa.","Gire com o analógico direito ou arraste com o botão esquerdo. Use o eixo vertical ou a roda para zoom. Reabra para mudar o mapa."));
+    }
+    ImGui::Separator();
+}
 static void ui_tab(PortVideo &v) {
 #ifdef BT4_SETTINGS_REDESIGN
     const int palette = options_palette_index();
@@ -2853,6 +3005,14 @@ static const char *online_disc_track_name(int offset, char *fallback, size_t cap
     return fallback;
 }
 
+extern "C" void Port_Audition(const char *);
+static char sampleKey[128];
+static Uint64 sampleSince;
+static bool samplePlaying,sampleHovered;
+static void sample_end(){
+    if(samplePlaying)Port_Audition(nullptr);
+    samplePlaying=false;sampleKey[0]=0;
+}
 static void online_menu_music() {
     char saved[96], titlePath[512], discName[96], key[24];
     Port_SettingText("online_menu_music","default",saved,sizeof(saved));
@@ -2877,8 +3037,19 @@ static void online_menu_music() {
     }
 
     if (ImGui::BeginCombo(options_value_label("Online menu music"),preview,ImGuiComboFlags_HeightLarge)) {
+        ImGui::TextDisabled("%s",f1_language()==1?"Listen by highlighting a track":f1_language()==2?"Destaque uma faixa para ouvir":"Resaltá un tema para escucharlo");
         auto select = [&](const char *name,const char *value) {
-            if (ImGui::Selectable(name,!strcmp(saved,value))) {
+            bool picked=ImGui::Selectable(name,!strcmp(saved,value));
+            if(ImGui::IsItemHovered() || (ImGui::IsItemFocused() && !ImGui::IsWindowHovered())){
+                sampleHovered=true;
+                if(strcmp(sampleKey,value)){
+                    sample_end();SDL_strlcpy(sampleKey,value,sizeof sampleKey);sampleSince=SDL_GetTicks();
+                }else if(!samplePlaying && SDL_GetTicks()-sampleSince>=280){
+                    Port_Audition(value);samplePlaying=true;
+                }
+            }
+            if (picked) {
+                sample_end();
                 Port_SettingTextSave("online_menu_music",value);
                 Port_SettingsWrite();
             }
@@ -3248,39 +3419,86 @@ static void sticks_panel(int player) {
     }
 }
 
-static void controls_tab(void) {
-    static int player;
-    char label[96];
-    int count = 0;
+static const char *controls_text(const char *es,const char *en,const char *pt) {
+    int language=f1_language();
+    return language==0?es:language==2?pt:en;
+}
 
-    ImGui::RadioButton(f1_text("Player 1"), &player, 0);
-    UiA11y_Radio(player == 0);
+// Keep navigation independent of gameplay bindings, even after clearing an action.
+static bool controls_choice(const char *name,bool selected,float width) {
+    ImGui::PushStyleColor(ImGuiCol_Button,selected?options_accent():IM_COL32(78,130,161,62));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered,selected?options_accent():IM_COL32(72,119,151,200));
+    ImGui::PushStyleColor(ImGuiCol_Text,selected?IM_COL32(14,22,34,255):IM_COL32(240,246,252,255));
+    bool pressed=ImGui::Button(name,ImVec2(width,ImGui::GetFrameHeight()*1.12f));
+    ImGui::PopStyleColor(3);
+    return pressed;
+}
+
+static void controls_tab(void) {
+    static int player,group;
+    char label[256];
+    int count = 0;
+    const float gap=ImGui::GetStyle().ItemSpacing.x;
+    const float width=ImGui::GetContentRegionAvail().x;
+    const float half=(width-gap)*.5f;
+    const char *groups[]={controls_text("Botones","Buttons","Botões"),controls_text("Movimiento","Movement","Movimento"),
+        controls_text("Atajos","Shortcuts","Atalhos"),controls_text("Ajustes","Tuning","Ajustes")};
+    if(!padIndex && pad_pressed(ImGuiKey_GamepadFaceUp)) {player=1-player; padEnter=true;}
+    if(!padIndex && pad_pressed(ImGuiKey_GamepadFaceLeft)) {group=(group+1)%4; padEnter=true;}
+    if(controls_choice(f1_text("Player 1"),!player,half))player=0;
     ImGui::SameLine();
-    ImGui::RadioButton(f1_text("Player 2"), &player, 1);
-    UiA11y_Radio(player == 1);
+    if(controls_choice(f1_text("Player 2"),player,-FLT_MIN))player=1;
     int *slot = PortInput_PadSlot(player), *keys = PortInput_Keys(player), *pads = PortInput_PadButtons(player);
-    SDL_JoystickID *ids = SDL_GetGamepads(&count);
+    SDL_JoystickID ids[PORT_PAD_SLOTS];
+    count = PortInput_PadList(ids);
+    auto deviceLabel = [&](int i) {
+        const char *name = i < count && ids[i] ? SDL_GetGamepadNameForID(ids[i]) : nullptr;
+        if (name) snprintf(label, sizeof(label), "%d: %s", i + 1, name);
+        else snprintf(label, sizeof(label), f1_text("Controller %d (not connected)"), i + 1);
+    };
     if (*slot < 0) {
         snprintf(label, sizeof(label), "%s", f1_text("None"));
-    } else if (*slot < count) {
-        snprintf(label, sizeof(label), "%d: %s", *slot + 1, SDL_GetGamepadNameForID(ids[*slot]));
     } else {
-        snprintf(label, sizeof(label), f1_text("Controller %d (not connected)"), *slot + 1);
+        deviceLabel(*slot);
     }
-    ImGui::SetNextItemWidth(U(300.0f));
-    if (ImGui::BeginCombo(f1_text("Controller"), label)) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(f1_text("Controller"));
+    ImGui::SameLine();
+    const char *scan=controls_text("Reconectar","Reconnect","Reconectar");
+    const float scanWidth=ImGui::CalcTextSize(scan).x+ImGui::GetStyle().FramePadding.x*2;
+    ImGui::SetNextItemWidth(ImMax(60.f,ImGui::GetContentRegionAvail().x-scanWidth-gap));
+    if (ImGui::BeginCombo("##device", label)) {
         if (ImGui::Selectable(f1_text("None"), *slot < 0)) { *slot = -1; PortInput_Save(); }
         for (int i = 0; i < (count > 4 ? count : 4); i++) {
-            if (i < count) {
-                snprintf(label, sizeof(label), "%d: %s", i + 1, SDL_GetGamepadNameForID(ids[i]));
-            } else {
-                snprintf(label, sizeof(label), f1_text("Controller %d (not connected)"), i + 1);
-            }
+            deviceLabel(i);
             if (ImGui::Selectable(label, *slot == i)) { *slot = i; PortInput_Save(); }
         }
         ImGui::EndCombo();
     }
-    SDL_free(ids);
+    ImGui::SameLine();
+    static Uint64 refreshed;
+    if(ImGui::Button(scan)){
+        PortInput_Rescan();
+        refreshed=SDL_GetTicks()+1800;
+    }
+    if(refreshed>SDL_GetTicks()) ImGui::TextWrapped("%s",controls_text("Buscando mandos…","Scanning controllers…","Buscando controles…"));
+    ImGui::Spacing();
+    const bool narrow=width<ImGui::GetFontSize()*25;
+    for(int i=0;i<4;i++){
+        if(i && !(narrow && i==2)) ImGui::SameLine();
+        if(controls_choice(groups[i],group==i,narrow?half:(width-3*gap)/4)) group=i;
+    }
+    ImGui::PushID(group);
+    ImGui::PushID(player);
+    if(sCapKind){
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(options_accent()),"%s",f1_text(sCapKind==1?"press a key...":"press a button..."));
+    }else{
+        const bool xbox=PortInput_XboxGlyphs(player);
+        ImGui::TextDisabled("%s",xbox?controls_text("Y  Jugador     X  Grupo     A  Elegir","Y  Player     X  Group     A  Select","Y  Jogador     X  Grupo     A  Selecionar"):
+            controls_text("Triángulo • Jugador     Cuadrado • Grupo     X • Elegir","Triangle  Player     Square  Group     X  Select","Triângulo  Jogador     Quadrado  Grupo     X  Selecionar"));
+    }
+    if (group==3) {
+
     {
         const char *styles[] = {f1_text("Automatic"), "PlayStation", "Xbox"};
         int style = Port_Setting("pad_glyph_style", 0);
@@ -3292,14 +3510,21 @@ static void controls_tab(void) {
         }
         ImGui::SetItemTooltip("%s", f1_text("Select the button labels shown in menus and prompts."));
     }
-    ImGui::SameLine();
-    if (ImGui::Button(f1_text("Reset to defaults"))) {
-        PortInput_ResetDefaults(player);
-        PortInput_Save();
+
+    if(ImGui::Button(f1_text("Reset to defaults"))) ImGui::OpenPopup("##defaults");
+    if(ImGui::BeginPopup("##defaults")){
+        ImGui::Text("%s  /  %s",f1_text("Reset to defaults"),f1_text(player?"Player 2":"Player 1"));
+        if(ImGui::Button(f1_text("Cancel")))ImGui::CloseCurrentPopup();
+        ImGui::SetItemDefaultFocus();
+        ImGui::SameLine();
+        if(ImGui::Button(f1_text("Reset to defaults"))){
+            PortInput_ResetDefaults(player);PortInput_Save();ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
     }
-    if (ImGui::CollapsingHeader(f1_text("Sticks, triggers and vibration"), ImGuiTreeNodeFlags_DefaultOpen)) {
-        sticks_panel(player);
-    }
+    bool stickClash = Port_ClashStick() != 0;
+    if (ImGui::Checkbox(f1_text("Use stick rotation in clashes"), &stickClash)) Port_ClashStickSet(stickClash);
+    ImGui::SetItemTooltip("%s",f1_text("Rotate the left stick during beam or melee clashes. Button controls remain available."));
     {
         int method=PortInput_TagTargetMethod(player,-1);
         const char *choices[]={"L3",PortOnline_Text("L3 / Right stick"),PortOnline_Text("L3 / D-pad")};
@@ -3308,8 +3533,9 @@ static void controls_tab(void) {
         }
         ImGui::SetItemTooltip(PortOnline_Text("L3 cycles through enemies and allies in Tag Team. Use the configured directional input to select a target."));
     }
-    ImGui::TextDisabled("%s", f1_text("Choose a binding, then press the new key or button. Esc keeps it, Delete clears it;"));
-    ImGui::TextDisabled("%s", f1_text("with a controller, press nothing for five seconds to keep it."));
+    sticks_panel(player);
+    } else {
+    ImGui::TextWrapped("%s",controls_text("Esc para cancelar · Supr para borrar · Esperá 5 s para cancelar con el mando","Esc cancels. Delete clears. Wait 5 s to cancel on gamepad.","Esc cancela. Delete apaga. Aguarde 5 s para cancelar no controle."));
     // (never lower than a few rows: in a small window the tab scrolls as a whole instead)
     if (ImGui::BeginTable("bindings", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV,
                           ImVec2(0.0f, ImGui::GetContentRegionAvail().y > U(140.0f) ? ImGui::GetContentRegionAvail().y : U(140.0f)))) {
@@ -3318,7 +3544,7 @@ static void controls_tab(void) {
         ImGui::TableSetupColumn(f1_text("Keyboard"));
         ImGui::TableSetupColumn(f1_text("Controller"));
         ImGui::TableHeadersRow();
-        {   // what opens and closes this window (not a player's: one for the program)
+        if(group==2) {   // what opens and closes this window (not a player's: one for the program)
             const int a = PORT_ACTIONS;
             bool waitKey = sCapKind == 1 && sCapAction == a, waitPad = sCapKind == 2 && sCapAction == a;
             int key = *PortInput_OverlayKey(), pad = *PortInput_OverlayPad();
@@ -3337,7 +3563,7 @@ static void controls_tab(void) {
                 capture(2, player, a);
             }
         }
-        {   // what opens the online chat (not a player's: one for the program)
+        if(group==2) {   // what opens the online chat (not a player's: one for the program)
             const int a = PORT_ACTIONS + 1;
             bool waitKey = sCapKind == 1 && sCapAction == a;
             int key = *PortInput_ChatKey();
@@ -3354,6 +3580,9 @@ static void controls_tab(void) {
             ImGui::TextDisabled("-");
         }
         for (int a = 0; a < PORT_ACTIONS; a++) {
+            const int page=(a<4 || a>=16)?1:a<12?0:2;
+            if(page!=group)continue;
+            ImGui::PushID(a);
             bool waitKey = sCapKind == 1 && sCapPlayer == player && sCapAction == a;
             bool waitPad = sCapKind == 2 && sCapPlayer == player && sCapAction == a;
             ImGui::TableNextRow();
@@ -3375,9 +3604,13 @@ static void controls_tab(void) {
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextDisabled("%s", f1_text(a < 20 ? "Left stick" : "Right stick"));
             }
+            ImGui::PopID();
         }
         ImGui::EndTable();
     }
+    }
+    ImGui::PopID();
+    ImGui::PopID();
 }
 
 #ifdef BT4_SETTINGS_REDESIGN
@@ -3390,19 +3623,12 @@ static void settings_page(int index, PortVideo &v) {
     case 1: effects_tab(v); break;
     case 2: audio_tab(v); break;
     case 3: ui_tab(v); break;
-    case 4: {
-        bool stickClash = Port_ClashStick() != 0;
-        if (ImGui::Checkbox(f1_text("Use stick rotation in clashes"), &stickClash)) Port_ClashStickSet(stickClash);
-        ImGui::TextWrapped("%s", f1_text("Rotate the left stick during beam or melee clashes. Button controls remain available."));
-        ImGui::Separator();
-        controls_tab();
-        break;
-    }
+    case 4: controls_tab(); break;
     case 5: cheats_tab(); break;
     case 6: misc_tab(); break;
     case 7: online_tab(); break;
     case 8: spectator_tab(); break;
-    case 9: ModsUi_Tab(); break;
+    case 9: modernOptions(); ModsUi_Tab(); break;
     case 10: tech_tab(); break;
     case 11: updates_tab(); break;
     }
@@ -3418,11 +3644,11 @@ static void build(void) {
         sTab = sForceTab;
     }
     if (sOptionsCategory < 0) sOptionsCategory = 0;
-    if (!ImGui::IsAnyItemActive() && sCapKind == 0 &&
-        !ImGui::IsPopupOpen("",ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel)) {
-        const bool previous=pad_pressed(ImGuiKey_GamepadL1)||ImGui::IsKeyPressed(ImGuiKey_Q,false);
-        const bool next=pad_pressed(ImGuiKey_GamepadR1)||ImGui::IsKeyPressed(ImGuiKey_E,false);
-        if (previous!=next) options_dev_step(previous?-1:1);
+    options_pad_update(open);
+    if (!padBlocked && !ImGui::IsAnyItemActive() && !sCapKind && !GImGui->OpenPopupStack.Size) {
+        const bool prev=ImGui::IsKeyPressed(ImGuiKey_Q,false);
+        const bool next=ImGui::IsKeyPressed(ImGuiKey_E,false);
+        if (prev!=next) options_dev_step(prev?-1:1);
     }
     const float scale = ImClamp(io.DisplaySize.y/760.f,.75f,1.5f);
     const float width = ImMin(io.DisplaySize.x*.94f,io.DisplaySize.y*1.56f);
@@ -3465,14 +3691,12 @@ static void build(void) {
 
     GsGpu_GetSettings(&v);
     was = v;
-    if (sCapKind == 2 && SDL_GetTicks() > sCapUntil) { // nothing was pressed: the binding stays
+    if (sCapKind != 0 && SDL_GetTicks() > sCapUntil) { // nothing was pressed: the binding stays
         sCapKind = 0;
         gPortInputCapture = 0;
     }
-    if (pad_pressed(ImGuiKey_GamepadFaceRight)) { // Circle / B: out of the window
-        open = false;
-    }
 #ifndef BT4_SETTINGS_REDESIGN
+    if (pad_pressed(ImGuiKey_GamepadFaceRight)) open=false;
     if (sForceTab < 0 && (pad_pressed(ImGuiKey_GamepadL1) || pad_pressed(ImGuiKey_GamepadR1))) {
         const int step = ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) ? 11 : 1;
         sForceTab = (sTab + step) % 12;
@@ -3508,10 +3732,27 @@ static void build(void) {
             }
             ImGui::SameLine();
             if (ImGui::Button(f1_text(lv.owner ? "Close the lobby" : "Leave the lobby"))) {
-                Port_LobbyDo(LOBBY_LEAVE, 0, 0);
-                open = false;
+                if (lv.mode) ImGui::OpenPopup("##confirmTournamentExit");
+                else {
+                    Port_LobbyDo(LOBBY_LEAVE, 0, 0);
+                    open = false;
+                }
             }
             ImGui::SetItemTooltip(f1_text(lv.owner ? "Ends the match and the lobby for everyone." : "Back to the main menu. A player leaving ends the match; a spectator leaving changes nothing for the others."));
+            if (lv.mode && ImGui::BeginPopupModal("##confirmTournamentExit", nullptr,
+                    ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+                ImGui::TextUnformatted(PortOnline_Text(lv.owner ? "Close the Lobby?" : "Leave the Lobby?"));
+                if (ImGui::Button(PortOnline_Text("No")) || ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight,false))
+                    ImGui::CloseCurrentPopup();
+                ImGui::SetItemDefaultFocus();
+                ImGui::SameLine();
+                if (ImGui::Button(PortOnline_Text("Yes"))) {
+                    ImGui::CloseCurrentPopup();
+                    Port_LobbyDo(LOBBY_LEAVE, 0, 0);
+                    open = false;
+                }
+                ImGui::EndPopup();
+            }
             ImGui::Separator();
         }
         if (Port_NetSpectating()) { // watching a match: whose view, and the way out
@@ -3536,18 +3777,35 @@ static void build(void) {
         const ImVec2 room = ImGui::GetContentRegionAvail();
         const float contentHeight = ImMax(40.f, room.y - 44*scale - ImGui::GetFrameHeightWithSpacing());
         ImGui::BeginChild("section-index",ImVec2(indexWidth,contentHeight),ImGuiChildFlags_NavFlattened,ImGuiWindowFlags_NoBackground);
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav,padUsing);
         options_dev_index(scale);
+        ImGui::PopItemFlag();
         ImGui::EndChild();
         ImGui::SameLine(0,gutter);
         ImGui::BeginChild("section",ImVec2(0,contentHeight),ImGuiChildFlags_NavFlattened,ImGuiWindowFlags_NoBackground);
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav,padUsing);
         options_dev_page_links(scale);
+        ImGui::PopItemFlag();
         ImGui::Dummy(ImVec2(0,12*scale));
         ImGui::PushID(sTab);
         ImGui::BeginChild("settings-page",ImVec2(0,0),ImGuiChildFlags_NavFlattened,ImGuiWindowFlags_NoBackground);
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.46f);
         ImGui::PushFont(nullptr,ImClamp(22*scale,16.f,30.f));
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, .72f+.28f*options_dev_motion(sOptionsChanged));
+        if(padEnter && !padIndex && !sCapKind && !GImGui->OpenPopupStack.Size) {
+            auto *page=ImGui::GetCurrentWindow();
+            ImGui::FocusWindow(page);
+            ImGui::NavInitWindow(page,true);
+            ImGui::SetNavCursorVisible(true);
+            ImGui::SetScrollY(0);
+            padEnter=false;
+        }
         settings_page(sTab,v);
+        padPage[sOptionsCategory]=sTab;
+        if(getenv("BT4_RENDER_TEST") && getenv("BT4_SETTINGS_TRACE")) {
+            fprintf(stderr,"padnav section=%d tab=%d index=%d focus=%08x active=%08x popup=%d open=%d\n",
+                sOptionsCategory,sTab,padIndex,GImGui->NavId,GImGui->ActiveId,GImGui->OpenPopupStack.Size,open);
+        }
         ImGui::PopStyleVar();
         ImGui::PopFont();
         ImGui::PopItemWidth();
@@ -3558,7 +3816,7 @@ static void build(void) {
         options_dev_help(scale);
         if (ImGui::Button(f1_text("Back"))) open=false;
         ImGui::SameLine();
-        ImGui::TextDisabled("%s",f1_text("Q / E or L1 / R1: section"));
+        options_pad_legend(scale);
         if (sOptionsCategory == 5) {
             ImGui::SameLine();
             if (ImGui::Button(f1_text("Exit game"))) Ui_QuitAsk();
@@ -4272,6 +4530,8 @@ static void chat_draw(void) {
 // Builds this frame's picture of the overlay (the settings or the online window, the line over the picture).
 // false: there is nothing to draw. The same for both back ends; each then draws ImGui's data its own way.
 static bool frame_build(void) {
+    if(!sampleHovered || !sOpen)sample_end();
+    sampleHovered=false;
     PortInput_TboClipboard();
     { // a keypad of Tenkaichi Budokai Online takes text: the system's text input is on for it (letters as typed)
         static SDL_Window *on = NULL;
@@ -4402,6 +4662,17 @@ static bool frame_build(void) {
     bool watched = sReady && Port_NetWatchers() > 0 && !sOpen;  // a player's: who watches the match
     if(PortHud_Hidden() && !gPortMenuMode)voice=banner=saving=false;
     if(PortHud_Hidden() && !gPortMenuMode)watched=false;
+    int demo=demoTick.load();
+    if(demo>0 && demo<=260){
+        if(demo==64 || demo==243)Ui_Toggle();
+        if(demo==103)options_category(3,3);
+        if(demo==190)fprintf(stderr,"demo checkbox=%d open=%d tab=%d\n",Port_Setting("arena_select",0),sOpen,sTab);
+    }
+    if(demo>0 && demo<4000)++demoTick;
+    int arenaFrame[56]; ArenaPairFrame pairFrame;
+    bool arenaVisible=sReady && arenaRead(arenaFrame,&pairFrame);
+    modernMouse=arenaVisible;
+    if(!arenaVisible && sReady){arenaClear();modernControls(false);}
     bool mods = sReady && Mods_HudActive() && !PortHud_Hidden();
     EmoteWheelView wheels[2] = {};
     bool emoteWheel = false;
@@ -4416,7 +4687,7 @@ static bool frame_build(void) {
     sBuilt = false;
     UiA11y_Frame(sReady && sOpen && !sQuit, !sQuit);
     const bool profileFlagAudit=getenv("BT4_RENDER_TEST") && getenv("BT4_PROFILE_FLAG_AUDIT");
-    if (!sReady || (!profileFlagAudit && !sOpen && !sQuit && !sUpdPromptOpen && !sUpdPromptQueued && !notice && !overlay && !meter && !names && !showTagCard && !showTagEncounter && !showRankedToast && !bars && !chat && !banner && !ballNoticeOn && !saving && !tagMenu && !voice && !watched && !updateAvailable && !mods && !rankedPreview && !profileHeaderOn && !emoteWheel && !tournamentTarget)) {
+    if (!sReady || (!arenaVisible && !profileFlagAudit && !sOpen && !sQuit && !sUpdPromptOpen && !sUpdPromptQueued && !notice && !overlay && !meter && !names && !showTagCard && !showTagEncounter && !showRankedToast && !bars && !chat && !banner && !ballNoticeOn && !saving && !tagMenu && !voice && !watched && !updateAvailable && !mods && !rankedPreview && !profileHeaderOn && !emoteWheel && !tournamentTarget)) {
         return false;
     }
     if (sPadHold && sCapKind != 2) { // a binding was taken: the controller works the window again once nothing is held
@@ -4450,7 +4721,18 @@ static bool frame_build(void) {
     } else {
         ImGui_ImplSDLGPU3_NewFrame();
     }
+#ifdef BT4_SETTINGS_REDESIGN
+    Bt4SettingsPadMode(sOpen && !sQuit && !sPadHold && !sCapKind);
+    // Snapshot before ImGui consumes B. Closing a popup or releasing a slider
+    // must not also back out of its page on the same press.
+    padBlocked = ImGui::IsAnyItemActive() || GImGui->OpenPopupStack.Size>0 || sPadHold || sCapKind;
+#endif
     ImGui_ImplSDL3_NewFrame();
+    if(demo>=105 && demo<243){
+        ImGuiIO &io=ImGui::GetIO();
+        io.AddMousePosEvent(demoTarget.x,demoTarget.y);
+        if(demo==166 || demo==170)io.AddMouseButtonEvent(0,demo==166);
+    }
     ui_scale_apply(); // (the window's size is known from here)
     ImGui::NewFrame();
     if (profileFlagAudit) {
@@ -4475,6 +4757,7 @@ static bool frame_build(void) {
         bars_draw();
     }
     if (profileHeaderOn) profile_header_draw(profileHeader);
+    modernControls(arenaVisible,arenaVisible&&!arenaFrame[0]&&pairFrame.p[1].v[1]==-1);if(arenaVisible){if(arenaFrame[0])arenaDraw(arenaFrame);else arenaDrawPair(pairFrame);}
     if(mods)ModsUi_Draw(); // The player's Hide HUD choice also hides script overlays.
     if (tournamentTarget) {
         const bool swapped = Port_HudSwap() != 0;

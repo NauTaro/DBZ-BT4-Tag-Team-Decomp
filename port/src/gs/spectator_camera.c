@@ -71,7 +71,7 @@ unsigned PortSpectator_FilterButtons(unsigned buttons) {
 }
 void PortSpectator_ResolveEye(const float *eye) { memcpy(sCamera.eye,eye,16); }
 int PortSpectator_Camera(const float *native_eye,const float *native_rot,const float *targets,int count,
-                         float tan_y,float aspect,float *eye,float *rotation,float *zoom) {
+                         const float projection[2],float *eye,float *rotation,float *zoom) {
     Uint64 now;float dt,config_zoom;SpecInput input={0};int generation,mode,result;
     if(gPortResim)return 0;
     mode=PortSpectator_Mode();now=SDL_GetTicksNS();
@@ -83,7 +83,7 @@ int PortSpectator_Camera(const float *native_eye,const float *native_rot,const f
     if(getenv("BT4_RENDER_TEST") && getenv("BT4_FREE_CAMERA_AUDIT")){input.yaw=.5f;dt=1.f/60;}
     config_zoom=(float)(sDiosViewer?sDiosZoom:PortSpectator_Zoom());
     if(!sCamera.live || (int)config_zoom!=sLastZoom)sCamera.zoom=config_zoom;
-    result=spec_step(&sCamera,mode,PortSpectator_Target(),PortSpectator_Speed(),sCamera.zoom,dt,native_eye,native_rot,targets,count,input,tan_y,aspect);
+    result=spec_step(&sCamera,mode,PortSpectator_Target(),PortSpectator_Speed(),sCamera.zoom,dt,native_eye,native_rot,targets,count,input,projection[0],projection[1]);
     if(!result)return 0;
     sLastZoom=(int)(sCamera.zoom+.5f);
     if(sDiosViewer)sDiosZoom=sLastZoom;

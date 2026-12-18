@@ -109,6 +109,11 @@ static const char *const kRankedText[][3]={
 {"Final Rounds","Rondas finales","Fases finais"},
 {"Pending","Pendiente","Pendente"},
 {"No Champion","Sin campe\xf3n","Sem campe\xe3o"},
+{"Fight Again","Volver a pelear","Lutar novamente"},
+{"Award point","Dar punto","Dar ponto"},
+{"Choose who gets one win. This may decide the series.","Elegí a quién dar una victoria. Puede decidir la serie.","Escolha quem ganha uma vitória. Isso pode decidir a série."},
+{"Confirm one win for %s?","¿Confirmar una victoria para %s?","Confirmar uma vitória para %s?"},
+{"Both players must confirm to fight again.","Ambos deben confirmar para volver a pelear.","Ambos precisam confirmar para lutar novamente."},
 {"Ready Confirmed","Listo confirmado","Pronto confirmado"},
 {"Ready","Listo","Pronto"},
 {"Starting with the original roster.","Iniciando con el plantel original.","Iniciando com o elenco original."},
@@ -151,6 +156,12 @@ static const char *const kRankedText[][3]={
  "O serviço verifica os resultados. Repetir um relato não concede pontos novamente. Estas regras seguem a configuração ativa do servidor; instalar uma atualização não reinicia pontos nem inicia uma temporada por conta própria."}
 };
 static const char *const kText[][3]={
+    {"Cannot open local profile. Check permissions.","No se pudo abrir el perfil local. Revisá permisos.","Falha ao abrir perfil local. Verifique permissões."},
+    {"Session expired. Sign in or recover account.","Sesión vencida. Iniciá sesión o recuperá tu cuenta.","Sessão expirada. Entre ou recupere a conta."},
+    {"Access restricted. Contact support.","Acceso restringido. Contactá a soporte.","Acesso restrito. Contate o suporte."},
+    {"Too many requests. Try again later.","Demasiados intentos. Probá más tarde.","Muitas tentativas. Tente mais tarde."},
+    {"Connection failed. Check your network.","Falló la conexión. Revisá tu red.","Falha na conexão. Verifique sua rede."},
+    {"Service unavailable. Try again later.","Servicio no disponible. Probá más tarde.","Serviço indisponível. Tente mais tarde."},
     {"BT4 Online account","Cuenta de BT4 Online","Conta do BT4 Online"},
     {"Name","Nombre","Nome"},
     {"Password","Contraseña","Senha"},

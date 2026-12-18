@@ -303,7 +303,18 @@ int loginWorker(void *) {
     return 0;
 }
 
+static int publicationFailure(int status,const std::string &body) {
+    if(status==401)return ZW_PUB_AUTH;
+    if(status==403)return ZW_PUB_DENIED;
+    if(status==409)return ZW_PUB_CONFLICT;
+    if(status==413)return ZW_PUB_SIZE;
+    if(status==400)return body.find("Workshop storage limit reached")!=std::string::npos?ZW_PUB_LIMIT:ZW_PUB_INVALID;
+    if(status==429||status>=500)return ZW_PUB_BUSY;
+    return status==0?ZW_PUB_NETWORK:-1;
+}
+
 struct Job {
+    int publicationError=-1;
     int action = 0;
     bool success = false;
     bool cachePublicPage = false;
@@ -404,6 +415,8 @@ int run(void *unused) {
                 }
             }
         }
+        if(job.action==ZW_CLOUD_PUBLISH)
+            job.publicationError=publicationFailure(response.status,response.body);
         if (SDL_getenv("BT4_ZW_TEST_WORKSHOP") && cfg.origin.rfind("http://127.0.0.1:", 0) == 0)
             fprintf(stderr, "BT4 Workshop fixture: action %d status %d response bytes %zu\n",
                     job.action, response.status, response.body.size());
@@ -656,7 +669,7 @@ extern "C" int ZwCloud_Poll(int *action) {
         }
         if (job.action == ZW_CLOUD_RECIPE || job.action == ZW_CLOUD_COVER) asset = std::move(job.asset);
     }
-    const int done = job.success ? 1 : -1;
+    const int done = job.success ? 1 : (job.action==ZW_CLOUD_PUBLISH ? job.publicationError : -1);
     job = {};
     return done;
 }

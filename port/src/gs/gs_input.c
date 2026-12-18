@@ -164,7 +164,17 @@ int *PortInput_OverlayPad(void) { pthread_once(&sLoadOnce, load); return &sOverl
 /* 1 = this event opens or closes the settings window. */
 static void mouse_event(const SDL_Event *ev);
 
+static SDL_AtomicInt sPadChange, sPadReopen;
+void PortInput_Rescan(void) {
+    SDL_SetAtomicInt(&sPadReopen,1);
+    SDL_SetAtomicInt(&sPadChange,1);
+}
+
 int PortInput_Hotkey(const SDL_Event *ev) {
+    if (ev->type == SDL_EVENT_GAMEPAD_ADDED || ev->type == SDL_EVENT_GAMEPAD_REMOVED ||
+        ev->type == SDL_EVENT_GAMEPAD_REMAPPED || ev->type == SDL_EVENT_JOYSTICK_ADDED ||
+        ev->type == SDL_EVENT_JOYSTICK_REMOVED)
+        SDL_SetAtomicInt(&sPadChange, 1);
     mouse_event(ev);
     pthread_once(&sLoadOnce, load);
     if (ev->type == SDL_EVENT_GAMEPAD_BUTTON_UP &&
@@ -608,11 +618,20 @@ static void test_pad(void) {
     }
 }
 
-/* The connected controllers, in SDL's order (the order the settings window lists them in), kept open. */
-#define MAX_PADS 8
+/* Keep live devices in their slots even when SDL compacts its list. */
+#define MAX_PADS PORT_PAD_SLOTS
 static struct { SDL_JoystickID id; SDL_Gamepad *pad; } sOpen[MAX_PADS];
 static SDL_JoystickID sIds[MAX_PADS];
 static int sIdCount, sInit;
+static pthread_mutex_t sListLock = PTHREAD_MUTEX_INITIALIZER;
+
+int PortInput_PadList(SDL_JoystickID ids[PORT_PAD_SLOTS]) {
+    pthread_mutex_lock(&sListLock);
+    memcpy(ids, sIds, sizeof sIds);
+    int count = sIdCount;
+    pthread_mutex_unlock(&sListLock);
+    return count;
+}
 
 #include "gs_generic_pad.h"
 static void pads_refresh(void) {
@@ -631,7 +650,7 @@ static void pads_refresh(void) {
         SDL_AddGamepadMappingsFromFile("gamecontrollerdb.txt");
         sInit = 1;
         test_pad();
-    } else if (calls++ % 120 != 0) { /* look for plugged and unplugged controllers about once a second */
+    } else if (!SDL_SetAtomicInt(&sPadChange, 0) && calls++ % 120 != 0) { /* look for plugged and unplugged controllers about once a second */
         return;
     }
     ids = SDL_GetJoysticks(&n);
@@ -642,23 +661,42 @@ static void pads_refresh(void) {
     }
     SDL_free(ids);
     ids = SDL_GetGamepads(&n);
-    sIdCount = 0;
-    for (i = 0; ids != NULL && i < n && sIdCount < MAX_PADS; i++) {
-        if (sTestPad != NULL && !SDL_IsJoystickVirtual(ids[i])) {
-            continue; /* (a test is never felt on a real controller) */
+    if (!ids) return; /* Keep bindings intact across a failed enumeration. */
+    // Explicit refresh also retries a connected but silent SDL handle.
+    int reopen = SDL_SetAtomicInt(&sPadReopen,0);
+    /* Reserve survivors first. A replacement can only take a vacant slot. */
+    SDL_JoystickID next[MAX_PADS] = {0};
+    for (k = 0; k < sIdCount; ++k) {
+        for (i = 0; i < n; ++i) {
+            if (sIds[k] == ids[i]) {
+                next[k] = ids[i];
+                ids[i] = 0;
+                break;
+            }
         }
-        sIds[sIdCount++] = ids[i];
     }
+    for (i = 0, k = 0; i < n; ++i) {
+        if (!ids[i] || (sTestPad && !SDL_IsJoystickVirtual(ids[i]))) continue;
+        while (k < MAX_PADS && next[k]) ++k;
+        if (k == MAX_PADS) break;
+        next[k++] = ids[i];
+    }
+    pthread_mutex_lock(&sListLock);
+    memcpy(sIds, next, sizeof sIds);
+    sIdCount = MAX_PADS;
+    while (sIdCount && !sIds[sIdCount - 1]) --sIdCount;
+    pthread_mutex_unlock(&sListLock);
     SDL_free(ids);
     for (k = 0; k < MAX_PADS; k++) { /* close the ones that are gone */
         for (i = 0; i < sIdCount && sIds[i] != sOpen[k].id; i++) {
         }
-        if (sOpen[k].pad != NULL && i == sIdCount) {
+        if (sOpen[k].pad != NULL && (reopen || i == sIdCount || !SDL_GamepadConnected(sOpen[k].pad))) {
             SDL_CloseGamepad(sOpen[k].pad);
             sOpen[k].pad = NULL;
         }
     }
     for (i = 0; i < sIdCount; i++) { /* open the new ones */
+        if (!sIds[i]) continue;
         for (k = 0; k < MAX_PADS && !(sOpen[k].pad != NULL && sOpen[k].id == sIds[i]); k++) {
         }
         if (k == MAX_PADS) {

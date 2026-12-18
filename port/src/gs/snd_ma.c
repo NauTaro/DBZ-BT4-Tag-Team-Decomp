@@ -93,7 +93,11 @@ typedef struct PortMaSound {
     int        loop; /* played round and round, as the disc's looping music is (an added song) */
 } PortMaSound;
 
+#include "audio_focus.h"
 static ma_engine sEngine;
+static void focus_mix(void *opaque,float *output,ma_uint64 frames) {
+    Bt4AudioFilter(output, (size_t)frames * ma_engine_get_channels((ma_engine*)opaque) * sizeof(float));
+}
 static int sEngineState; /* 0 not looked at yet, 1 created, -1 could not be */
 static int sMono;        /* the options' sound mode, as snd_adx.c's ADXT_SetOutputMono is told it */
 
@@ -127,7 +131,10 @@ static void engine_stop(void) {
 /* The engine, made the first time a native stream starts (so a run without one never touches a device here). */
 static int engine(void) {
     if (sEngineState == 0) {
-        if (ma_engine_init(NULL, &sEngine) == MA_SUCCESS) {
+        ma_engine_config config=ma_engine_config_init();
+        config.onProcess=focus_mix;
+        config.pProcessUserData=&sEngine;
+        if (ma_engine_init(&config, &sEngine) == MA_SUCCESS) {
             sEngineState = 1;
             atexit(engine_stop);
             fprintf(stderr, "bt3: sound: miniaudio %s (%u Hz), gain x%.2f\n", ma_version_string(), ma_engine_get_sample_rate(&sEngine), native_lift());

@@ -449,7 +449,7 @@ static uint32_t *toon_sharpen(const uint32_t *px, uint32_t w, uint32_t h, int sh
    same. (By the hash alone two different tables were one: the object glow's table and the glare's ramp, which differ
    only in alpha, came out the same with teen Gohan's third costume on Namek, and the glow of the fighters was drawn
    through the glare's ramp, every pixel of the stage as if it glowed: a white picture, seen by a player.) */
-static struct { uint32_t hash, last; GsTex tex; } sCluts[MAX_CLUTS];
+static struct { uint32_t hash, last, base, gen0, gen1; GsTex tex; } sCluts[MAX_CLUTS];
 static uint32_t sClutPx[MAX_CLUTS][256]; /* (apart: the slots the lookup goes through stay together) */
 
 static uint32_t tex_bucket(uint64_t t0, uint64_t texa, uint32_t gen) {
@@ -1215,6 +1215,29 @@ static int xbox_options_art(uint32_t *pixels, uint32_t width, uint32_t height) {
     return valid;
 }
 
+static struct { uint32_t first, count, hash, gen[64]; } sFolds[32];
+
+/* Repeated draws of the same texture need the original page fold. Validate
+   every generation, never a sample, and keep palette/settings checks separate. */
+static uint32_t page_fold(uint32_t first, uint32_t last) {
+    const uint32_t count = last - first + 1;
+    const uint32_t slot = ((first * 2654435761u) ^ (count * 2246822519u)) >> 27;
+    const int fits = count >= 4 && count <= 64 && last < 512;
+    if (fits && sFolds[slot].count == count && sFolds[slot].first == first &&
+        !memcmp(sFolds[slot].gen, gGsPageGen + first, count * sizeof(uint32_t)))
+        return sFolds[slot].hash;
+    uint32_t gen = 0;
+    for (uint32_t i = first; i <= last; ++i)
+        gen = (gen ^ Gs_PageHash(i)) * 16777619u + (i - first);
+    if (fits) {
+        sFolds[slot].first = first;
+        sFolds[slot].count = count;
+        sFolds[slot].hash = gen;
+        memcpy(sFolds[slot].gen, gGsPageGen + first, count * sizeof(uint32_t));
+    }
+    return gen;
+}
+
 static GsTex texture_get(int ctx, int menuHd) {
     uint64_t t0 = gGs.tex0[ctx] & 0x1FFFFFFFFFFFFFFFull, texa = gGs.texa;
     uint32_t tbp = t0 & 0x3FFF, tbw = (t0 >> 14) & 0x3F, psm = (t0 >> 20) & 0x3F, tw = 1u << ((t0 >> 26) & 15), th = 1u << ((t0 >> 30) & 15);
@@ -1242,9 +1265,7 @@ static GsTex texture_get(int ctx, int menuHd) {
     menuHd = (menuHd || Port_GameProfileMenuActive()) && sMenuHD >= 2 && tw >= 16 && th >= 16;
     Gs_TexturePages(tbp, tbw, psm, 0, 0, tw, th, &firstPage, &lastPage);
     /* `gen` identifies the CONTENT: a hash over the pages the texture and its palette occupy */
-    for (i = firstPage; i <= lastPage; i++) {
-        gen = (gen ^ Gs_PageHash(i)) * 16777619u + (i - firstPage);
-    }
+    gen = page_fold(firstPage, lastPage);
     if (bits <= 8) {
         gen = (gen ^ clut_hash(cbp, cpsm, bits == 8 ? 256 : 16)) * 16777619u;
     }
@@ -1501,6 +1522,16 @@ static GsTex clut_texture(uint32_t cbp) {
     GsTex tex;
     uint32_t *upload;
     int k, old = 0;
+    uint32_t page = (cbp / 32) & 511;
+    uint32_t g0 = gGsPageGen[page], g1 = gGsPageGen[(page + 1) & 511];
+    /* Same 16x16 CLUT, including a possible crossing at page 511. */
+    for (k = 0; k < MAX_CLUTS; ++k) {
+        if (sCluts[k].tex && sCluts[k].base == cbp &&
+            sCluts[k].gen0 == g0 && sCluts[k].gen1 == g1) {
+            sCluts[k].last = gGsFrame;
+            return sCluts[k].tex;
+        }
+    }
 
     for (i = 0; i < 256; i++) {
         uint32_t n = (i & 0xE7) | ((i & 8) << 1) | ((i & 0x10) >> 1);
@@ -1509,6 +1540,9 @@ static GsTex clut_texture(uint32_t cbp) {
     }
     for (k = 0; k < MAX_CLUTS; k++) {
         if (sCluts[k].tex != 0 && sCluts[k].hash == hash && memcmp(sClutPx[k], px, sizeof(px)) == 0) {
+            sCluts[k].base = cbp;
+            sCluts[k].gen0 = g0;
+            sCluts[k].gen1 = g1;
             sCluts[k].last = gGsFrame;
             return sCluts[k].tex;
         }
@@ -1521,16 +1555,24 @@ static GsTex clut_texture(uint32_t cbp) {
     }
     if (sCluts[old].tex != 0) {
         sBackend->texDestroy(sCluts[old].tex);
+        sCluts[old].tex = 0;
     }
     upload = malloc(sizeof(px));
+    if (!upload) return 0;
     memcpy(upload, px, sizeof(px));
     tex = sBackend->texCreate(256, 1, GS_TEXFMT_RGBA8, 1);
     if (tex == 0) {
         free(upload);
         return 0;
     }
-    sBackend->texUpload(tex, 0, 256, 1, GS_TEXFMT_RGBA8, upload, sizeof(px));
+    if (!sBackend->texUpload(tex, 0, 256, 1, GS_TEXFMT_RGBA8, upload, sizeof(px))) {
+        sBackend->texDestroy(tex);
+        return 0;
+    }
     sCluts[old].tex = tex;
+    sCluts[old].base = cbp;
+    sCluts[old].gen0 = g0;
+    sCluts[old].gen1 = g1;
     sCluts[old].hash = hash;
     memcpy(sClutPx[old], px, sizeof(px));
     sCluts[old].last = gGsFrame;
@@ -2157,6 +2199,8 @@ static void interp_forget(void);
 void GsGpu_PagesMoved(uint32_t delta) {
     int i;
     (void)delta;
+    memset(sFolds, 0, sizeof(sFolds));
+    for (i = 0; i < MAX_CLUTS; ++i) sCluts[i].base = UINT32_MAX;
     for (i = 0; i < gsTargetCount; i++) {
         gsTargets[i].cleared = gsTargets[i].stale = gsTargets[i].draws = 0;
         gsTargets[i].gen = 0;
@@ -3301,15 +3345,18 @@ void GsGpu_SetSettings(const PortVideo *v) {
         if (v->performance) {
             Port_SettingSave("quality_scale_percent", (int)(now.scale * 100.0f + .5f));
             Port_SettingSave("quality_fx_off", now.fxOff);
+            Port_SettingSave("quality_texture_pack", now.texPack);
+            adjusted.texPack=0;
             Port_SettingSave("quality_glow", now.glow);
             Port_SettingSave("quality_glare", now.glare);
             Port_SettingSave("quality_sharp_blur", now.sharpBlur);
-            adjusted.scale = now.scale < 1.0f ? now.scale : 1.0f;
+            adjusted.scale = now.scale < .75f ? now.scale : .75f;
             adjusted.fxOff |= 8 | 16 | 32 | 64; /* post-processing and weather; never remove attacks */
-            adjusted.glow = 30; adjusted.glare = 0; adjusted.sharpBlur = 0;
+            adjusted.glow = 0; adjusted.glare = 0; adjusted.sharpBlur = 0;
         } else {
             adjusted.scale = Port_Setting("quality_scale_percent", 200) / 100.0f;
             adjusted.fxOff = Port_Setting("quality_fx_off", 0);
+            adjusted.texPack=Port_Setting("quality_texture_pack",1);
             adjusted.glow = Port_Setting("quality_glow", GLOW_DEFAULT);
             adjusted.glare = Port_Setting("quality_glare", GLOW_DEFAULT);
             adjusted.sharpBlur = Port_Setting("quality_sharp_blur", 1);
@@ -3398,6 +3445,7 @@ int GsGpu_Init(void) {
     gsScale = getenv("BT3_SCALE") != NULL ? (float)atof(getenv("BT3_SCALE")) : Port_Setting("scale_percent", Port_Setting("scale", 2) * 100) / 100.0f;
     gsScale = !isfinite(gsScale) || gsScale <= 0 ? 2.0f : gsScale <= .5f ? .5f : gsScale < 1.0f ? .75f : gsScale > 8 ? 8 : (float)(int)gsScale;
     sPerformanceMode = Port_Setting("performance_mode", 0) != 0;
+    if(sPerformanceMode && gsScale>.75f && !getenv("BT3_SCALE"))gsScale=.75f;
     gsPendingScale = 0;
     gsVerts = malloc(MAX_VERTS * sizeof(Vtx));
     gsVuVerts = malloc(MAX_VU_VERTS * 48);
@@ -3458,10 +3506,11 @@ renderer_ready:
     /* (one strength for both until 2026-10-21: a saved "glow" is the glare's too until it has its own) */
     gsGlarePercent = getenv("BT3_GLARE") != NULL ? atoi(getenv("BT3_GLARE")) : Port_Setting("glare", gsGlowPercent);
     gsSharpBlur = (getenv("BT3_SHARP_BLUR") != NULL ? atoi(getenv("BT3_SHARP_BLUR")) : Port_Setting("sharp_blur", 1)) != 0;
+    if(sPerformanceMode){gsFxOff|=120;gsGlowPercent=gsGlarePercent=gsSharpBlur=0;}
     MenuText_SetFontId(Port_Setting("menu_font_id", 0));
     MenuText_SetBattleFontId(Port_Setting("battle_font_id", 0));
     MenuText_SetSharedFontId(Port_Setting("text_font_id", 0));
-    sTexPackOn = Port_Setting("texture_pack", 1) != 0;
+    sTexPackOn = !sPerformanceMode && Port_Setting("texture_pack", 1) != 0;
     sSmooth2d = getenv("BT3_2D_SMOOTH") != NULL ? atoi(getenv("BT3_2D_SMOOTH")) != 0 : Port_Setting("smooth_2d", 1) != 0;
     gPortMusicPercent = Port_Setting("music", 100);
     gPortSePercent = Port_Setting("effects", 100);
@@ -6066,7 +6115,29 @@ void GsDraw_FrameSkipSet(int on) {
     Port_SettingSave("frame_skip", sSkipOn);
 }
 
+#include "duel_pace.h"
+static int sDuelActive, sDuelMode;
+void GsGpu_DuelBegin(uint64_t now, unsigned live, uint64_t waited, int replay) {
+    extern int Port_NetActive(void), Port_NetWarp(void), Port_NetSpectating(void);
+    extern int Port_PaceBehindUs(void), gPortOverlayOpen;
+    static DuelPace pace;
+    const int active=Port_NetActive() && !Port_NetWarp() && !Port_NetSpectating() &&
+        !Port_TagBattleRenderActive() && !getenv("BT3_UNCAPPED") && !getenv("BT3_SHOT") &&
+        !getenv("BT3_SKIP_FORCE") && !getenv("BT4_RENDER_TEST");
+    if (!active && !sDuelActive) return;
+    const int prev=sDuelMode;
+    sDuelActive=active;
+    sDuelMode=DuelPace_Step(&pace,active && !gPortOverlayOpen,replay,now,live,
+                             Port_BlankNs(),waited,(uint64_t)Port_PaceBehindUs()*1000ull);
+    gsSkipFrame=sDuelMode==DUEL_SKIP;
+    sSkipRun=0;
+    if (prev!=sDuelMode && getenv("BT4_DUEL_PACE_LOG"))
+        fprintf(stderr,"duel pace: live=%u mode=%d debt_us=%llu wait_us=%llu\n",
+                live,sDuelMode,(unsigned long long)(pace.debt/1000),(unsigned long long)(waited/1000));
+}
+
 static void skip_decide(void) {
+    if (sDuelActive) return; /* decided at handoff, including with frame_skip disabled */
     extern int Port_PaceBehindUs(void);        /* plat_stub.c */
     extern volatile int gPortNetWindowClose;   /* (any picture the settings or online window waits for is shown) */
     extern int gPortOverlayOpen;
@@ -6172,16 +6243,20 @@ void GsGpu_FrameEnd(void) {
             unsigned blanks = gPortVBlanks - sInterpLastBlank;
             sInterpLastBlank = gPortVBlanks;
             blanks = blanks < 1 ? 1 : blanks > 2 ? 2 : blanks;
-            __atomic_store_n(&sInterpUnlimited,gsInterp == 4,__ATOMIC_RELEASE);
+            __atomic_store_n(&sInterpUnlimited,gsInterp == 4 && sDuelMode==DUEL_FULL,__ATOMIC_RELEASE);
             sInterpSteps = sInterpUnlimited ? 0x7fffffff :
                 (interp_steps() < sInterpCap ? interp_steps() : sInterpCap) * (int)blanks / 2;
             if (!getenv("BT4_RENDER_TEST") && sWindow &&
                 (SDL_GetWindowFlags(sWindow) & (SDL_WINDOW_HIDDEN|SDL_WINDOW_MINIMIZED))) {
                 sInterpSteps=1; /* Nothing visible needs extra presentation; simulation continues normally. */
             }
+            if (sDuelMode==DUEL_NATIVE) {
+                sInterpSteps=1;
+                interp_forget();
+            }
             sInterpTickNs = (uint64_t)blanks * Port_BlankNs();
         }
-        if (gsInterp > 0) {
+        if (gsInterp > 0 && sDuelMode==DUEL_FULL) {
             interp_signatures(sInterpSig);
             sInterpPrimCount = interp_prims(sInterpPrims);
             /* Each recorded list owns a plan, even when two lists share the
@@ -6231,7 +6306,7 @@ void GsGpu_FrameEnd(void) {
                in-between tick keeps it. Not where nothing is shown (BT3_INTERP_REALONLY, a run without pictures). */
             int repeat = gsInterp > 0 && sInterpSteps > 1 && !GS_NO_PICTURE && gsDrawCount != 0 && getenv("BT3_INTERP_REALONLY") == NULL &&
                          getenv("BT3_INTERP_NOREPEAT") == NULL;
-            if (gsInterp > 0) {
+            if (gsInterp > 0 && sDuelMode==DUEL_FULL) {
                 interp_remember();
                 gInterpSkipped++;
             }

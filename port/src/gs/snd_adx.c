@@ -259,8 +259,10 @@ extern int PortPcm_Seek(void *,unsigned);
 extern void PortPcm_Close(void *);
 
 /* Internal recording fixture: only this game's SDL mixer, never desktop audio. */
+#include "audio_focus.h"
 static void SDLCALL bt4_record_audio(void *unused,const SDL_AudioSpec *spec,float *buffer,int bytes){
     Port_ReplayVideoAudio(buffer,bytes,spec->freq,spec->channels);
+    Bt4AudioFilter(buffer,(size_t)bytes);
     if(!unused)return;
     static FILE *file;static int opened;extern unsigned gPortVBlanks;
     if(!opened){opened=1;file=fopen(getenv("BT4_TAG_AUDIO_FILE"),"wb");
@@ -552,9 +554,14 @@ extern float PortA11y_StreamGain(const void *player); /* a11y.c: the voices are 
 extern void PortMa_SetVolume(void *handle, float gain); /* gs/snd_ma.c: the miniaudio streams' volume */
 
 /* A player's linear gain: the game's own volume and the settings overlay's four percents (and a11y). */
+/* SDL preview is independent of BGM and never enters a rollback snapshot. */
+#define MUSIC_SAMPLE (MAX_PLAYERS-1)
+static int samplingTrack;
 static float player_gain(Player *p) {
     int ch = (int)(p - sPlayers); /* Standard channels keep their original ordering. */
     if(ch>=ACTOR_FIRST&&ch<ACTOR_LAST)ch=(ch&1)?4:2;
+    if(ch==0 && samplingTrack)return 0;
+    if(ch==MUSIC_SAMPLE)ch=0;
     int percent = ch == 0 ? gPortMusicPercent : ch == 1 ? gPortStagePercent : ch == 4 || ch == 5 ? gPortVoicePercent : gPortSePercent;
 
     return p->vol <= -960 ? 0.0f : (float)pow(10.0, (double)p->vol / 200.0) * (float)percent / 100.0f * PortA11y_StreamGain(p);
@@ -605,13 +612,19 @@ static void stop(Player *p) {
    ran on to 0x8D4D, and online a player with the second set heard a guide's line in the place of those effects. */
 #include "gs_voice_files.h"
 static const char *voice_own_path(const char *path, char *buf, size_t size) {
-    extern int Port_NetVoiceAlt(void); /* net.c */
-    const char *dir = strstr(path, "pzs4us0/"), *num;
-    int bt4=dir!=NULL,base=bt4?0x10CC0:0xD48;
-    int fid, id, other = 0;
-    if(!dir)dir=strstr(path,"pzs3us2/");
-
-    if (dir == NULL || !Port_NetVoiceAlt()) {
+    extern int Port_PlayJapanese(void), Port_NetVoiceAlt(void);
+    const char *dir = NULL, *num;
+    int bt4 = 1, base = 0, fid, id, other = 0;
+    const int first[] = {0x10CC0,1,0xD48,0x20000};
+    for (int i=0;i<4 && !dir;i++) {
+        char prefix[]="pzs4us0/";
+        prefix[6]+=(char)i;
+        dir=strstr(path,prefix);
+        if(!dir){prefix[7]=92;dir=strstr(path,prefix);}
+        if(dir)base=first[i];
+    }
+    if(!dir){dir=strstr(path,"pzs3us2/");bt4=0;base=0xD48;}
+    if (dir == NULL || !(bt4 ? Port_PlayJapanese() : Port_NetVoiceAlt())) {
         return path;
     }
     num = dir + 8;
@@ -830,8 +843,8 @@ void ADXT_SetSvrFreq(void *adxt, int freq) { (void)adxt; (void)freq; }
 static int jiren_scream_path(int partition, int *file, char *path, size_t size) {
     /* BT4 archive 0 contains the two sets of 100 streamed lines per fighter. */
     enum { jirenDefault = 40102, jirenJapanese = 15102 };
-    extern int Port_NetVoiceAlt(void);
-    const int alt = Port_NetVoiceAlt();
+    extern int Port_PlayJapanese(void);
+    const int alt = Port_PlayJapanese();
     const char *base, *language;
     FILE *clip;
 
@@ -943,6 +956,25 @@ void ADXT_StartFname(void *adxt, char *fname) {
     }
 }
 
+void Port_Audition(const char *key){
+    Player *sample=sPlayers+MUSIC_SAMPLE;
+    char path[512],anime[1800];
+    int found=0;
+    if(samplingTrack)stop(sample);
+    samplingTrack=0;
+    if(key && *key){
+        int id=PortSongs_OnlineSelection(key);
+        if(!strcmp(key,"fukkatsu"))found=Port_TitleEventPath(BT4_TITLE_OST,0,path,sizeof path);
+        else if(id>=0x20000)found=Port_FilePath(3,id-0x20000,NULL,path,sizeof path);
+        else found=Port_FilePath(1,id-1,NULL,path,sizeof path);
+        if(found){
+            sample->paused=0;sample->vol=-129;
+            start(sample,id<0x20000 && strcmp(key,"fukkatsu") && Port_GameProfileAnimeMusicPath(1,id-1,anime,sizeof anime)?anime:path);
+            samplingTrack=sample->stream || sample->ma;
+        }
+    }
+    apply_volume(sPlayers);
+}
 void Port_AdxLocalVoice(void *adxt, const char *path) {
     Player *player = adxt;
     if (player == NULL) return;

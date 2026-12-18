@@ -19,12 +19,13 @@ static int cloudAccountTick(){
     const bool local=identitySlotFor(identity,cloudPreview()?"cloudflare-v5-diostube-preview":"cloudflare-v5");
     const auto prior=identity.user;
     Sj answer;
+    long status=0;
     bool ok=false;
-    if(local&&(signIn||cloudAuthenticate(nullptr,!resume))){
+    if(local&&(signIn||cloudAuthenticate(&status,!resume,&answer))){
         if(guest)ok=true;
-        else if(resume)ok=http("/v5/auth/password",{{"action","resume"}},true,answer,false,cloudHost,&identity.access);
+        else if(resume)ok=http("/v5/auth/password",{{"action","resume"}},true,answer,false,cloudHost,&identity.access,false,&status);
         else ok=http("/v5/auth/password",{{"action",signIn?"login":"register"},{"name",name},{"password",password}},
-                     !signIn,answer,false,cloudHost,&identity.access);
+                     !signIn,answer,false,cloudHost,&identity.access,false,&status);
     }
     std::fill(password.begin(),password.end(),0);
     cloudRecordBan(answer);
@@ -34,10 +35,21 @@ static int cloudAccountTick(){
         return !resume&&identity.user!=prior?2:1;
     }
     const auto error=str(answer,"error");
+    const bool restricted=error=="ACCOUNT_BANNED"||error=="ACCOUNT_UNAVAILABLE";
+    const bool expired=error=="AUTH_REQUIRED"||error=="INVALID_MIGRATION_PROOF";
+    if(!resume&&SDL_getenv("BT4_SIGNAL_DIAGNOSTICS"))
+        fprintf(stderr,"BT4 login action=%d http=%ld local=%d restricted=%d expired=%d\n",
+                action,status,int(local),int(restricted),int(expired));
     state.accountStatus=resume?BT4_ONLINE_LOGIN_IDLE:
+        !local?BT4_ONLINE_LOGIN_LOCAL:
+        restricted?BT4_ONLINE_LOGIN_DENIED:
+        expired?BT4_ONLINE_LOGIN_REAUTH:
+        status==429||error=="RATE_LIMITED"?BT4_ONLINE_LOGIN_WAIT:
+        status>=500||error=="SERVICE_UNAVAILABLE"||error=="MIGRATION_IN_PROGRESS"?BT4_ONLINE_LOGIN_SERVER:
+        status==0?BT4_ONLINE_LOGIN_OFFLINE:
         error=="NICKNAME_TAKEN"?BT4_ONLINE_LOGIN_NAME_TAKEN:
         error=="ACCOUNT_NAME_MISMATCH"?BT4_ONLINE_LOGIN_NAME_MISMATCH:
         error=="ACCOUNT_ALREADY_REGISTERED"?BT4_ONLINE_LOGIN_REGISTERED:
-        error.empty()||error=="BAD_REQUEST"?BT4_ONLINE_LOGIN_UNAVAILABLE:BT4_ONLINE_LOGIN_FAILED;
+        error=="AUTH_INVALID_CREDENTIALS"?BT4_ONLINE_LOGIN_FAILED:BT4_ONLINE_LOGIN_UNAVAILABLE;
     return 0;
 }

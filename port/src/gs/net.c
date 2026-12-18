@@ -313,6 +313,9 @@ int Port_NetRankedSelectTimer(void) { return (sRules & RULE_RANKED_SELECT_TIMER)
 #define CAP_ZW_STOCK_RESTART 256u
 #define CAP_ZW_OWNER_ROSTER 512u
 #define CAP_ZW_FAST_TRANSFER 1024u
+#define CAP_EXCLUSIVE_COSTUMES 2048u
+static int sExclusiveCostumes;
+extern int Port_ExclusiveCostumeAssetsReady(void);
 #define CAP_WHEELO_THROW_FIX 32u
 static int sWheeloThrowFix;
 
@@ -1544,8 +1547,15 @@ static void spec_compare(uint32_t at) {
     }
 }
 
-/* The spectator: blanks from the host. */
-static void spec_take(const uint8_t *pkt, int n) {
+/* Keep a small window of reordered datagrams. Never run an input across a gap. */
+enum { SPEC_PENDING = SPEC_BUFFER };
+static struct {
+    uint32_t first, end;
+    int bytes;
+    uint8_t pkt[SPEC_HEAD + SPEC_PAYLOAD + SPEC_NOTES * 12];
+} sPendingSpec[SPEC_PENDING];
+
+static void spec_decode(const uint8_t *pkt, int n) {
     uint32_t h[6], t, end, k;
     uint8_t cur[2 * PAD];
     int i = SPEC_HEAD, stop;
@@ -1611,6 +1621,38 @@ static void spec_take(const uint8_t *pkt, int n) {
                 sLogN++;
             }
         }
+    }
+}
+
+static void spec_take(const uint8_t *pkt, int n) {
+    uint32_t header[2];
+    if (n < SPEC_HEAD || (size_t)n > sizeof(sPendingSpec[0].pkt)) return;
+    memcpy(header, pkt + 8, sizeof(header));
+    uint32_t first = header[0], count = header[1];
+    if (first > SPEC_MAX_BLANKS || count > SPEC_MAX_BLANKS - first) return;
+    if (count && first > sLogN && first - sLogN <= SPEC_BUFFER) {
+        // Every start in the forward window has a unique slot. A shorter
+        // repeat must not displace a longer run waiting for the same gap.
+        int i = first % SPEC_PENDING;
+        if (!sPendingSpec[i].bytes || sPendingSpec[i].first != first ||
+            sPendingSpec[i].end <= first + count) {
+            sPendingSpec[i].first = first;
+            sPendingSpec[i].end = first + count;
+            sPendingSpec[i].bytes = n;
+            memcpy(sPendingSpec[i].pkt, pkt, n);
+        }
+    }
+    spec_decode(pkt, n);
+    if (!count || first > sLogN) return;
+    for (int pass = 0; pass < SPEC_PENDING; ++pass) {
+        uint32_t before = sLogN;
+        for (int i = 0; i < SPEC_PENDING; ++i) {
+            if (!sPendingSpec[i].bytes || sPendingSpec[i].first > sLogN) continue;
+            if (sPendingSpec[i].end > sLogN)
+                spec_decode(sPendingSpec[i].pkt, sPendingSpec[i].bytes);
+            sPendingSpec[i].bytes = 0;
+        }
+        if (sLogN == before) break;
     }
 }
 
@@ -1710,7 +1752,7 @@ static int spec_packet(const uint8_t *pkt, int n, const struct sockaddr_in *from
                 if (w->next < w->acked) {
                     w->next = w->acked;
                 }
-                if (v[1] != 0 && w->next > w->acked && w->heardNs - w->rewoundNs > 150000000ull) {
+                if (v[1] != 0 && v[0] == w->acked && w->next > w->acked && w->heardNs - w->rewoundNs > 150000000ull) {
                     w->next = w->acked; /* it missed a packet: from what it has, again */
                     w->noteNext = w->acked - w->acked % SYNC_EVERY;
                     w->rewoundNs = w->heardNs;
@@ -1923,6 +1965,7 @@ static int receive(void) {
                     sZwDirectFallback = (offer & cap & CAP_ZW_STOCK_RESTART) != 0;
                     sZwOwnerRoster = sZwDirectWanted && (offer & cap & CAP_ZW_OWNER_ROSTER);
                     sZwFastTransfer = sZwDirectWanted && (offer & cap & CAP_ZW_FAST_TRANSFER);
+                    sExclusiveCostumes = (cap & CAP_EXCLUSIVE_COSTUMES) && Port_ExclusiveCostumeAssetsReady();
                     sWheeloThrowFix = !Port_RankedActive() && (cap & CAP_WHEELO_THROW_FIX) != 0;
                     sAdaptive = sAdaptiveOffer && sOptRoll == -2 && sAutoDelay && (cap & CAP_ADAPTIVE_TIMING);
                     sRankedRequeueSupported = Port_RankedActive() && (cap & CAP_RANKED_REQUEUE);
@@ -1946,6 +1989,7 @@ static int receive(void) {
                 (sZwDirectFallback ? CAP_ZW_STOCK_RESTART : 0) |
                 (sZwOwnerRoster ? CAP_ZW_OWNER_ROSTER : 0) |
                 (sZwFastTransfer ? CAP_ZW_FAST_TRANSFER : 0) |
+                (sExclusiveCostumes ? CAP_EXCLUSIVE_COSTUMES : 0) |
                 (sWheeloThrowFix ? CAP_WHEELO_THROW_FIX : 0);
             net_send(ack, (TIMING_CONFIG_WORD + (ack[TIMING_CONFIG_WORD] != CAP_MARK)) * 4, &sPeer);
         } else if (type == T_HELLO_ACK && sMode == 2 && sFromLobby && n < 20) {
@@ -1982,6 +2026,7 @@ static int receive(void) {
                         sZwDirectFallback = sZwDirectWanted && (cap & CAP_ZW_STOCK_RESTART);
                         sZwOwnerRoster = sZwDirectWanted && (cap & CAP_ZW_OWNER_ROSTER);
                         sZwFastTransfer = sZwDirectWanted && (cap & CAP_ZW_FAST_TRANSFER);
+                        sExclusiveCostumes = (cap & CAP_EXCLUSIVE_COSTUMES) && Port_ExclusiveCostumeAssetsReady();
                         sWheeloThrowFix = !Port_RankedActive() && (cap & CAP_WHEELO_THROW_FIX) != 0;
                     }
                 }
@@ -2151,6 +2196,7 @@ static void net_start(int role, const char *host, const char *join) {
         sSpecLeadSince = sSpecLeadLog = 0;
         sSpecNudge = 0;
         sSpecHead = 0;
+        memset(sPendingSpec, 0, sizeof(sPendingSpec));
         sSpecApartAt = 0;
         sSpecCompared = sSpecDiffered = sSpecSkipped = 0;
         sSpecHeardNs = sSpecAckNs = sSpecGapNs = sSpecDrawNs = 0;
@@ -2211,6 +2257,7 @@ static void net_start(int role, const char *host, const char *join) {
     sDelay = getenv("BT3_NET_DELAY") != NULL && !sAutoDelay ? atoi(getenv("BT3_NET_DELAY")) : sOptDelay >= 0 ? sOptDelay : 2;
     sSetupRtt = -1;
     sAdaptive = 0;
+    sExclusiveCostumes = 0;
     sRankedRequeueSupported = sRankedRequeue = sTournamentExit = 0;
     memset(&sTimingProbes, 0, sizeof(sTimingProbes));
     sTimingQuality = (NetTimingQuality){-1, -1, 0, 0};
@@ -2373,6 +2420,7 @@ static void net_start(int role, const char *host, const char *join) {
             memcpy(&hello[3], sMyName, NAME_LEN);
             hello[3 + NAME_LEN / 4] = sOpts[1];
             hello[4 + NAME_LEN / 4] = CAP_MARK | 3 | zw_quick_offer() | (sAdaptiveOffer ? CAP_ADAPTIVE_TIMING : 0) |
+                (Port_ExclusiveCostumeAssetsReady() ? CAP_EXCLUSIVE_COSTUMES : 0) |
                 (Port_RankedActive() ? CAP_RANKED_REQUEUE | CAP_RANKED_SELECT_TIMER : CAP_WHEELO_THROW_FIX);
             fprint_send(&sPeer);
             net_send(hello, sizeof(hello), &sPeer);
@@ -2583,7 +2631,10 @@ int Port_NetActive(void);
    0x1608: set = the first choice of the menu, which is what a new save has; clear = the second voice set). An
    online match starts from an empty save on both sides, so both compute with the default; this choice is kept
    aside for what this copy plays (BT3_NET_VOICE=alt; snd_adx.c, snd_se.c). 1 = the second set. */
+extern int Port_LiveVoiceAlt(void);
 static int own_voice_alt(void) {
+    int live = Port_LiveVoiceAlt();
+    if (live >= 0) return live;
     const char *root = getenv("BT3_SAVES") != NULL ? getenv("BT3_SAVES") : "saves";
     char path[600];
     unsigned char w[4];
@@ -2614,6 +2665,11 @@ int Port_NetVoiceAlt(void) {
         sVoiceAlt = v != NULL && strcmp(v, "alt") == 0;
     }
     return Port_NetActive() && sVoiceAlt == 1;
+}
+
+/* The session runs the same simulation on both peers. Only playback is local. */
+int Port_PlayJapanese(void) {
+    return Port_NetActive() ? Port_NetVoiceAlt() : Port_LiveVoiceAlt() == 1;
 }
 
 /* The players' names (the lobby window's "Player name"), for the line under each side's gauges: this copy's own
@@ -2976,8 +3032,12 @@ static void spec_service(void) {
     }
     last = now;
     receive();
-    if (SDL_GetTicksNS() - sSpecAckNs > 50000000ull) {
-        spec_ack_send(0);
+    now = SDL_GetTicksNS();
+    if (now - sSpecAckNs > 50000000ull) {
+        /* A short stream ending in a lost packet may send only a heartbeat next. */
+        int gap = sSpecHead > sLogN && now - sSpecGapNs >= 150000000ull;
+        if (gap) sSpecGapNs = now;
+        spec_ack_send(gap);
     }
 }
 
@@ -3078,12 +3138,16 @@ static void spec_tick(unsigned tick) {
         uint64_t t0 = now, lastProgress = now;
         unsigned lastLog = sLogN;
         int said = 0;
-        if (tick > 1800) { /* (not the first wait, at the character select: the host's blanks were only beginning) */
+        if (sSpecLeadSince != 0 || tick > 1800) { /* (not the first wait, at the character select: the host's blanks were only beginning) */
             sSpecLead = sSpecLead + SPEC_LEAD_STEP < SPEC_BUFFER ? sSpecLead + SPEC_LEAD_STEP : SPEC_BUFFER;
         }
         sSpecLeadSince = tick;
         sSpecSkip = 0;
-        while (sLogN < tick + (unsigned)sSpecLead && !(sLogN > tick && sSpecHead <= sLogN && SDL_GetTicksNS() - t0 > 2000000000ull)) {
+        // Refill only the immediately playable reserve after an underrun.
+        // Waiting for the full adaptive catch-up threshold added up to a
+        // second of freezing even after packets had resumed.
+        const unsigned refill = tick == 0 ? (unsigned)sSpecLead : SPEC_LEAD_MIN;
+        while (sLogN < tick + refill && !(sLogN > tick && sSpecHead <= sLogN && SDL_GetTicksNS() - t0 > 2000000000ull)) {
             uint64_t at = SDL_GetTicksNS();
             spec_service();
             if (sGone >= 3) {
@@ -3110,7 +3174,8 @@ static void spec_tick(unsigned tick) {
                 said = 1;
                 spec_hold("Waiting for the match...");
             }
-            SDL_DelayNS(500000);
+            if (sSpecRejoin) Port_NetLeave();
+            if (sLogN < tick + refill) SDL_DelayNS(2000000);
         }
         if (said) {
             Port_UiBanner(NULL, 0);
@@ -3118,7 +3183,7 @@ static void spec_tick(unsigned tick) {
                     (unsigned)((SDL_GetTicksNS() - t0) / 1000000ull), tick, sSpecLead);
         }
     }
-    if (tick - sSpecLeadSince > SPEC_LEAD_QUIET && sSpecLead > SPEC_LEAD_MIN) { /* a quiet while: a little closer again */
+    if (tick - sSpecLeadSince > SPEC_LEAD_QUIET && sSpecLead > SPEC_LEAD_MIN && sLogN >= tick + (unsigned)sSpecLead) { /* a quiet while: a little closer again */
         sSpecLead -= 2;
         sSpecLeadSince = tick;
     }
@@ -3468,6 +3533,10 @@ void Port_Restart(const char *language) {
 /* 1 in a session started from Dragon Net Battle. */
 int Port_NetSession(void) {
     return Port_NetActive() && sSession;
+}
+
+int Port_NetExclusiveCostumes(void) {
+    return Port_NetSession() && sConnected && !sFromLobby && sMode != 3 && sExclusiveCostumes;
 }
 
 /* The host's rules word is delivered to players and spectators alike. A

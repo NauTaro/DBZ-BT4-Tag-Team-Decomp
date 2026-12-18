@@ -37,8 +37,20 @@ static struct {
     FILE *file;
     BankEntry *entries;
     uint32_t count;
+    uint64_t next;
 } cache;
-static volatile int bankLock;
+/* This lock can span disk I/O. Sleep blocked readers instead of burning a
+   CPU core while the bank index or an asset is being read. */
+#ifdef _WIN32
+static SRWLOCK bankLock = SRWLOCK_INIT;
+static void bank_lock(void) { AcquireSRWLockExclusive(&bankLock); }
+static void bank_unlock(void) { ReleaseSRWLockExclusive(&bankLock); }
+#else
+#include <pthread.h>
+static pthread_mutex_t bankLock = PTHREAD_MUTEX_INITIALIZER;
+static void bank_lock(void) { pthread_mutex_lock(&bankLock); }
+static void bank_unlock(void) { pthread_mutex_unlock(&bankLock); }
+#endif
 
 static uint32_t u32(const uint8_t *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
@@ -71,7 +83,8 @@ static int locate(const char *path, char *bank, size_t capacity, uint32_t *key) 
 }
 
 static int load_index(const char *path) {
-    uint8_t header[16], row[24];
+    enum { BATCH = 128, ROW = 24 };
+    uint8_t header[16], rows[BATCH][ROW];
     int64_t length;
     uint64_t indexOffset;
     uint32_t count, i;
@@ -84,13 +97,17 @@ static int load_index(const char *path) {
     if (bank_seek(file, 0, SEEK_END) || (length = bank_tell(file)) < 16 || bank_seek(file, 0, SEEK_SET) ||
         fread(header, 1, sizeof(header), file) != sizeof(header) || memcmp(header, "BT4BANK1", 8)) goto bad;
     count = u32(header + 8);
-    if (!count || count > 400000 || 16 + (uint64_t)count * sizeof(row) > (uint64_t)length) goto bad;
-    indexOffset = (uint64_t)length - (uint64_t)count * sizeof(row);
+    if (!count || count > 400000 || 16 + (uint64_t)count * ROW > (uint64_t)length) goto bad;
+    indexOffset = (uint64_t)length - (uint64_t)count * ROW;
     entries = calloc(count, sizeof(*entries));
     if (!entries || bank_seek(file, indexOffset, SEEK_SET)) goto bad;
     for (i = 0; i < count; i++) {
         BankEntry *e = &entries[i];
-        if (fread(row, 1, sizeof(row), file) != sizeof(row)) goto bad;
+        const uint8_t *row = rows[i % BATCH];
+        if (i % BATCH == 0) {
+            size_t n = count - i < BATCH ? count - i : BATCH;
+            if (fread(rows, ROW, n, file) != n) goto bad;
+        }
         e->key = u32(row);
         e->size = u32(row + 4);
         e->offset = (uint64_t)u32(row + 8) | (uint64_t)u32(row + 12) << 32;
@@ -106,6 +123,7 @@ static int load_index(const char *path) {
     cache.file = file;
     cache.entries = entries;
     cache.count = count;
+    cache.next = UINT64_MAX;
     return 1;
 bad:
     free(entries);
@@ -130,10 +148,10 @@ static const BankEntry *lookup(const char *path) {
 long Port_BankSize(const char *path) {
     const BankEntry *entry;
     long size;
-    while (__sync_lock_test_and_set(&bankLock, 1)) {}
+    bank_lock();
     entry = lookup(path);
     size = entry ? (long)entry->size : -1;
-    __sync_lock_release(&bankLock);
+    bank_unlock();
     return size;
 }
 
@@ -162,18 +180,23 @@ uint8_t *Port_BankLoad(const char *path, long *size) {
     BankEntry data;
     uint8_t *stored = NULL, *out;
     *size = -1;
-    while (__sync_lock_test_and_set(&bankLock, 1)) {}
+    bank_lock();
     entry = lookup(path);
     if (entry) {
         data = *entry;
         stored = malloc((size_t)data.stored + 16);
-        if (stored && (bank_seek(cache.file, data.offset, SEEK_SET) ||
-            fread(stored, 1, data.stored, cache.file) != data.stored)) {
-            free(stored);
-            stored = NULL;
+        if (stored) {
+            if ((cache.next != data.offset && bank_seek(cache.file, data.offset, SEEK_SET)) ||
+                fread(stored, 1, data.stored, cache.file) != data.stored) {
+                cache.next = UINT64_MAX;
+                free(stored);
+                stored = NULL;
+            } else {
+                cache.next = data.offset + data.stored;
+            }
         }
     }
-    __sync_lock_release(&bankLock);
+    bank_unlock();
     if (!stored) return NULL;
 
     out = decode_entry(&data, stored);

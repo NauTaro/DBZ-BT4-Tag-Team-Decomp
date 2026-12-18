@@ -329,7 +329,7 @@ void frame(){
     end();int best=gGsMainFbp>=0?GsDraw_TargetGet((uint32_t)gGsMainFbp,0):-1;
     if(best<0&&gsTargetCount)best=0;if(best<0||!colSurf[best])return;screenshot(best);
     unbind();dev->SetDepthStencilSurface(nullptr);dev->SetRenderTarget(1,nullptr);dev->SetRenderTarget(0,back);
-    int sw,sh;SDL_GetWindowSizeInPixels(window,&sw,&sh);float aspect=Port_AspectMilli()/1000.0f;
+    int sw,sh;SDL_GetWindowSizeInPixels(window,&sw,&sh);float aspect=Arena_PresentAspect(sw,sh,Port_AspectMilli());
     int w=sw,h=(int)(sw/aspect+.5f);if(h>sh){h=sh;w=(int)(sh*aspect+.5f);}int x=(sw-w)/2,y=(sh-h)/2;
     RECT src={0,0,(LONG)(512*SCALE),(LONG)(448*SCALE)},dest={x,y,x+w,y+h};dev->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE);
     DX(dev->Clear(0,nullptr,D3DCLEAR_TARGET,0,0,0));DX(dev->StretchRect(colSurf[best],&src,back,&dest,D3DTEXF_LINEAR));

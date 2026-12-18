@@ -224,6 +224,9 @@ static int clear_draw(const GsDraw *d, float *depth) {
     return 1;
 }
 
+// D3D11.1 ranges use 16-constant (256-byte) alignment. Only grading needs 48 constants.
+static unsigned paramOffset[MAX_DRAWS];
+static_assert(sizeof(Params)<=256 && 64+GS_LIGHTS*sizeof(GsLight)<=PARAM_STRIDE);
 bool constant_upload(){
     if(!rangeConstants)return true;
     if(gsVuUniCount){
@@ -232,13 +235,18 @@ bool constant_upload(){
         for(unsigned i=0;i<gsVuUniCount;i++)std::memcpy((char *)m.pData+i*UNIFORM_STRIDE,&gsVuUni[i],sizeof(Vu0Uniform));ctx->Unmap(uniformRing,0);
     }
     if(gsDrawCount){
-        if(!reserve_buffer(paramRing,pcap,gsDrawCount*PARAM_STRIDE,MAX_DRAWS*PARAM_STRIDE,D3D11_BIND_CONSTANT_BUFFER))return false;
+        unsigned bytes=0;
+        for(unsigned n=0;n<gsDrawCount;n++){
+            paramOffset[n]=bytes;
+            bytes+=gsDraws[n].native==6?PARAM_STRIDE:256u;
+        }
+        if(!reserve_buffer(paramRing,pcap,bytes,MAX_DRAWS*PARAM_STRIDE,D3D11_BIND_CONSTANT_BUFFER))return false;
         D3D11_MAPPED_SUBRESOURCE m={};if(!DX(ctx->Map(paramRing,0,D3D11_MAP_WRITE_DISCARD,0,&m)))return false;
-        for(unsigned n=0;n<gsDrawCount;n++)params(gsDraws[n],(char *)m.pData+n*PARAM_STRIDE);ctx->Unmap(paramRing,0);
+        for(unsigned n=0;n<gsDrawCount;n++)params(gsDraws[n],(char *)m.pData+paramOffset[n]);ctx->Unmap(paramRing,0);
     }return true;
 }
 void draw_constants(const GsDraw &d,unsigned n){
-    if(rangeConstants){UINT start=n*(PARAM_STRIDE/16),count=d.native==6?48:16;ctx1->PSSetConstantBuffers1(0,1,&paramRing,&start,&count);
+    if(rangeConstants){UINT start=paramOffset[n]/16,count=d.native==6?48:16;ctx1->PSSetConstantBuffers1(0,1,&paramRing,&start,&count);
         if(d.vu){start=d.uniform*(UNIFORM_STRIDE/16);count=UNIFORM_STRIDE/16;ctx1->VSSetConstantBuffers1(0,1,&uniformRing,&start,&count);}}
     else{unsigned char p[PARAM_STRIDE]={};params(d,p);upload(pconstants,p,sizeof(p));ctx->PSSetConstantBuffers(0,1,&pconstants);
         if(d.vu){upload(vconstants,&gsVuUni[d.uniform],sizeof(Vu0Uniform));ctx->VSSetConstantBuffers(0,1,&vconstants);}}
@@ -335,6 +343,7 @@ void frame(){
         for(int y=0;y<GS_H;y++)for(int x=0;x<GS_W;x++)p[y*GS_W+x]=Gs_VramRead((i?0x70:0)*32,8,0,x,y)|0xff000000;
         tex_upload(handle(movies[i]),0,GS_W,GS_H,0,p,GS_W*GS_H*4);
     }gGsFbUploads=0;ctx->RSSetState(raster);
+    if(gsVuIdxCount)ctx->IASetIndexBuffer(ibuf,DXGI_FORMAT_R32_UINT,0);
     int current=-1,currentZ=-1,lastPipe=-1,lastVu=-1,lastUniform=-1,lastSampler=-1;
     Texture *lastTexture=nullptr;float lastBlend=-1;int lastScissor[4]={-1};
     auto invalidate=[&](){current=currentZ=lastPipe=lastVu=lastUniform=lastSampler=-1;lastTexture=nullptr;lastBlend=-1;lastScissor[0]=-1;};
@@ -360,7 +369,7 @@ void frame(){
         if(lastPipe!=d.pipeline){ctx->OMSetDepthStencilState(p.depth,0);ctx->PSSetShader(ps[key&(1<<25)?2:key&(1<<23)?1:0],nullptr,0);}
         if(lastPipe!=d.pipeline||lastBlend!=d.blendc){float blend[4]={d.blendc,d.blendc,d.blendc,d.blendc};ctx->OMSetBlendState(p.blend,blend,~0u);lastBlend=d.blendc;}
         if(std::memcmp(lastScissor,d.scissor,sizeof(lastScissor))){scissor(d.scissor[0],d.scissor[1],d.scissor[2],d.scissor[3]);std::memcpy(lastScissor,d.scissor,sizeof(lastScissor));}
-        if(rangeConstants){UINT start=n*(PARAM_STRIDE/16),count=16;ctx1->PSSetConstantBuffers1(0,1,&paramRing,&start,&count);
+        if(rangeConstants){UINT start=paramOffset[n]/16,count=16;ctx1->PSSetConstantBuffers1(0,1,&paramRing,&start,&count);
             if(d.vu&&(lastUniform!=d.uniform||lastVu!=d.vu)){start=d.uniform*(UNIFORM_STRIDE/16);count=UNIFORM_STRIDE/16;ctx1->VSSetConstantBuffers1(0,1,&uniformRing,&start,&count);}}
         else draw_constants(d,n);
         if(d.native==3){bindings(depth[t],6,auxCopy,6,texture(d.tex),6);ctx->IASetInputLayout(nullptr);ctx->VSSetShader(fxVs,nullptr,0);ctx->PSSetShader(tablePs,nullptr,0);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);ctx->Draw(3,0);invalidate();continue;}
@@ -368,12 +377,12 @@ void frame(){
         if(d.vu!=lastVu){UINT stride=d.vu?48:sizeof(Vtx),offset=0;ID3D11Buffer *vb=d.vu?vuvbuf:vbuf;
             ctx->IASetVertexBuffers(0,1,&vb,&stride,&offset);ctx->IASetInputLayout(d.vu?vuLayout:gsLayout);ctx->VSSetShader(vs[d.vu],nullptr,0);}
         if(lastPipe!=d.pipeline){unsigned topo=(key>>13)&3;ctx->IASetPrimitiveTopology(topo==0?D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST:topo==1?D3D11_PRIMITIVE_TOPOLOGY_LINELIST:D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);}
-        if(d.vu){ctx->IASetIndexBuffer(ibuf,DXGI_FORMAT_R32_UINT,0);ctx->DrawIndexed(d.count,d.first,0);}else ctx->Draw(d.count,d.first);
+        if(d.vu){ctx->DrawIndexed(d.count,d.first,0);}else ctx->Draw(d.count,d.first);
         lastPipe=d.pipeline;lastVu=d.vu;lastUniform=d.uniform;
     }
     int best=gGsMainFbp>=0?GsDraw_TargetGet((uint32_t)gGsMainFbp,0):-1;if(best<0&&gsTargetCount)best=0;
     if(best<0||!colour[best])return;screenshot(best);unbind();const float black[4]={0,0,0,1};ctx->ClearRenderTargetView(back,black);
-    float aspect=Port_PageAspectMilli()/1000.0f;int pw=w,ph=(int)(pw/aspect+.5f);if(ph>h){ph=h;pw=(int)(ph*aspect+.5f);}int x=(w-pw)/2,y=(h-ph)/2;
+    float aspect=Arena_PresentAspect(w,h,Port_PageAspectMilli());int pw=w,ph=(int)(pw/aspect+.5f);if(ph>h){ph=h;pw=(int)(ph*aspect+.5f);}int x=(w-pw)/2,y=(h-ph)/2;
     blit(colour[best],back,w,h,x,y,pw,ph,.5f,448.0f/GS_H);gUiPresentX=x;gUiPresentY=y;gUiPresentW=pw;gUiPresentH=ph;
     viewport(w,h);Ui_DrawD3D11();window_shot();unbind();bool vsync=Port_Setting("vsync",0)!=0;
     HRESULT hr=swap->Present(vsync?1:0,!vsync&&tearing?DXGI_PRESENT_ALLOW_TEARING:0);
