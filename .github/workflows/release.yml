@@ -148,7 +148,7 @@ jobs:
           path: signing-test-input
           if-no-files-found: error
           retention-days: 7
-      - uses: signpath/github-action-submit-signing-request@f6d04783b4569d051e0c80105fe66e82819d0092 # v3
+      - uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
         id: signpath-test
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -333,6 +333,16 @@ jobs:
             --output "$RUNNER_TEMP/bt3-bank.b4p" \
             "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$bank_asset"
           python3 port/tools/bundle_bt3_bank.py release-assets "$RUNNER_TEMP/bt3-bank.b4p"
+      - name: Integrate verified R5 resources
+        if: github.ref_name == 'v0.1.40.0-R5.1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          asset=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft and .name=="BT4 R5 1.0 media staging (internal, do not publish)") | .assets[] | select(.name=="BT4-R5-1.0-media.zip" and .state=="uploaded") | .id')
+          [[ "$asset" =~ ^[0-9]+$ ]]
+          gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > "$RUNNER_TEMP/r5-media.zip"
+          python3 port/tools/bundle_r5_media.py "$RUNNER_TEMP/r5-media.zip" release-assets/BT4decomp-{windows-x64,linux-x64,macos-arm64}.zip
       - name: Sign and verify every automatic update package
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
@@ -378,6 +388,8 @@ jobs:
               for label, platform in (("Windows x64", "windows-x64"), ("Linux x64", "linux-x64"),
                                       ("macOS Apple Silicon", "macos-arm64")))
           requirement = f"**Required base for this update:** [BT4decomp 0.1.40.0 R4 1.0]({base}/tag/v0.1.40.0)."
+          if tag == "v0.1.40.0-R5.1":
+              requirement = f"**Required base for this update:** [BT4decomp 0.1.40.0 R4 6.0]({base}/tag/v0.1.40.0-R4.7)."
           if tag == "v0.1.40.0-R4.4":
               requirement = f"**Required base for this update:** [BT4decomp 0.1.40.0 R4 2.0]({base}/tag/v0.1.40.0-R4.2)."
           resources = f"## Optional downloads\n\n- [Texture packs]({base}/tag/bt4-hd-textures-v1.0-light)\n- [Language packs]({base}/tag/bt4-language-packs-b14rev2-v1)"
