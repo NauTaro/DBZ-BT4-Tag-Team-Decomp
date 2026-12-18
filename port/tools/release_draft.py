@@ -125,6 +125,9 @@ if __name__ == '__main__':
     args = parser.parse_args()
     names = ['BT4decomp-' + platform + '.zip' + suffix
              for platform in ('windows-x64', 'linux-x64', 'macos-arm64') for suffix in ('', '.sig')]
+    if '(hotfix)' in args.title.lower():
+        names += [n + ext for n in names if n.endswith('.zip')
+                  for ext in ('.plan', '.plan.sig', '.hotfix.zip', '.hotfix.zip.sig')]
     assets = [args.assets / name for name in names]
     if not all(p.is_file() and p.stat().st_size > 0 for p in assets):
         raise SystemExit('Missing release assets')
