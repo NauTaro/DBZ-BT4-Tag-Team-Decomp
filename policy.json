@@ -1,4 +1,4 @@
 {
-  "payload": "{\"active\":\"secondary\",\"capability\":1,\"epoch\":5,\"expires_at\":1797789233,\"issued_at\":1797702834,\"minimum\":\"0.1.39.5-R5.3\",\"require_update\":true,\"schema\":1}",
-  "signature": "2f4b044fe515103242f24cc5f9b68e3f4e4de88625c76bf1a6af6896820beb7d83e75f1017a1550fbfc9560602e638bb1f32fb705f5de32989d2650425823a06"
+  "payload": "{\"active\":\"secondary\",\"capability\":1,\"epoch\":5,\"expires_at\":1797799403,\"issued_at\":1797713004,\"minimum\":\"0.1.39.5-R5.3\",\"require_update\":true,\"schema\":1}",
+  "signature": "aca3d3ba457afde90fd5173561bf6e69797dfa520c2a2ce62dabbe0a3469adbcb4052259d80cce7d1ade2066f97409b4396a5f47ffb4ea61690e3cb20fe1ec0a"
 }
