@@ -1,0 +1,71 @@
+name: Validate R4 migration on Windows
+on:
+  push:
+    branches: [release/r5-1.0]
+    paths: [.github/workflows/repair-r4.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and exercise rollback and offline upgrade with official packages
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/"
+          $name = 'BT4decomp-windows-x64.zip'
+          function Get-Package($version,$file,$hash) {
+            curl.exe -fLsS --retry 2 "$repo$version/$name" -o $file
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash $file).Hash -ne $hash) {throw "Incorrect $version"}
+          }
+          Get-Package v0.1.40.0-R4.7 old.zip 3de6a535fed91f8d9257c36bde45f0a0ceca953289d41c602c8fab8c05b2b40a
+          Expand-Archive old.zip -DestinationPath trial
+          $game = 'trial/BT4decomp'
+          New-Item -ItemType Directory "$game/update","$game/saves" -Force
+          Get-Package v0.1.40.0-R5.2 "$game/update/$name" ca9670a9a5ffbbcdfb822ad201bcb25556f615ca750b242e2e82d8bd9f389ead
+          $app = "$game/Reparar-R4.exe"
+          & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /optimize+ /r:System.IO.Compression.dll "/out:$app" port/tools/RepairR4.cs
+          if ($LASTEXITCODE) {throw 'Compilation failed'}
+          'player' | Set-Content "$game/saves/test"
+          'custom' | Set-Content "$game/mods/modern_camera/mod.lua"
+          $marker=(Get-FileHash "$game/BT4_VERSION.txt").Hash
+          $lock=[IO.File]::OpenRead((Resolve-Path "$game/BT4decomp.exe").Path)
+          try {
+            'N' | & $app
+            if ($LASTEXITCODE -ne 1 -or (Get-FileHash "$game/BT4_VERSION.txt").Hash -ne $marker) {throw 'Rollback failed'}
+          } finally { $lock.Dispose() }
+          'N' | & $app
+          if ($LASTEXITCODE) {throw 'Offline repair failed'}
+          if ((Get-Content "$game/saves/test") -ne 'player' -or (Get-Content "$game/mods/modern_camera/mod.lua") -ne 'custom') {throw 'User files changed'}
+          if ((Get-Content "$game/BT4_VERSION.txt")[0] -notmatch 'R5 2.0') {throw 'Wrong marker'}
+          if (!(Test-Path "$game/modern_renders/Modern.zip")) {throw 'Missing media'}
+          'N' | & $app
+          if ($LASTEXITCODE) {throw 'Repeat failed'}
+          Copy-Item $app .
+          Get-FileHash Reparar-R4.exe
+          Compress-Archive -Path Reparar-R4.exe,port/tools/RepairR4.cs -DestinationPath BT4-Reparar-R4-Windows.zip
+          Get-FileHash BT4-Reparar-R4-Windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R4-repair-tested
+          path: BT4-Reparar-R4-Windows.zip
+  attach:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: R4-repair-tested
+      - name: Add separate recovery download without replacing any assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v0.1.40.0-R5.2
+          gh release upload v0.1.40.0-R5.2 BT4-Reparar-R4-Windows.zip --repo "$GITHUB_REPOSITORY"
