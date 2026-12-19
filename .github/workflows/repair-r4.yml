@@ -27,8 +27,8 @@ jobs:
           $game = 'trial/BT4decomp'
           New-Item -ItemType Directory "$game/update","$game/saves" -Force
           Get-Package v0.1.40.0-R5.2 "$game/update/$name" ca9670a9a5ffbbcdfb822ad201bcb25556f615ca750b242e2e82d8bd9f389ead
-          $app = "$game/Reparar-R4.exe"
-          & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /optimize+ /r:System.IO.Compression.dll "/out:$app" port/tools/RepairR4.cs
+          $app = "$game\Reparar-R4.exe"
+          & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /optimize+ /r:System.IO.Compression.dll "/out:$([IO.Path]::GetFullPath((Join-Path $PWD $app)))" ".\port\tools\RepairR4.cs"
           if ($LASTEXITCODE) {throw 'Compilation failed'}
           'player' | Set-Content "$game/saves/test"
           'custom' | Set-Content "$game/mods/modern_camera/mod.lua"
