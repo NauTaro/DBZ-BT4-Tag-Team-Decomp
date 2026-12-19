@@ -574,6 +574,7 @@ static const char *f1_text(const char *english) {
         {"Checking for updates...", "Buscando actualizaciones...", "Verificando atualizações..."},
         {"No newer release is available for this build.", "No hay una versión más reciente disponible para esta compilación.", "Não há uma versão mais recente disponível para esta compilação."},
         {"Could not check for updates. Check your connection and try again.", "No se pudieron buscar actualizaciones. Revisa la conexión e inténtalo de nuevo.", "Não foi possível verificar as atualizações. Verifique a conexão e tente novamente."},
+        {"Retry installation", "Reintentar instalación", "Tentar instalar novamente"},
         {"Retry download", "Reintentar descarga", "Tentar baixar novamente"},
         {"Return to an offline menu to apply the update.", "Vuelve a un menú sin conexión para aplicar la actualización.", "Volte a um menu offline para aplicar a atualização."},
         {"Update %s found. Downloading automatically.", "Se encontró la actualización %s. Se descargará automáticamente.", "Atualização %s encontrada. O download será feito automaticamente."},
@@ -2509,7 +2510,7 @@ static void update_panel(void) {
         }
     } else if (u.state == UPD_INSTALLING || u.state == UPD_INSTALLED) {
         ImGui::TextColored(gold, f1_text("Installing %s..."), u.latest);
-    } else if (u.state == UPD_FAILED) {
+    } else if (u.state == UPD_FAILED || u.state == UPD_INSTALL_FAILED) {
         ImGui::PushStyleColor(ImGuiCol_Text, red);
         if (u.latest[0]) ImGui::TextWrapped(f1_text("The update to %s was not installed: %s"), u.latest, u.why);
         else ImGui::TextWrapped("%s", f1_text(u.why));
@@ -2558,13 +2559,19 @@ static void updates_tab(void) {
     ImGui::Text(f1_text("Installed version: %s"), Update_Version());
     ImGui::TextWrapped("%s", f1_text("The updater checks for signed releases and downloads them in the background. In an offline menu, it asks before restarting to apply an update."));
     ImGui::Spacing();
-    if (u.state == UPD_IDLE || u.state == UPD_NONE || u.state == UPD_FAILED) {
+    if (u.state == UPD_IDLE || u.state == UPD_NONE || u.state == UPD_FAILED || u.state == UPD_INSTALL_FAILED) {
         if (ImGui::Button(f1_text("Check for updates"))) {
             sUpdAsked = true;
             sUpdAttempts = 0;
             sUpdNotes = sUpdPromptDismissed = false;
             sUpdWhy[0] = '\0';
             Update_Recheck();
+        }
+        if (u.state == UPD_INSTALL_FAILED) {
+            ImGui::SameLine();
+            ImGui::BeginDisabled(upd_online() || !upd_menu());
+            if (ImGui::Button(f1_text("Retry installation"))) upd_apply();
+            ImGui::EndDisabled();
         }
         if (u.state == UPD_FAILED && u.canInstall) {
             ImGui::SameLine();

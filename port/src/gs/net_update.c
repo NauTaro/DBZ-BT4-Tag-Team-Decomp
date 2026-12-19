@@ -121,7 +121,8 @@ static void fail(const char *why) {
     SDL_strlcpy(sU.why, why, sizeof(sU.why));
     unlock();
     fprintf(stderr, "bt3: update: %s\n", why);
-    SDL_SetAtomicInt(&sU.state, UPD_FAILED);
+    int state = SDL_GetAtomicInt(&sU.state);
+    SDL_SetAtomicInt(&sU.state, state == UPD_INSTALLING ? UPD_INSTALL_FAILED : UPD_FAILED);
 }
 
 static const char *api_base(void) {
@@ -768,7 +769,7 @@ static void folders(void) {
 static void check_start(int manual) {
     SDL_Thread *t;
     int st = SDL_GetAtomicInt(&sU.state);
-    if ((st != UPD_IDLE && !(manual && (st == UPD_NONE || st == UPD_FAILED))) ||
+    if ((st != UPD_IDLE && !(manual && (st == UPD_NONE || st == UPD_FAILED || st == UPD_INSTALL_FAILED))) ||
         SDL_GetAtomicInt(&sU.busy) || !SDL_CompareAndSwapAtomicInt(&sU.state, st, UPD_CHECKING)) {
         return;
     }
@@ -815,14 +816,31 @@ static int SDLCALL download_thread(void *arg) {
     unlock();
     SDL_CreateDirectory(sU.work);
     SDL_RemovePath(sU.part);
-    SDL_RemovePath(sU.file);
-    fprintf(stderr, "bt3: update: downloading %s\n", zip.url);
+
     if (!http_get(sigAsset.url, 0, NULL, &sigText, NULL, SIG_MAX) || !Upd_HexBytes(js_ws(sigText), sig, 64)) {
         SDL_free(sigText);
         fail("The release's signature (" ASSET ".sig) could not be downloaded or read. Try again later.");
         return 0;
     }
     SDL_free(sigText);
+    /* Reuse a previous download only after checking it against this release. */
+    if (zip.sha[0] && SDL_GetPathInfo(sU.file, &info) && (long long)info.size == zip.size) {
+        data = SDL_LoadFile(sU.file, &size);
+        if (data && (long long)size == zip.size) {
+            UpdSha256_Hex(data, size, hex);
+            if (!SDL_strcasecmp(hex, zip.sha) && key_set(key) &&
+                UpdCrypto_Check(sig, key, (const uint8_t *)data, size)) {
+                SDL_free(data);
+                lock();
+                SDL_strlcpy(sU.sha, hex, sizeof(sU.sha));
+                unlock();
+                SDL_SetAtomicInt(&sU.state, UPD_READY);
+                return 0;
+            }
+        }
+        SDL_free(data);
+    }
+    fprintf(stderr, "bt3: update: downloading %s\n", zip.url);
     sU.got = 0;
     if (!http_get(zip.url, 0, sU.part, NULL, NULL, 0)) {
         SDL_RemovePath(sU.part);
@@ -857,6 +875,7 @@ static int SDLCALL download_thread(void *arg) {
         return 0;
     }
     SDL_free(data);
+    SDL_RemovePath(sU.file); /* replacement verified, safe to retire previous cache */
     if (!SDL_RenamePath(sU.part, sU.file)) {
         SDL_RemovePath(sU.part);
         fail("The downloaded archive could not be kept in the update folder.");
@@ -946,11 +965,12 @@ void Update_SetOnlineRequired(int required){
 
 int Update_BlocksOnline(void) {
     int st = SDL_GetAtomicInt(&sU.state);
-    return Update_OnlineRequired() || st == UPD_DOWNLOADING || st == UPD_VERIFYING || st == UPD_READY || st == UPD_INSTALLING || st == UPD_INSTALLED;
+    return Update_OnlineRequired() || st == UPD_DOWNLOADING || st == UPD_VERIFYING || st == UPD_READY || st == UPD_INSTALLING || st == UPD_INSTALLED || st == UPD_INSTALL_FAILED;
 }
 
 const char *Update_OnlineNote(void) {
     if(Update_OnlineRequired())return "A game update is required for online play. Return to a menu to download it and restart.";
+    if (SDL_GetAtomicInt(&sU.state) == UPD_INSTALL_FAILED) return "Installation failed. See Settings > Updates.";
     return SDL_GetAtomicInt(&sU.state) >= UPD_READY ? "An update is ready: online play resumes after it installs at the main menu."
                                                      : "An update is downloading: new online sessions are paused until it is verified.";
 }
@@ -1361,10 +1381,8 @@ static int SDLCALL install_thread(void *arg) {
 
 void Update_Install(void) {
     SDL_Thread *t;
-    if (SDL_GetAtomicInt(&sU.state) != UPD_READY) {
-        return;
-    }
-    SDL_SetAtomicInt(&sU.state, UPD_INSTALLING);
+    if (!SDL_CompareAndSwapAtomicInt(&sU.state, UPD_READY, UPD_INSTALLING) &&
+        !SDL_CompareAndSwapAtomicInt(&sU.state, UPD_INSTALL_FAILED, UPD_INSTALLING)) return;
     t = SDL_CreateThread(install_thread, "bt3-update-install", NULL);
     if (t == NULL) {
         fail("The install could not be started.");

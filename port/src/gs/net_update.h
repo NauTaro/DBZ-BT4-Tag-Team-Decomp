@@ -17,7 +17,8 @@ enum {
     UPD_READY,       /* verified: waiting for a safe main-menu install */
     UPD_INSTALLING,  /* files are being swapped */
     UPD_INSTALLED,   /* swapped: the new version is started and this one closes (Update_Relaunch) */
-    UPD_FAILED       /* the download, the check or the install failed: `why`; an install put everything back */
+    UPD_FAILED,      /* failed to check or download */
+    UPD_INSTALL_FAILED /* keep the verified ZIP and wait for an explicit retry */
 };
 
 typedef struct {
