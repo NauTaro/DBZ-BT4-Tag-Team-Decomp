@@ -1477,6 +1477,9 @@ static void Mm_ModelUpdate(void) {
  * The same model, read and placed the same way, without the manager open: Mm_ViewOpen when the screen opens, what it
  * wants each frame (Mm_ViewWant), Mm_ViewDraw where the model goes in its drawing, Mm_ViewClose when it closes. */
 #define MM_VIEW_YAW 3.59f /* (facing the screen, turned a little: 0 is its back to the camera; it stays so) */
+extern unsigned Port_RollbackGeneration(void);
+extern int Port_NetActive(void), gPortResim;
+static unsigned arenaRollSeen;
 static s32 sMvShown = -1;
 static s32 sMvRequested = -1, sMvRequestedChara; /* commit identity after the asynchronous read */
 static s32 sMvChara;
@@ -1506,6 +1509,7 @@ void Mm_ViewOpen(void) {
     sMvMod = -1;
     sMvExtraKey = -1;
     arenaSecondModel=arenaRejected=arenaWanted=arenaDisplayed=arenaFrontMod=-1;gArenaStale=gArenaPublished=0;
+    arenaRollSeen=Port_RollbackGeneration();
     ChrView_PortInitAsync();
     Mm_ExtrasInit();
 }
@@ -1552,6 +1556,12 @@ void Mm_ViewClose(void) {
 /* key: what it is (a different key reads again; -1 none), shown once `rested`: the fighter `chara` in `costume`,
    with the files of mod `mod`. */
 void Mm_ViewWant(s32 key, s32 chara, s32 costume, s32 mod, s32 rested) {
+    if (gArenaViewer && Port_NetActive() && ChrView_PortInitDone() &&
+        ((sMvShown>=0 && sMvShown!=key) ||
+         (sMvRequested>=0 && (!rested || sMvRequested!=key)))) {
+        ChrView_Hide();
+        sMvRequested=sMvShown=arenaRejected=-1;
+    }
     if (!ChrView_PortInitDone()) {
         return;
     }
@@ -1598,9 +1608,25 @@ s32 Mm_ViewReady(void) {
    Each: a key (another key reads again; -1 none), the fighter, its costume, the mod whose files it has (-1 the
    game's); shown once `rested`. Mm_ViewPairDraw draws them: feet (x, y) and height of each, mockup pixels, and turns. */
 void Mm_ViewPair(s32 key0, s32 chara0, s32 costume0, s32 mod0, s32 key1, s32 chara1, s32 costume1, s32 mod1, s32 rested) {
+    if(gArenaViewer && gPortResim)return;
     if(gArenaViewer){
+        unsigned gen=Port_RollbackGeneration();
+        if(Port_NetActive() && gen!=arenaRollSeen){
+            arenaRollSeen=gen;
+            File_CancelRequests();
+            if(ChrView_PortInitDone())ChrView_Hide();
+            Mm_ExtrasHide();
+            sMvRequested=sMvShown=sMvChara=arenaRejected=-1;
+            arenaSecondModel=sMvExtraKey=arenaDisplayed=-1;
+            gArenaPublished=gArenaStale=0;
+        }
         arenaWanted=rested?key1:-1;
         arenaPairCanRead=rested && key1>=0;
+        if(Port_NetActive() && (!rested || key1<0 || key1!=sMvExtraKey) && arenaDisplayed>=0){
+            Mm_ExtraDrop(&sMmExtra[0]);
+            arenaSecondModel=arenaDisplayed=-1;
+            if(!sMmExtra[0].reading)sMvExtraKey=-1;
+        }
         if(sMmExtra[0].reading){
 
             /* Consume the completed secondary load before changing preview. */
@@ -1612,7 +1638,13 @@ void Mm_ViewPair(s32 key0, s32 chara0, s32 costume0, s32 mod0, s32 key1, s32 cha
     }
     Mm_ViewWant(key0, chara0, costume0, mod0, rested);
     if (sMm == NULL) { Port_ClashLog((int)key1, "rbdbg pair", 0, (int)sMmExtra[0].want * 1000 + (int)sMmExtra[0].shown, (int)sMmExtra[0].reading); } /* DBG */
-    if(gArenaViewer && key1<0)return;
+    if(gArenaViewer && key1<0){
+        if(Port_NetActive() && !sMmExtra[0].reading){
+            Mm_ExtraDrop(&sMmExtra[0]);
+            sMvExtraKey=arenaSecondModel=arenaDisplayed=-1;
+        }
+        return;
+    }
     if (sMvExtraKey != key1 && !sMmExtra[0].reading && rested) {
         sMvExtraKey = key1;
         sMmExtra[0].want = key1 < 0 ? -1 : chara1;

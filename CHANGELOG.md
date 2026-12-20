@@ -3,7 +3,7 @@
 ## Online stability
 
 - Limit consecutive skipped frames in online duels. Reset presentation recovery outside combat; network waits and loading screens no longer feed the battle's frame-skipping loop.
-- Use the classic character and stage selectors in network sessions as a temporary safeguard against asynchronous 3D preview state during rollback. Modern Roster remains available offline.
+- Keep Modern Roster enabled online and offline. Invalidate stale asynchronous model previews after rollback and suppress preview requests during replay.
 - Preserve the R5 1.0 network protocol; no new minimum online client is required.
 
 ## Automatic updates
@@ -12,15 +12,15 @@
 - Preserve signature-verified downloads for installation retries, and prevent automatic downloads during online gameplay. Only report a successful update when the installed executable matches its version.
 
 <!-- bt4-update:en
-Limits online frame skipping and fixes update recovery. Classic selection is temporarily used online; Modern Roster remains available offline. Full signed packages replace the previous hotfix.
+Limits online frame skipping and fixes update recovery. Modern Roster stays enabled online and discards stale previews after rollback. Full signed packages replace the previous hotfix.
 -->
 
 <!-- bt4-update:es
-Limita los saltos de fotogramas online y corrige la recuperación de actualizaciones. Temporalmente se usa el selector clásico online; Modern Roster sigue disponible offline. Paquetes completos firmados sustituyen el hotfix anterior.
+Limita los saltos de fotogramas online y corrige la recuperación de actualizaciones. Modern Roster sigue habilitado online y descarta las vistas previas obsoletas después de un rollback. Paquetes completos firmados sustituyen el hotfix anterior.
 -->
 
 <!-- bt4-update:pt
-Limita os saltos de quadros online e corrige a recuperação das atualizações. Temporariamente o seletor clássico é usado online; Modern Roster continua disponível offline. Pacotes completos assinados substituem o hotfix anterior.
+Limita os saltos de quadros online e corrige a recuperação das atualizações. Modern Roster permanece habilitado online e descarta prévias desatualizadas após rollback. Pacotes completos assinados substituem o hotfix anterior.
 -->
 
 # BT4decomp 0.1.40.0 R5 2.0 (Hotfix)

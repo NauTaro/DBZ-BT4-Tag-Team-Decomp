@@ -37,6 +37,10 @@
 extern void Port_HeapRegion(uint8_t **base, uint32_t *size); /* plat_mem.c */
 
 int gPortResim; /* gs_internal.h: frames are being re-run, without picture or sound */
+/* This belongs to the port, not the emulated state. Each return from rollback
+   invalidates asynchronous presentation requests from the discarded timeline. */
+static uint32_t sRollGeneration;
+unsigned Port_RollbackGeneration(void) { return sRollGeneration; }
 
 #define MAX_REGIONS 64
 static struct { const uint8_t *p; size_t n; const char *what; } sRegion[MAX_REGIONS];
@@ -723,6 +727,7 @@ static int __attribute__((noinline)) roll_save(void) {
     sSaveSmall = 1;
     back = state_save(&r->small);
     sSaveSmall = 0;
+    if (back) ++sRollGeneration;
     return back;
 }
 
@@ -1029,6 +1034,8 @@ void Port_SessionPoll(void) {
 
 /* The session is over: the kept state comes back (does not return). */
 void Port_SessionReturn(void) {
+    extern void ModernTeamEnd(void);
+    ModernTeamEnd();
     Port_NetSessionEnd();
     state_load(&sOwn);
 }
