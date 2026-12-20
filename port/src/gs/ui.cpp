@@ -2433,11 +2433,11 @@ static void update_tick(void) {
             sUpdNextCheck=SDL_GetTicks()+300000;
             sUpdAttempts=0;Update_Recheck();
         }
-        if (u.state == UPD_AVAILABLE && u.canInstall && sUpdAttempts == 0) {
+        if (upd_menu() && !upd_online() && u.state == UPD_AVAILABLE && u.canInstall && sUpdAttempts == 0) {
             ++sUpdAttempts;
             sUpdRetryAt = SDL_GetTicks() + 5000;
             Update_Download();
-        } else if (u.state == UPD_FAILED && u.canInstall && sUpdAttempts < 3 && SDL_GetTicks() >= sUpdRetryAt) {
+        } else if (upd_menu() && !upd_online() && u.state == UPD_FAILED && u.canInstall && sUpdAttempts < 3 && SDL_GetTicks() >= sUpdRetryAt) {
             ++sUpdAttempts;
             sUpdRetryAt = SDL_GetTicks() + 15000;
             Update_Download();

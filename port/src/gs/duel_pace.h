@@ -53,10 +53,10 @@ static int DuelPace_Step(DuelPace *d, int active, int replay, uint64_t now, unsi
     else if (d->debt >= budget/6 && d->reduced<3) d->reduced=3;
     else if (d->reduced) --d->reduced;
     /* Prefer one real frame over interpolated duplicates. Discard only the
-       picture if genuinely late, never more than four consecutive live lists. */
+       picture if genuinely late, never two consecutive live lists. */
     /* If even a pictureless step costs the whole interval, more consecutive
        drops would starve display/input feedback with little benefit. */
-    if (d->debt >= budget/2 && d->skipped<4 && (!d->skipped || local<budget)) {
+    if (d->debt >= budget/2 && d->skipped==0) {
         ++d->skipped;
         return DUEL_SKIP;
     }

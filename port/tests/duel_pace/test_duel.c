@@ -64,7 +64,7 @@ static Result pair(unsigned pace,int old,int slow,int gpu,int cpu,int latency,in
         }
     }
     for(int i=0;i<2;i++){
-        assert(a[i].shown+a[i].skips==TICKS/2 && a[i].maxrun<=4);
+        assert(a[i].shown+a[i].skips==TICKS/2 && a[i].maxrun<=(old?4:1));
         for(int t=1;t<TICKS;t++)assert(a[i].sent[t]>=a[i].sent[t-1]);
     }
     uint64_t end=a[0].now>a[1].now?a[0].now:a[1].now;
@@ -104,7 +104,9 @@ int main(void){
         /* Render cost of two draws crosses the old 100 ms reset threshold. */
         Result reset=pair(114,1,i,66,3,28,7,thread,1,1);
         Result load=pair(114,0,i,66,3,28,7,thread,1,1);
-        assert(reset.speed<50 && load.speed>110 && !load.fast_skips);
+        /* A 66 ms GPU cannot deliver a real frame every 29 ms. Preserve visual feedback
+           instead of hiding the bottleneck by dropping 4 consecutive pictures. */
+        assert(reset.speed<50 && load.speed>80 && !load.fast_skips);
         Result wait=pair(114,0,i,4,3,120,1,thread,1,0);
         assert(!wait.fast_skips && !wait.slow_skips);
     }

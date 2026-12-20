@@ -16,6 +16,12 @@ static void check(int ok, const char *what) {
 }
 
 int main(void) {
+    { char shown[80];
+      check(UpdateVer_Compare("0.1.40.0-R5.1","v0.1.40.0-R5.3")==-1,"R5 1.0 direct upgrade");
+      check(UpdateVer_Compare("0.1.40.0-R5.2","v0.1.40.0-R5.3")==-1,"R5 2.0 direct upgrade");
+      check(UpdateVer_Compare("0.1.40.0-R5.3","v0.1.40.0-R5.3")==0,"R5 2.1 no repeat update");
+      UpdateVer_Display("v0.1.40.0-R5.3",shown,sizeof shown);
+      check(!strcmp(shown,"0.1.40.0 R5 2.1"),"R5 2.1 display"); }
     static const struct { const char *a, *b; int want; } cmp[] = {
         {"0.1.38.7", "0.1.38.9", -1}, {"0.1.38.9", "0.1.38.10", -1}, {"0.1.38.10", "0.1.39", -1}, {"0.1.38.7", "0.1.39", -1},
         {"0.1.38", "0.1.38.1", -1}, {"0.1.38.9", "v0.1.38.9", 0}, {"0.1.38", "0.1.38.0", 0}, {"0.1.39", "0.1.38.10", 1},

@@ -29,6 +29,12 @@ static s32 arenaOpen,arenaBusy,arenaPic,arenaKey,arenaAge,arenaShow,arenaMap;
 #include "arena_random.inc"
 #include "arena_pair.inc"
 #include "arena_map.inc"
+/* The async 3D viewer owns host allocations outside the rollback snapshot.
+   Keep the native selector in network sessions until rollback-safe preview is verified. */
+static int Arena_Allowed(void) {
+    extern int Port_NetActive(void), Port_TagNetwork(void);
+    return !Port_NetActive() && !Port_TagNetwork() && Port_Setting("arena_select",0);
+}
 static void Arena_StartFor(int stageCount,s32 *stageIds) {
     s32 i;
     extern void Duel_EnterRound(int);
@@ -42,7 +48,7 @@ static void Arena_StartFor(int stageCount,s32 *stageIds) {
     arenaDual=1;
     Arena_ResetPair();
     arenaIsolate=0;
-    if(!Port_Setting("arena_select",0))return;
+    if(!Arena_Allowed())return;
     { extern int Port_NetActive(void); arenaIsolate=Port_NetActive(); }
     if(arenaIsolate)Arena_RandomCopy(&arenaVisual,0);
     Arena_VisualBegin();
@@ -89,7 +95,7 @@ static void Arena_Tick(void) {
 
     if(gCharSel->faceState==CHARSEL_LOAD_IDLE && gCharSel->stageState==CHARSEL_LOAD_IDLE && !arenaBusy &&
        !(gCharSel->flags & (CHARSEL_STAGE_PHASE|CHARSEL_FLAG10))){
-        int enabled=Port_Setting("arena_select",0);
+        int enabled=Arena_Allowed();
         if(!arenaOpen && enabled && !gPortOverlayOpen)Arena_Start();
         else if(arenaOpen && !enabled && !gPortOverlayOpen)Arena_Stop();
     }

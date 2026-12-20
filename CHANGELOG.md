@@ -1,3 +1,28 @@
+# BT4decomp 0.1.40.0 R5 2.1
+
+## Online stability
+
+- Limit consecutive skipped frames in online duels. Reset presentation recovery outside combat; network waits and loading screens no longer feed the battle's frame-skipping loop.
+- Use the classic character and stage selectors in network sessions as a temporary safeguard against asynchronous 3D preview state during rollback. Modern Roster remains available offline.
+- Preserve the R5 1.0 network protocol; no new minimum online client is required.
+
+## Automatic updates
+
+- Use a new version identifier and complete signed platform packages instead of reusing the R5 2.0 tag or a partial update.
+- Preserve signature-verified downloads for installation retries, and prevent automatic downloads during online gameplay. Only report a successful update when the installed executable matches its version.
+
+<!-- bt4-update:en
+Limits online frame skipping and fixes update recovery. Classic selection is temporarily used online; Modern Roster remains available offline. Full signed packages replace the previous hotfix.
+-->
+
+<!-- bt4-update:es
+Limita los saltos de fotogramas online y corrige la recuperación de actualizaciones. Temporalmente se usa el selector clásico online; Modern Roster sigue disponible offline. Paquetes completos firmados sustituyen el hotfix anterior.
+-->
+
+<!-- bt4-update:pt
+Limita os saltos de quadros online e corrige a recuperação das atualizações. Temporariamente o seletor clássico é usado online; Modern Roster continua disponível offline. Pacotes completos assinados substituem o hotfix anterior.
+-->
+
 # BT4decomp 0.1.40.0 R5 2.0 (Hotfix)
 
 Fixes a severe frame rate drop at the start of online duels. A slow menu or loading frame no longer affects the first frames of combat.

@@ -11,6 +11,7 @@ code=r'''
 #include <stdlib.h>
 static int online, warp, spec, tag, delay, gPortOverlayOpen, gsSkipFrame, sSkipRun;
 static int battle;
+int gArenaViewer;
 int PortPanels_BattleActive(void){return battle;}
 static unsigned sSkipped,gGsFrame;
 volatile int gPortNetWindowClose;
@@ -31,12 +32,12 @@ int main(void){
     /* A late menu frame must not cause a dropped first battle frame. */
     online=1;
     STEP(1,0);assert(!gsSkipFrame);
-    STEP(55000000,0);assert(gsSkipFrame);
+    STEP(55000000,0);assert(!gsSkipFrame);
     battle=1;STEP(1,0);assert(!gsSkipFrame && sDuelMode==DUEL_FULL);
     STEP(2*Port_BlankNs(),0);assert(sDuelMode==DUEL_FULL);
     battle=0;STEP(1,0);assert(sDuelMode==DUEL_FULL);
     online=0;STEP(1,0);
-    online=1;
+    online=1;battle=1;
     STEP(1,0);assert(!gsSkipFrame);
     STEP(55000000,0);assert(gsSkipFrame);
     STEP(3500000,0);assert(!gsSkipFrame && sDuelMode==DUEL_NATIVE);
@@ -47,6 +48,8 @@ int main(void){
     gPortOverlayOpen=1;STEP(50000000,0);assert(!gsSkipFrame);
     gPortOverlayOpen=0;STEP(50000000,0);assert(!gsSkipFrame);
     STEP(50000000,0);assert(gsSkipFrame);
+    gArenaViewer=1;STEP(60000000,0);assert(!gsSkipFrame && sDuelMode==DUEL_FULL);
+    gArenaViewer=0;STEP(60000000,0);assert(!gsSkipFrame);
     spec=1;STEP(60000000,0);assert(!gsSkipFrame && !sDuelActive);
     spec=0;warp=1;STEP(60000000,0);assert(!sDuelActive);
     warp=0;online=0;STEP(60000000,0);assert(!gsSkipFrame && !sDuelActive);

@@ -6152,7 +6152,7 @@ static int sDuelActive, sDuelMode;
 void GsGpu_DuelBegin(uint64_t now, unsigned live, uint64_t waited, int replay) {
     extern int Port_NetActive(void), Port_NetWarp(void), Port_NetSpectating(void);
     extern int Port_PaceBehindUs(void), gPortOverlayOpen;
-    extern int PortPanels_BattleActive(void);
+    extern int PortPanels_BattleActive(void), gArenaViewer;
     static DuelPace pace;
     static int wasBattle;
     const int active=Port_NetActive() && !Port_NetWarp() && !Port_NetSpectating() &&
@@ -6170,7 +6170,7 @@ void GsGpu_DuelBegin(uint64_t now, unsigned live, uint64_t waited, int replay) {
     }
     const int prev=sDuelMode;
     sDuelActive=active;
-    sDuelMode=DuelPace_Step(&pace,active && !gPortOverlayOpen,replay,now,live,
+    sDuelMode=DuelPace_Step(&pace,active && wasBattle && !gArenaViewer && !gPortOverlayOpen,replay,now,live,
                              Port_BlankNs(),waited,(uint64_t)Port_PaceBehindUs()*1000ull);
     gsSkipFrame=sDuelMode==DUEL_SKIP;
     sSkipRun=0;
@@ -6184,7 +6184,7 @@ static void skip_decide(void) {
     extern int Port_PaceBehindUs(void);        /* plat_stub.c */
     extern volatile int gPortNetWindowClose;   /* (any picture the settings or online window waits for is shown) */
     extern int gPortOverlayOpen;
-    extern int Port_TagCatchup(void);
+    extern int Port_TagCatchup(void), Port_NetActive(void), gArenaViewer;
     int behind = Port_PaceBehindUs();
     int skip = GsDraw_FrameSkip() && getenv("BT3_UNCAPPED") == NULL && getenv("BT3_SHOT") == NULL && !gPortOverlayOpen &&
                behind > (int)(Port_BlankNs() / 1000ull) && sSkipRun < 4;
@@ -6199,6 +6199,9 @@ static void skip_decide(void) {
         skip = sSkipRun == 0;
     }
 
+    /* Network menu/selector frames must not inherit the offline skip run. */
+    if (Port_NetActive() && !Port_TagBattleRenderActive() && !getenv("BT3_SKIP_FORCE")) skip=0;
+    if (gArenaViewer && Port_NetActive()) skip=0;
     (void)gPortNetWindowClose;
     sSkipRun = skip ? sSkipRun + 1 : 0;
     sSkipped += (unsigned)skip;
