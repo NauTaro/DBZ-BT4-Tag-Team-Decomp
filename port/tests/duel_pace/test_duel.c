@@ -64,7 +64,7 @@ static Result pair(unsigned pace,int old,int slow,int gpu,int cpu,int latency,in
         }
     }
     for(int i=0;i<2;i++){
-        assert(a[i].shown+a[i].skips==TICKS/2 && a[i].maxrun<=(old?4:1));
+        assert(a[i].shown+a[i].skips==TICKS/2 && a[i].maxrun<=(old?4:(i==slow && gpu+cpu>=60?2:1)));
         for(int t=1;t<TICKS;t++)assert(a[i].sent[t]>=a[i].sent[t-1]);
     }
     uint64_t end=a[0].now>a[1].now?a[0].now:a[1].now;
@@ -106,9 +106,15 @@ int main(void){
         Result load=pair(114,0,i,66,3,28,7,thread,1,1);
         /* A 66 ms GPU cannot deliver a real frame every 29 ms. Preserve visual feedback
            instead of hiding the bottleneck by dropping 4 consecutive pictures. */
-        assert(reset.speed<50 && load.speed>80 && !load.fast_skips);
+        assert(reset.speed<50 && load.speed>113 && !load.fast_skips);
         Result wait=pair(114,0,i,4,3,120,1,thread,1,0);
         assert(!wait.fast_skips && !wait.slow_skips);
+    }
+    for(int i=0;i<2;i++)for(int t=0;t<2;t++){
+        Result mixed=pair(114,0,i,66,18,28,7,t,1,0);
+        assert(mixed.speed>(t?93:67) && !mixed.fast_skips);
+        pair(114,0,i,48,18,28,7,t,1,0);
+        pair(114,0,i,56,22,28,7,t,1,0);
     }
     Result cpu=pair(114,0,0,4,55,25,6,0,1,0);
     assert(cpu.slow_skips<=TICKS/4 && !cpu.fast_skips);

@@ -55,6 +55,14 @@ static Sj rejected(){return {{"error","AUTH_REQUIRED"}};}
 static void reset(){identities={};activeProject=0;saves=0;replies.clear();consumed=0;}
 static void done(const char *name){assert(consumed==replies.size());assert(activeProject==0);std::cout<<name<<": PASS\n";}
 int main(){
+ reset();identities[2].user=uid;identities[2].refresh="same";
+ replies={{"/v5/auth/refresh",0,200,session("22222222-2222-4222-8222-222222222222")}};
+ assert(!cloudAuthenticate());assert(!saves && identities[2].user==uid && identities[2].refresh=="same");done("renewal identity mismatch");
+
+ reset();identities[1].refresh="keep";identities[0].refresh="other";
+ replies={{"/auth/v1/token?grant_type=refresh_token",1,503,{{"error_code","session_not_found"}}}};
+ assert(!cloudAuthenticate());assert(!saves && identities[1].refresh=="keep");done("503 cannot authorize fallback");
+
  reset();identities[2].refresh="old";replies={{"/v5/auth/refresh",0,200,session()}};
  assert(cloudAuthenticate());assert(identities[2].user==uid);done("healthy cloud renewal");
 
@@ -96,7 +104,7 @@ int main(){
             self.assertEqual(compile_result.returncode,0,compile_result.stderr)
             result=subprocess.run([str(exe)],capture_output=True,text=True,**flags)
             self.assertEqual(result.returncode,0,result.stderr+result.stdout)
-            self.assertEqual(result.stdout.count(': PASS'),9)
+            self.assertEqual(result.stdout.count(': PASS'),11)
             print(result.stdout)
 
 

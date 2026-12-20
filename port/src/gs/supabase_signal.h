@@ -20,6 +20,10 @@ void Bt4Signal_Close(void);
 const char *Bt4Signal_Project(void);
 void Bt4Signal_ReleaseRoom(const char *generation);
 enum {
+    BT4_ONLINE_LOGIN_DNS = -12,
+    BT4_ONLINE_LOGIN_TLS = -13,
+    BT4_ONLINE_LOGIN_TIMEOUT = -14,
+    BT4_ONLINE_LOGIN_FILTER = -15,
     BT4_ONLINE_LOGIN_LOCAL = -6,
     BT4_ONLINE_LOGIN_REAUTH = -7,
     BT4_ONLINE_LOGIN_DENIED = -8,

@@ -149,39 +149,77 @@ static bool http(const std::string &path,const Sj &body,bool authenticated,Sj &a
     const size_t receiveLimit=binary?1048576:hostOverride&&path=="/v5/api"&&body.value("op",std::string())=="profile_media_get"
         ? BT4_PROFILE_MEDIA_WIRE_CAP : previewTransfer?BT4_DIOS_GIF_WIRE+256:replayTransfer?152128:65536;
     if(data.size()>sendLimit)return false;
+    const bool account=path.compare(0,9,"/v5/auth/")==0 || path.compare(0,9,"/auth/v1/")==0;
+    const bool login=path=="/v5/auth/password" && !authenticated && body.is_object() &&
+                     body.value("action",std::string())=="login";
+    // Only a failed connection before password transmission may be retried.
+    // Never repeat a submitted request or retry a rejection or TLS failure.
+    for(int attempt=1;;++attempt){
+    result.clear();code=0;
+    if(account)answer=Sj();
+    auto failed=[&](const char *backend,unsigned long error,bool preconnect){
+        if(!account)return false;
+        if(SDL_getenv("BT4_SIGNAL_DIAGNOSTICS"))
+            fprintf(stderr,"BT4 transport backend=%s error=%lu http=%ld attempt=%d\n",backend,error,code,attempt);
+        if(code>=400 && status)*status=code;
+        if(!code){
+#ifdef _WIN32
+            // WinHTTP codes from winhttp.h. Do not change proxy or certificate policy.
+            const bool dns=error==12007, timeout=error==12002;
+            const bool tls=error==12175||error==12037||error==12038||error==12045||error==12157;
+#else
+            const bool dns=error==CURLE_COULDNT_RESOLVE_HOST||error==CURLE_COULDNT_RESOLVE_PROXY;
+            const bool timeout=error==CURLE_OPERATION_TIMEDOUT;
+            const bool tls=error==CURLE_SSL_CONNECT_ERROR||error==CURLE_PEER_FAILED_VERIFICATION||error==CURLE_SSL_CACERT_BADFILE;
+#endif
+            if(dns||timeout||tls)answer=Sj{{"error",dns?"CLIENT_DNS":timeout?"CLIENT_TIMEOUT":"CLIENT_TLS"}};
+        }else if(code<400)answer=Sj{{"error","SERVICE_UNAVAILABLE"}};
+        if(!login||!preconnect||attempt!=1||code||state.quit)return false;
+        SDL_Delay(400);
+        return !state.quit;
+    };
 #ifdef _WIN32
     HINTERNET session=WinHttpOpen(L"BT4decomp signaling",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0);
-    if(!session)return false;
+    if(!session){failed("winhttp",GetLastError(),false);return false;}
     if(optional)WinHttpSetTimeouts(session,700,700,700,900);
     else WinHttpSetTimeouts(session,10000,10000,10000,20000);
     HINTERNET connection=WinHttpConnect(session,pathWide(hostOverride?hostOverride:endpoint().host).c_str(),443,0);
     std::wstring wide(path.begin(),path.end());
     HINTERNET request=connection?WinHttpOpenRequest(connection,get?L"GET":L"POST",wide.c_str(),nullptr,WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,WINHTTP_FLAG_SECURE):nullptr;
-    if(request && binary){
+    if(request && (binary||account)){
         DWORD policy=WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
         if(!WinHttpSetOption(request,WINHTTP_OPTION_REDIRECT_POLICY,&policy,sizeof(policy))){
             WinHttpCloseHandle(request);request=nullptr;
         }
-        WinHttpSetTimeouts(session,2500,2500,2500,5000);
+        if(binary)WinHttpSetTimeouts(session,2500,2500,2500,5000);
     }
     std::string headers="Content-Type: application/json\r\n";
     if(!hostOverride)headers+="apikey: "+std::string(endpoint().key)+"\r\n";
     if(authenticated)headers+="Authorization: Bearer "+(accessOverride?*accessOverride:currentIdentity().access)+"\r\n";
     std::wstring wh(headers.begin(),headers.end());
-    bool ok=request&&WinHttpSendRequest(request,wh.c_str(),(DWORD)wh.size(),(void*)data.data(),(DWORD)data.size(),(DWORD)data.size(),0)&&WinHttpReceiveResponse(request,nullptr);
+    bool sent=request&&WinHttpSendRequest(request,wh.c_str(),(DWORD)wh.size(),(void*)data.data(),(DWORD)data.size(),(DWORD)data.size(),0);
+    bool ok=sent&&WinHttpReceiveResponse(request,nullptr);
     if(ok){DWORD status=0,size=sizeof(status),got;ok=WinHttpQueryHeaders(request,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,WINHTTP_HEADER_NAME_BY_INDEX,&status,&size,WINHTTP_NO_HEADER_INDEX);code=status;
-        char bytes[4096];while(ok){if(!WinHttpReadData(request,bytes,sizeof(bytes),&got)){ok=false;break;}if(!got)break;if(result.size()+got>receiveLimit){ok=false;break;}result.append(bytes,got);}}
+        char bytes[4096];while(ok){if(!WinHttpReadData(request,bytes,sizeof(bytes),&got)){ok=false;break;}if(!got)break;if(result.size()+got>receiveLimit){SetLastError(ERROR_INSUFFICIENT_BUFFER);ok=false;break;}result.append(bytes,got);}}
+    DWORD error=ok?0:GetLastError();
+    const bool preconnect=request&&!sent&&(error==ERROR_WINHTTP_NAME_NOT_RESOLVED||error==ERROR_WINHTTP_CANNOT_CONNECT);
     if(request)WinHttpCloseHandle(request);if(connection)WinHttpCloseHandle(connection);WinHttpCloseHandle(session);
-    if(!ok)return false;
+    if(!ok){if(failed("winhttp",error,preconnect))continue;return false;}
 #else
-    CURL *request=curl_easy_init();if(!request)return false;curl_slist *headers=nullptr;
+    CURL *request=curl_easy_init();if(!request){failed("curl",CURLE_FAILED_INIT,false);return false;}curl_slist *headers=nullptr;
     headers=curl_slist_append(headers,"Content-Type: application/json");
     if(!hostOverride)headers=curl_slist_append(headers,("apikey: "+std::string(endpoint().key)).c_str());
     if(authenticated)headers=curl_slist_append(headers,("Authorization: Bearer "+(accessOverride?*accessOverride:currentIdentity().access)).c_str());
     std::string url=(hostOverride?std::string("https://")+hostOverride:std::string(endpoint().url))+path;
     curl_easy_setopt(request,CURLOPT_URL,url.c_str());curl_easy_setopt(request,CURLOPT_HTTPHEADER,headers);
     if(!get){curl_easy_setopt(request,CURLOPT_POSTFIELDS,data.c_str());curl_easy_setopt(request,CURLOPT_POSTFIELDSIZE,(long)data.size());}
-    curl_easy_setopt(request,CURLOPT_TIMEOUT_MS,optional?1600L:8000L);curl_easy_setopt(request,CURLOPT_CONNECTTIMEOUT_MS,optional?750L:4000L);curl_easy_setopt(request,CURLOPT_NOSIGNAL,1L);
+    curl_easy_setopt(request,CURLOPT_TIMEOUT_MS,optional?1600L:(account?16000L:8000L));
+    curl_easy_setopt(request,CURLOPT_CONNECTTIMEOUT_MS,optional?750L:(account?6500L:4000L));
+    curl_easy_setopt(request,CURLOPT_NOSIGNAL,1L);
+#if LIBCURL_VERSION_NUM >= 0x073b00
+    // Race IPv4 a little earlier on dual-stack routes. Still a single HTTPS request.
+    if(account)curl_easy_setopt(request,CURLOPT_HAPPY_EYEBALLS_TIMEOUT_MS,100L);
+#endif
     struct Download {std::string &body;size_t limit;} download{result,receiveLimit};
     curl_easy_setopt(request,CURLOPT_WRITEFUNCTION,+[](char *data,size_t size,size_t n,void *p)->size_t{
         auto &out=*static_cast<Download*>(p);
@@ -190,12 +228,22 @@ static bool http(const std::string &path,const Sj &body,bool authenticated,Sj &a
     });
     curl_easy_setopt(request,CURLOPT_WRITEDATA,&download);
     auto rc=curl_easy_perform(request);curl_easy_getinfo(request,CURLINFO_RESPONSE_CODE,&code);
-    curl_easy_cleanup(request);curl_slist_free_all(headers);if(rc!=CURLE_OK)return false;
+    curl_easy_cleanup(request);curl_slist_free_all(headers);
+    if(rc!=CURLE_OK){
+        if(failed("curl",rc,rc==CURLE_COULDNT_RESOLVE_HOST||rc==CURLE_COULDNT_CONNECT))continue;
+        return false;
+    }
 #endif
     if(status)*status=code;
     if(binary){if(code!=200)return false;*binary=std::move(result);return true;}
     answer=Sj::parse(result,nullptr,false);
+    if(account && code>=200 && code<300 && (!answer.is_object()||!str(answer,"error").empty())){
+        if(answer.is_object())return false;
+        answer=Sj{{"error","SERVICE_UNAVAILABLE"}};
+        return false;
+    }
     return code>=200&&code<300&&!answer.is_discarded();
+    }
 }
 static bool authenticate(){
     auto &identity=currentIdentity();

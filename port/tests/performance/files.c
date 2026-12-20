@@ -12,6 +12,9 @@ int PortSongs_Alias(const char*s,char*p,unsigned n){return 0;}
 int Port_StageFits(const char *s,long n){return 1;}
 int Port_StageBufSize(void){return 0;}
 void Port_StateTouch(void *p,unsigned long n){}
+/* No private duel or modern assets in this isolated loose-file fixture. */
+int R5_ModernPath(const char *s,char *p,int n){return 0;}
+long Bt4DuelRead(int i,long off,void *p,size_t n){return -1;}
 static int mod;
 const char *Port_ModRedirect(const char *s){return mod?"override":NULL;}
 uint8_t *Port_BankLoad(const char *p,long *n){*n=3;return (uint8_t *)strdup("xyz");}

@@ -18,6 +18,7 @@ enum {
     UPD_INSTALLING,  /* files are being swapped */
     UPD_INSTALLED,   /* swapped: the new version is started and this one closes (Update_Relaunch) */
     UPD_FAILED,      /* failed to check or download */
+    UPD_PAUSED, /* interrupted in an earlier process: wait for explicit verification */
     UPD_INSTALL_FAILED /* keep the verified ZIP and wait for an explicit retry */
 };
 

@@ -575,6 +575,8 @@ static const char *f1_text(const char *english) {
         {"No newer release is available for this build.", "No hay una versión más reciente disponible para esta compilación.", "Não há uma versão mais recente disponível para esta compilação."},
         {"Could not check for updates. Check your connection and try again.", "No se pudieron buscar actualizaciones. Revisa la conexión e inténtalo de nuevo.", "Não foi possível verificar as atualizações. Verifique a conexão e tente novamente."},
         {"Retry installation", "Reintentar instalación", "Tentar instalar novamente"},
+        {"Update paused. Review it in Settings > Updates.", "Actualización en pausa. Revisá Configuración > Actualizaciones.", "Atualização pausada. Confira Configurações > Atualizações."},
+        {"Verify and resume", "Verificar y continuar", "Verificar e continuar"},
         {"Retry download", "Reintentar descarga", "Tentar baixar novamente"},
         {"Return to an offline menu to apply the update.", "Vuelve a un menú sin conexión para aplicar la actualización.", "Volte a um menu offline para aplicar a atualização."},
         {"Update %s found. Downloading automatically.", "Se encontró la actualización %s. Se descargará automáticamente.", "Atualização %s encontrada. O download será feito automaticamente."},
@@ -2459,6 +2461,8 @@ static void update_line(char *out, size_t size) {
     Update_Status(&u);
     if(Update_OnlineRequired() && u.state!=UPD_READY) {
         SDL_strlcpy(out,f1_text("Online play requires this update. Offline play remains available."),size);
+    } else if (u.state == UPD_PAUSED) {
+        SDL_strlcpy(out, f1_text("Update paused. Review it in Settings > Updates."), size);
     } else if (u.state == UPD_AVAILABLE && u.canInstall) {
         upd_fill(out, size, PORT_TEXT_UPDATE_AVAILABLE, "Update {version} found. Downloading automatically.", u.latest, 0);
     } else if (u.state == UPD_DOWNLOADING || u.state == UPD_VERIFYING) {
@@ -2485,7 +2489,9 @@ static void update_panel(void) {
         return;
     }
     // the line that says where it stands
-    if (u.state == UPD_AVAILABLE) {
+    if (u.state == UPD_PAUSED) {
+        ImGui::TextWrapped("%s",f1_text("Update paused. Review it in Settings > Updates."));
+    } else if (u.state == UPD_AVAILABLE) {
         ImGui::TextColored(gold, f1_text("Update %s found. Downloading automatically."), u.latest);
     } else if (u.state == UPD_DOWNLOADING) {
         ImGui::TextColored(gold, f1_text("Downloading %s: %d%% (%.1f of %.1f MB). You can go on playing."), u.latest, upd_percent(u), (double)u.got / 1e6,
@@ -2559,7 +2565,16 @@ static void updates_tab(void) {
     ImGui::Text(f1_text("Installed version: %s"), Update_Version());
     ImGui::TextWrapped("%s", f1_text("The updater checks for signed releases and downloads them in the background. In an offline menu, it asks before restarting to apply an update."));
     ImGui::Spacing();
-    if (u.state == UPD_IDLE || u.state == UPD_NONE || u.state == UPD_FAILED || u.state == UPD_INSTALL_FAILED) {
+    if (u.state == UPD_PAUSED) {
+        ImGui::BeginDisabled(upd_online() || !upd_menu());
+        if (ImGui::Button(f1_text("Verify and resume"))) {
+            sUpdAttempts=3; // an explicit retry must not start another automatic cycle
+            sUpdPromptDismissed=false;
+            Update_Download();
+        }
+        ImGui::EndDisabled();
+    }
+    if (u.state == UPD_IDLE || u.state == UPD_NONE || u.state == UPD_FAILED || u.state == UPD_INSTALL_FAILED || u.state == UPD_PAUSED) {
         if (ImGui::Button(f1_text("Check for updates"))) {
             sUpdAsked = true;
             sUpdAttempts = 0;

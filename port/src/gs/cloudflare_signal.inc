@@ -21,7 +21,7 @@ static bool cloudBackend(){const char *v=SDL_getenv("BT4_ONLINE_BACKEND");return
 static bool cloudStoreSession(const Sj &reply,Identity &i=identities[2]){
     auto u=reply.find("user");
     auto access=str(reply,"access_token"),refresh=str(reply,"refresh_token");
-    if(u==reply.end()||!u->is_object()||str(*u,"id").size()!=36||access.empty()||access.size()>8192||refresh.empty()||refresh.size()>1024)return false;
+    if(!str(reply,"error").empty()||u==reply.end()||!u->is_object()||str(*u,"id").size()!=36||access.empty()||access.size()>8192||refresh.empty()||refresh.size()>1024)return false;
     i.access=std::move(access);i.refresh=std::move(refresh);i.user=str(*u,"id");i.renewAt=SDL_GetTicks()+840000;saveIdentityFor(i);return true;
 }
 static bool cloudAuthenticate(long *status=nullptr,bool allowNew=true,Sj *failure=nullptr){
@@ -38,7 +38,15 @@ static bool cloudAuthenticate(long *status=nullptr,bool allowNew=true,Sj *failur
         // Only retry renewal. Never repeat creation, migration, or password submission.
         for(int attempt=0;attempt<2;++attempt){
             answer=Sj();
-            if(http("/v5/auth/refresh",{{"refresh_token",i.refresh}},false,answer,false,cloudHost,nullptr,false,requestStatus))return cloudStoreSession(answer);
+            if(http("/v5/auth/refresh",{{"refresh_token",i.refresh}},false,answer,false,cloudHost,nullptr,false,requestStatus)){
+                // Only an explicit sign-in may switch an established account.
+                auto user=answer.find("user");
+                if(!i.user.empty() && (user==answer.end() || !user->is_object() || str(*user,"id")!=i.user)){
+                    if(str(answer,"error").empty())answer=Sj{{"error","SERVICE_UNAVAILABLE"}};
+                    return false;
+                }
+                return cloudStoreSession(answer);
+            }
             const long code=*requestStatus;
             if(!failure||attempt||state.quit||(code!=0&&code!=502&&code!=503&&code!=504))break;
             SDL_Delay(400);
@@ -52,17 +60,18 @@ static bool cloudAuthenticate(long *status=nullptr,bool allowNew=true,Sj *failur
     }
     if(cloudPreview())return allowNew&&http("/v5/auth/start",Sj::object(),false,answer,false,cloudHost,nullptr,false,requestStatus)&&cloudStoreSession(answer);
     const int previous=activeProject;
-    bool found=false,success=false;
+    bool found=false,success=false,stale=false;
     for(int project:{1,0}){
         activeProject=project;
         if(!identitySlot()||currentIdentity().refresh.empty())continue;
         found=true;
         // Refresh only a pre-existing identity, never sign up on the old host.
+        stale=false;answer=Sj();
         Sj old;
         if(!http("/auth/v1/token?grant_type=refresh_token",{{"refresh_token",currentIdentity().refresh}},false,old,false,nullptr,nullptr,false,requestStatus)){
             const auto error=old.is_object()?str(old,"error_code"):std::string();
             // A stale secondary cache must not hide a valid primary session.
-            if(error=="refresh_token_not_found"||error=="refresh_token_already_used"||error=="session_not_found")continue;
+            if((*requestStatus==400||*requestStatus==401) && (error=="refresh_token_not_found"||error=="refresh_token_already_used"||error=="session_not_found")){stale=true;continue;}
             break;
         }
         if(str(old,"access_token").empty()||str(old,"refresh_token").empty())break;
@@ -72,7 +81,7 @@ static bool cloudAuthenticate(long *status=nullptr,bool allowNew=true,Sj *failur
         saveIdentity();
         // New caches record the established account ID. Recovery is forbidden
         // from replacing it with another account held by this installation.
-        if(!i.user.empty()&&subject!=i.user)continue;
+        if(!i.user.empty()&&subject!=i.user){stale=true;continue;}
         if(http("/v5/auth/exchange",{{"source",project==1?"secondary":"primary"},{"access_token",currentIdentity().access}},false,answer,false,cloudHost,nullptr,false,requestStatus)){
             auto account=answer.find("user");
             if(account!=answer.end()&&account->is_object()&&
@@ -82,7 +91,7 @@ static bool cloudAuthenticate(long *status=nullptr,bool allowNew=true,Sj *failur
     }
     activeProject=previous;
     if(found||recovering||!allowNew){
-        if(!success&&failure&&str(answer,"error").empty()&&(*requestStatus==401||(*requestStatus==0&&recovering&&!found)))
+        if(!success&&failure&&str(answer,"error").empty()&&(stale||*requestStatus==401||(*requestStatus==0&&recovering&&!found)))
             answer=Sj{{"error","AUTH_REQUIRED"}};
         return success;
     }

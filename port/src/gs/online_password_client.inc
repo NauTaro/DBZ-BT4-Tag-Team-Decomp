@@ -31,10 +31,17 @@ static int cloudAccountTick(){
     cloudRecordBan(answer);
     std::lock_guard<std::mutex> guard(state.lock);
     if(revision!=state.accountRevision)return 0;
-    if(ok&&(guest||resume||cloudStoreSession(answer))){
+    if(ok && str(answer,"error").empty() &&
+       (guest || (resume ? str(answer,"state")=="ready" : cloudStoreSession(answer)))){
         return !resume&&identity.user!=prior?2:1;
     }
     const auto error=str(answer,"error");
+    // Do not keep using a bearer that the password endpoint just rejected.
+    // Keep refresh and established user ID for recovery. Never replay registration.
+    if(!signIn && status==401 && error=="AUTH_REQUIRED"){
+        identity.access.clear();
+        identity.renewAt=0;
+    }
     const bool restricted=error=="ACCOUNT_BANNED"||error=="ACCOUNT_UNAVAILABLE";
     const bool expired=error=="AUTH_REQUIRED"||error=="INVALID_MIGRATION_PROOF";
     if(!resume&&SDL_getenv("BT4_SIGNAL_DIAGNOSTICS"))
@@ -45,7 +52,11 @@ static int cloudAccountTick(){
         restricted?BT4_ONLINE_LOGIN_DENIED:
         expired?BT4_ONLINE_LOGIN_REAUTH:
         status==429||error=="RATE_LIMITED"?BT4_ONLINE_LOGIN_WAIT:
-        status>=500||error=="SERVICE_UNAVAILABLE"||error=="MIGRATION_IN_PROGRESS"?BT4_ONLINE_LOGIN_SERVER:
+        error=="CLIENT_DNS"?BT4_ONLINE_LOGIN_DNS:
+        error=="CLIENT_TLS"?BT4_ONLINE_LOGIN_TLS:
+        error=="CLIENT_TIMEOUT"||status==408?BT4_ONLINE_LOGIN_TIMEOUT:
+        (status==403||status==407||(status>=300&&status<400))&&error.empty()?BT4_ONLINE_LOGIN_FILTER:
+        status>=500||(status>=200&&status<300&&error.empty())||error=="SERVICE_UNAVAILABLE"||error=="MIGRATION_IN_PROGRESS"?BT4_ONLINE_LOGIN_SERVER:
         status==0?BT4_ONLINE_LOGIN_OFFLINE:
         error=="NICKNAME_TAKEN"?BT4_ONLINE_LOGIN_NAME_TAKEN:
         error=="ACCOUNT_NAME_MISMATCH"?BT4_ONLINE_LOGIN_NAME_MISMATCH:

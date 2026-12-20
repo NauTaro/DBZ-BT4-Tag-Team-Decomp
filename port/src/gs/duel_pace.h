@@ -6,7 +6,7 @@
    Never change input, the simulation grid, prediction limits or network timeouts. */
 typedef struct {
     uint64_t last, debt, period, waits;
-    unsigned live, reduced, skipped;
+    unsigned live, reduced, skipped, heavy;
     int valid;
 } DuelPace;
 enum { DUEL_FULL, DUEL_NATIVE, DUEL_SKIP };
@@ -52,11 +52,17 @@ static int DuelPace_Step(DuelPace *d, int active, int replay, uint64_t now, unsi
     if (d->debt >= budget/2) d->reduced=45;
     else if (d->debt >= budget/6 && d->reduced<3) d->reduced=3;
     else if (d->reduced) --d->reduced;
-    /* Prefer one real frame over interpolated duplicates. Discard only the
-       picture if genuinely late, never two consecutive live lists. */
-    /* If even a pictureless step costs the whole interval, more consecutive
-       drops would starve display/input feedback with little benefit. */
-    if (d->debt >= budget/2 && d->skipped==0) {
+    /* A second picture can be omitted only after repeated local overruns
+       and a pictureless step with at least 20% headroom. Never extend a run for network waits,
+       CPU saturation, or a single hitch. All live inputs are still processed. */
+    if (!d->skipped) {
+        if (!waited && local > 2*budget) {
+            if (d->heavy<3) ++d->heavy;
+        } else d->heavy=0;
+    }
+    const int recover = d->skipped==1 && d->heavy>=3 && !waited &&
+                        local<budget-budget/5 && d->debt>=budget/2;
+    if ((d->debt >= budget/2 && d->skipped==0) || recover) {
         ++d->skipped;
         return DUEL_SKIP;
     }

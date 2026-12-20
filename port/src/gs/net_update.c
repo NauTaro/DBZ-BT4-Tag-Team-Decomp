@@ -652,6 +652,31 @@ static int folder_ready(char *why, size_t size) {
     return 1;
 }
 
+/* An attempt left by a different process is a brake only. It must NEVER
+   authorize installation. A manual retry always rechecks metadata, SHA and signature. */
+static int attempt_matches(const char *version) {
+    char path[1300], text[64];
+    SDL_snprintf(path,sizeof(path),"%sattempt.txt",sU.work);
+    SDL_IOStream *io=SDL_IOFromFile(path,"rb");
+    if (!io) return 0;
+    size_t n=SDL_ReadIO(io,text,sizeof(text));
+    SDL_CloseIO(io);
+    if (!n || n>=sizeof(text) || memchr(text,0,n)) return 0;
+    text[n]=0;
+    return UpdateVer_Compare(text,version)==0;
+}
+static int mark_attempt(void) {
+    char path[1300], tmp[1300];
+    SDL_snprintf(path,sizeof(path),"%sattempt.txt",sU.work);
+    SDL_snprintf(tmp,sizeof(tmp),"%sattempt.tmp",sU.work);
+    if (attempt_matches(sU.latest)) return 1;
+    if (!SDL_SaveFile(tmp,sU.latest,strlen(sU.latest)) || !SDL_RenamePath(tmp,path)) {
+        SDL_RemovePath(tmp);
+        return 0;
+    }
+    return 1;
+}
+
 /* ---- the check ---- */
 static int SDLCALL check_thread(void *arg) {
     char url[512], tag[64], cannot[256] = "";
@@ -716,7 +741,7 @@ static int SDLCALL check_thread(void *arg) {
     SDL_strlcpy(sU.cannot, cannot, sizeof(sU.cannot));
     unlock();
     SDL_free(json);
-    SDL_SetAtomicInt(&sU.state, UPD_AVAILABLE);
+    SDL_SetAtomicInt(&sU.state, can && attempt_matches(tag) ? UPD_PAUSED : UPD_AVAILABLE);
     return 0;
 }
 
@@ -733,7 +758,7 @@ static void folders(void) {
 static void check_start(int manual) {
     SDL_Thread *t;
     int st = SDL_GetAtomicInt(&sU.state);
-    if ((st != UPD_IDLE && !(manual && (st == UPD_NONE || st == UPD_FAILED || st == UPD_INSTALL_FAILED))) ||
+    if ((st != UPD_IDLE && !(manual && (st == UPD_PAUSED || st == UPD_NONE || st == UPD_FAILED || st == UPD_INSTALL_FAILED))) ||
         SDL_GetAtomicInt(&sU.busy) || !SDL_CompareAndSwapAtomicInt(&sU.state, st, UPD_CHECKING)) {
         return;
     }
@@ -854,11 +879,15 @@ static int SDLCALL download_thread(void *arg) {
 void Update_Download(void) {
     SDL_Thread *t;
     int st = SDL_GetAtomicInt(&sU.state);
-    if ((st != UPD_AVAILABLE && st != UPD_FAILED) || !sU.canInstall) {
+    if ((st != UPD_AVAILABLE && st != UPD_FAILED && st != UPD_PAUSED) || !sU.canInstall ||
+        !SDL_CompareAndSwapAtomicInt(&sU.state,st,UPD_DOWNLOADING)) {
         return;
     }
     folders();
-    SDL_SetAtomicInt(&sU.state, UPD_DOWNLOADING);
+    if (!mark_attempt()) {
+        fail("Cannot save update progress. Check free space and folder permissions.");
+        return;
+    }
     t = SDL_CreateThread(download_thread, "bt3-update-get", NULL);
     if (t == NULL) {
         fail("The download could not be started.");
@@ -1127,9 +1156,9 @@ static int write_file(const char *path, const void *data, size_t size, unsigned 
     return ok;
 }
 
-static void undo(Item *items, int count, char (*made)[512], int madeCount, Uint64 transaction) {
+static int undo(Item *items, int count, char (*made)[512], int madeCount, Uint64 transaction) {
     char path[1600], old[1600];
-    int i;
+    int i, restored=1;
     for (i = count - 1; i >= 0; i--) {
         path_of(path, sizeof(path), items[i].rel, "");
         char backup[64];
@@ -1139,10 +1168,11 @@ static void undo(Item *items, int count, char (*made)[512], int madeCount, Uint6
             if (items[i].existed) { /* the new file goes, the old one comes back */
                 SDL_RemovePath(path);
                 if (!SDL_RenamePath(old, path)) {
+                    restored=0;
                     fprintf(stderr, "bt3: update: could NOT put back %s (backup at %s): %s\n", items[i].rel, backup, SDL_GetError());
                 }
             } else {
-                SDL_RemovePath(path); /* (a file the update had added) */
+                if (!SDL_RemovePath(path) && is_file(path)) restored=0;
             }
         }
         if (items[i].staged) {
@@ -1153,6 +1183,7 @@ static void undo(Item *items, int count, char (*made)[512], int madeCount, Uint6
     for (i = madeCount - 1; i >= 0; i--) {
         SDL_RemovePath(made[i]); /* (only when empty) */
     }
+    return restored;
 }
 
 static int SDLCALL install_thread(void *arg) {
@@ -1236,6 +1267,16 @@ static int SDLCALL install_thread(void *arg) {
     if (why[0] == '\0' && !haveGame) {
         SDL_strlcpy(why, "The archive is not a release for this system (it has no " GAME_EXE ").", sizeof(why));
     }
+    /* Commit the executable last. An interrupted data swap must not leave
+       a newer executable claiming the transaction already finished. */
+    if (!why[0] && count>1) {
+        for (i=0; i<count-1; ++i) if (!strcmp(items[i].rel,GAME_EXE)) {
+            Item exe=items[i];
+            memmove(items+i,items+i+1,(size_t)(count-i-1)*sizeof(Item));
+            items[count-1]=exe;
+            break;
+        }
+    }
     /* a. every new file beside its place, as <name>.new */
     for (i = 0; i < count && why[0] == '\0'; i++) {
         Item *it = &items[i];
@@ -1305,9 +1346,9 @@ static int SDLCALL install_thread(void *arg) {
         it->staged = 0;
     }
     if (why[0] != '\0') {
-        undo(items, count, made, madeCount, transaction);
-        fprintf(stderr, "bt3: update: install failed, everything put back: %s\n", why);
-        SDL_strlcat(why, " Everything was put back: this version goes on as it was.", sizeof(why));
+        int restored=undo(items, count, made, madeCount, transaction);
+        SDL_strlcat(why, restored ? " The previous installation was preserved." :
+            " Recovery incomplete. Keep update/rollback-*.bak and restore from backup.", sizeof(why));
         fail(why);
         return 0;
     }
@@ -1472,12 +1513,19 @@ int Update_LastResult(const char **version) {
                 ver[strcspn(ver, "\r\n ")] = '\0';
                 /* A stale launcher must not claim a newer package is running. */
                 result = UpdateVer_Compare(PORT_VERSION, ver) == 0;
-                { char label[32];UpdateVer_Display(ver,label,sizeof(label));SDL_strlcpy(ver,label,sizeof(ver)); }
-                fprintf(stderr, "bt3: update: updated to %s (this is %s)\n", ver, PORT_VERSION);
+                if (result) {
+                    char label[32];
+                    UpdateVer_Display(ver,label,sizeof(label));
+                    SDL_strlcpy(ver,label,sizeof(ver));
+                    fprintf(stderr,"bt3: update: updated to %s (this is %s)\n",ver,PORT_VERSION);
+                } else {
+                    ver[0]=0;
+                    fprintf(stderr,"bt3: update: ignoring a mismatched result marker\n");
+                }
             }
             SDL_free(data);
             SDL_snprintf(seen, sizeof(seen), "%sresult_seen.txt", sU.work);
-            SDL_RenamePath(path, seen); /* (told once) */
+            if (!SDL_RenamePath(path,seen)) SDL_RemovePath(path); /* consume even when previous receipt is locked */
         }
     }
     if (version != NULL) {

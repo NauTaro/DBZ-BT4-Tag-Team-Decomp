@@ -424,6 +424,8 @@ static inline uint8_t *page_at(uint32_t g, uint8_t **shadow) {
 }
 
 static inline void dirty_note(uint32_t g) {
+    /* Write watch may report pages already marked by explicit touches. */
+    if (__atomic_load_n(&sDirtyMark[g], __ATOMIC_RELAXED)) return;
     if (!__atomic_exchange_n(&sDirtyMark[g], 1, __ATOMIC_SEQ_CST)) {
         sDirty[__atomic_fetch_add(&sDirtyCount, 1, __ATOMIC_SEQ_CST)] = g;
     }
@@ -628,6 +630,9 @@ static uint32_t dirty_collect(void) {
 }
 
 static int cmp_u32(const void *a, const void *b);
+#ifndef _WIN32
+#include "dirty_sort.h"
+#endif
 
 /* After a collect has been dealt with: nothing counts as written, every page is watched again. */
 static void dirty_rearm(void) {
@@ -637,7 +642,7 @@ static void dirty_rearm(void) {
     uint32_t j;
     for (i = 1; i < n; ++i) {
         if (sDirty[i - 1] > sDirty[i]) {
-            qsort(sDirty, n, sizeof(sDirty[0]), cmp_u32);
+            dirty_sort(sDirty,n,sTrackPages);
             break;
         }
     }
