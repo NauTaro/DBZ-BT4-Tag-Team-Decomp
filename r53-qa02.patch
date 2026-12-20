@@ -1,0 +1,955 @@
+diff --git a/port/src/gs/cloudflare_signal.inc b/port/src/gs/cloudflare_signal.inc
+index 678721f..bf544b8 100644
+--- a/port/src/gs/cloudflare_signal.inc
++++ b/port/src/gs/cloudflare_signal.inc
+@@ -21,7 +21,7 @@ static bool cloudBackend(){const char *v=SDL_getenv("BT4_ONLINE_BACKEND");return
+ static bool cloudStoreSession(const Sj &reply,Identity &i=identities[2]){
+     auto u=reply.find("user");
+     auto access=str(reply,"access_token"),refresh=str(reply,"refresh_token");
+-    if(u==reply.end()||!u->is_object()||str(*u,"id").size()!=36||access.empty()||access.size()>8192||refresh.empty()||refresh.size()>1024)return false;
++    if(!str(reply,"error").empty()||u==reply.end()||!u->is_object()||str(*u,"id").size()!=36||access.empty()||access.size()>8192||refresh.empty()||refresh.size()>1024)return false;
+     i.access=std::move(access);i.refresh=std::move(refresh);i.user=str(*u,"id");i.renewAt=SDL_GetTicks()+840000;saveIdentityFor(i);return true;
+ }
+ static bool cloudAuthenticate(long *status=nullptr,bool allowNew=true,Sj *failure=nullptr){
+@@ -38,7 +38,15 @@ static bool cloudAuthenticate(long *status=nullptr,bool allowNew=true,Sj *failur
+         // Only retry renewal. Never repeat creation, migration, or password submission.
+         for(int attempt=0;attempt<2;++attempt){
+             answer=Sj();
+-            if(http("/v5/auth/refresh",{{"refresh_token",i.refresh}},false,answer,false,cloudHost,nullptr,false,requestStatus))return cloudStoreSession(answer);
++            if(http("/v5/auth/refresh",{{"refresh_token",i.refresh}},false,answer,false,cloudHost,nullptr,false,requestStatus)){
++                // Only an explicit sign-in may switch an established account.
++                auto user=answer.find("user");
++                if(!i.user.empty() && (user==answer.end() || !user->is_object() || str(*user,"id")!=i.user)){
++                    if(str(answer,"error").empty())answer=Sj{{"error","SERVICE_UNAVAILABLE"}};
++                    return false;
++                }
++                return cloudStoreSession(answer);
++            }
+             const long code=*requestStatus;
+             if(!failure||attempt||state.quit||(code!=0&&code!=502&&code!=503&&code!=504))break;
+             SDL_Delay(400);
+@@ -52,17 +60,18 @@ static bool cloudAuthenticate(long *status=nullptr,bool allowNew=true,Sj *failur
+     }
+     if(cloudPreview())return allowNew&&http("/v5/auth/start",Sj::object(),false,answer,false,cloudHost,nullptr,false,requestStatus)&&cloudStoreSession(answer);
+     const int previous=activeProject;
+-    bool found=false,success=false;
++    bool found=false,success=false,stale=false;
+     for(int project:{1,0}){
+         activeProject=project;
+         if(!identitySlot()||currentIdentity().refresh.empty())continue;
+         found=true;
+         // Refresh only a pre-existing identity, never sign up on the old host.
++        stale=false;answer=Sj();
+         Sj old;
+         if(!http("/auth/v1/token?grant_type=refresh_token",{{"refresh_token",currentIdentity().refresh}},false,old,false,nullptr,nullptr,false,requestStatus)){
+             const auto error=old.is_object()?str(old,"error_code"):std::string();
+             // A stale secondary cache must not hide a valid primary session.
+-            if(error=="refresh_token_not_found"||error=="refresh_token_already_used"||error=="session_not_found")continue;
++            if((*requestStatus==400||*requestStatus==401) && (error=="refresh_token_not_found"||error=="refresh_token_already_used"||error=="session_not_found")){stale=true;continue;}
+             break;
+         }
+         if(str(old,"access_token").empty()||str(old,"refresh_token").empty())break;
+@@ -72,7 +81,7 @@ static bool cloudAuthenticate(long *status=nullptr,bool allowNew=true,Sj *failur
+         saveIdentity();
+         // New caches record the established account ID. Recovery is forbidden
+         // from replacing it with another account held by this installation.
+-        if(!i.user.empty()&&subject!=i.user)continue;
++        if(!i.user.empty()&&subject!=i.user){stale=true;continue;}
+         if(http("/v5/auth/exchange",{{"source",project==1?"secondary":"primary"},{"access_token",currentIdentity().access}},false,answer,false,cloudHost,nullptr,false,requestStatus)){
+             auto account=answer.find("user");
+             if(account!=answer.end()&&account->is_object()&&
+@@ -82,7 +91,7 @@ static bool cloudAuthenticate(long *status=nullptr,bool allowNew=true,Sj *failur
+     }
+     activeProject=previous;
+     if(found||recovering||!allowNew){
+-        if(!success&&failure&&str(answer,"error").empty()&&(*requestStatus==401||(*requestStatus==0&&recovering&&!found)))
++        if(!success&&failure&&str(answer,"error").empty()&&(stale||*requestStatus==401||(*requestStatus==0&&recovering&&!found)))
+             answer=Sj{{"error","AUTH_REQUIRED"}};
+         return success;
+     }
+diff --git a/port/src/gs/dirty_sort.h b/port/src/gs/dirty_sort.h
+new file mode 100644
+index 0000000..52e3f46
+--- /dev/null
++++ b/port/src/gs/dirty_sort.h
+@@ -0,0 +1,24 @@
++#ifndef BT4_DIRTY_SORT_H
++#define BT4_DIRTY_SORT_H
++/* Page indices, not guest state. Called only during single-threaded rearm.
++   Keep a bounded scratch buffer off the simulation stack. */
++static void dirty_sort(uint32_t *a, uint32_t n, uint32_t pages) {
++    static uint32_t work[4096];
++    if (n < 64 || n > 4096 || pages > 65536u) {
++        qsort(a, n, sizeof(*a), cmp_u32);
++        return;
++    }
++    uint32_t lo[256]={0}, hi[256]={0}, i;
++    for (i=0;i<n;i++) {
++        ++lo[a[i]&255u];
++        ++hi[(a[i]>>8)&255u];
++    }
++    uint32_t l=0,h=0;
++    for (i=0;i<256;i++) {
++        uint32_t x=lo[i],y=hi[i];
++        lo[i]=l; hi[i]=h; l+=x; h+=y;
++    }
++    for (i=0;i<n;i++) work[lo[a[i]&255u]++]=a[i];
++    for (i=0;i<n;i++) a[hi[(work[i]>>8)&255u]++]=work[i];
++}
++#endif
+diff --git a/port/src/gs/duel_pace.h b/port/src/gs/duel_pace.h
+index 6f0c43c..9bef452 100644
+--- a/port/src/gs/duel_pace.h
++++ b/port/src/gs/duel_pace.h
+@@ -6,7 +6,7 @@
+    Never change input, the simulation grid, prediction limits or network timeouts. */
+ typedef struct {
+     uint64_t last, debt, period, waits;
+-    unsigned live, reduced, skipped;
++    unsigned live, reduced, skipped, heavy;
+     int valid;
+ } DuelPace;
+ enum { DUEL_FULL, DUEL_NATIVE, DUEL_SKIP };
+@@ -52,11 +52,17 @@ static int DuelPace_Step(DuelPace *d, int active, int replay, uint64_t now, unsi
+     if (d->debt >= budget/2) d->reduced=45;
+     else if (d->debt >= budget/6 && d->reduced<3) d->reduced=3;
+     else if (d->reduced) --d->reduced;
+-    /* Prefer one real frame over interpolated duplicates. Discard only the
+-       picture if genuinely late, never two consecutive live lists. */
+-    /* If even a pictureless step costs the whole interval, more consecutive
+-       drops would starve display/input feedback with little benefit. */
+-    if (d->debt >= budget/2 && d->skipped==0) {
++    /* A second picture can be omitted only after repeated local overruns
++       and a pictureless step with at least 20% headroom. Never extend a run for network waits,
++       CPU saturation, or a single hitch. All live inputs are still processed. */
++    if (!d->skipped) {
++        if (!waited && local > 2*budget) {
++            if (d->heavy<3) ++d->heavy;
++        } else d->heavy=0;
++    }
++    const int recover = d->skipped==1 && d->heavy>=3 && !waited &&
++                        local<budget-budget/5 && d->debt>=budget/2;
++    if ((d->debt >= budget/2 && d->skipped==0) || recover) {
+         ++d->skipped;
+         return DUEL_SKIP;
+     }
+diff --git a/port/src/gs/net_update.c b/port/src/gs/net_update.c
+index 6669c3f..a57946d 100644
+--- a/port/src/gs/net_update.c
++++ b/port/src/gs/net_update.c
+@@ -652,6 +652,31 @@ static int folder_ready(char *why, size_t size) {
+     return 1;
+ }
+ 
++/* An attempt left by a different process is a brake only. It must NEVER
++   authorize installation. A manual retry always rechecks metadata, SHA and signature. */
++static int attempt_matches(const char *version) {
++    char path[1300], text[64];
++    SDL_snprintf(path,sizeof(path),"%sattempt.txt",sU.work);
++    SDL_IOStream *io=SDL_IOFromFile(path,"rb");
++    if (!io) return 0;
++    size_t n=SDL_ReadIO(io,text,sizeof(text));
++    SDL_CloseIO(io);
++    if (!n || n>=sizeof(text) || memchr(text,0,n)) return 0;
++    text[n]=0;
++    return UpdateVer_Compare(text,version)==0;
++}
++static int mark_attempt(void) {
++    char path[1300], tmp[1300];
++    SDL_snprintf(path,sizeof(path),"%sattempt.txt",sU.work);
++    SDL_snprintf(tmp,sizeof(tmp),"%sattempt.tmp",sU.work);
++    if (attempt_matches(sU.latest)) return 1;
++    if (!SDL_SaveFile(tmp,sU.latest,strlen(sU.latest)) || !SDL_RenamePath(tmp,path)) {
++        SDL_RemovePath(tmp);
++        return 0;
++    }
++    return 1;
++}
++
+ /* ---- the check ---- */
+ static int SDLCALL check_thread(void *arg) {
+     char url[512], tag[64], cannot[256] = "";
+@@ -716,7 +741,7 @@ static int SDLCALL check_thread(void *arg) {
+     SDL_strlcpy(sU.cannot, cannot, sizeof(sU.cannot));
+     unlock();
+     SDL_free(json);
+-    SDL_SetAtomicInt(&sU.state, UPD_AVAILABLE);
++    SDL_SetAtomicInt(&sU.state, can && attempt_matches(tag) ? UPD_PAUSED : UPD_AVAILABLE);
+     return 0;
+ }
+ 
+@@ -733,7 +758,7 @@ static void folders(void) {
+ static void check_start(int manual) {
+     SDL_Thread *t;
+     int st = SDL_GetAtomicInt(&sU.state);
+-    if ((st != UPD_IDLE && !(manual && (st == UPD_NONE || st == UPD_FAILED || st == UPD_INSTALL_FAILED))) ||
++    if ((st != UPD_IDLE && !(manual && (st == UPD_PAUSED || st == UPD_NONE || st == UPD_FAILED || st == UPD_INSTALL_FAILED))) ||
+         SDL_GetAtomicInt(&sU.busy) || !SDL_CompareAndSwapAtomicInt(&sU.state, st, UPD_CHECKING)) {
+         return;
+     }
+@@ -854,11 +879,15 @@ static int SDLCALL download_thread(void *arg) {
+ void Update_Download(void) {
+     SDL_Thread *t;
+     int st = SDL_GetAtomicInt(&sU.state);
+-    if ((st != UPD_AVAILABLE && st != UPD_FAILED) || !sU.canInstall) {
++    if ((st != UPD_AVAILABLE && st != UPD_FAILED && st != UPD_PAUSED) || !sU.canInstall ||
++        !SDL_CompareAndSwapAtomicInt(&sU.state,st,UPD_DOWNLOADING)) {
+         return;
+     }
+     folders();
+-    SDL_SetAtomicInt(&sU.state, UPD_DOWNLOADING);
++    if (!mark_attempt()) {
++        fail("Cannot save update progress. Check free space and folder permissions.");
++        return;
++    }
+     t = SDL_CreateThread(download_thread, "bt3-update-get", NULL);
+     if (t == NULL) {
+         fail("The download could not be started.");
+@@ -1127,9 +1156,9 @@ static int write_file(const char *path, const void *data, size_t size, unsigned
+     return ok;
+ }
+ 
+-static void undo(Item *items, int count, char (*made)[512], int madeCount, Uint64 transaction) {
++static int undo(Item *items, int count, char (*made)[512], int madeCount, Uint64 transaction) {
+     char path[1600], old[1600];
+-    int i;
++    int i, restored=1;
+     for (i = count - 1; i >= 0; i--) {
+         path_of(path, sizeof(path), items[i].rel, "");
+         char backup[64];
+@@ -1139,10 +1168,11 @@ static void undo(Item *items, int count, char (*made)[512], int madeCount, Uint6
+             if (items[i].existed) { /* the new file goes, the old one comes back */
+                 SDL_RemovePath(path);
+                 if (!SDL_RenamePath(old, path)) {
++                    restored=0;
+                     fprintf(stderr, "bt3: update: could NOT put back %s (backup at %s): %s\n", items[i].rel, backup, SDL_GetError());
+                 }
+             } else {
+-                SDL_RemovePath(path); /* (a file the update had added) */
++                if (!SDL_RemovePath(path) && is_file(path)) restored=0;
+             }
+         }
+         if (items[i].staged) {
+@@ -1153,6 +1183,7 @@ static void undo(Item *items, int count, char (*made)[512], int madeCount, Uint6
+     for (i = madeCount - 1; i >= 0; i--) {
+         SDL_RemovePath(made[i]); /* (only when empty) */
+     }
++    return restored;
+ }
+ 
+ static int SDLCALL install_thread(void *arg) {
+@@ -1236,6 +1267,16 @@ static int SDLCALL install_thread(void *arg) {
+     if (why[0] == '\0' && !haveGame) {
+         SDL_strlcpy(why, "The archive is not a release for this system (it has no " GAME_EXE ").", sizeof(why));
+     }
++    /* Commit the executable last. An interrupted data swap must not leave
++       a newer executable claiming the transaction already finished. */
++    if (!why[0] && count>1) {
++        for (i=0; i<count-1; ++i) if (!strcmp(items[i].rel,GAME_EXE)) {
++            Item exe=items[i];
++            memmove(items+i,items+i+1,(size_t)(count-i-1)*sizeof(Item));
++            items[count-1]=exe;
++            break;
++        }
++    }
+     /* a. every new file beside its place, as <name>.new */
+     for (i = 0; i < count && why[0] == '\0'; i++) {
+         Item *it = &items[i];
+@@ -1305,9 +1346,9 @@ static int SDLCALL install_thread(void *arg) {
+         it->staged = 0;
+     }
+     if (why[0] != '\0') {
+-        undo(items, count, made, madeCount, transaction);
+-        fprintf(stderr, "bt3: update: install failed, everything put back: %s\n", why);
+-        SDL_strlcat(why, " Everything was put back: this version goes on as it was.", sizeof(why));
++        int restored=undo(items, count, made, madeCount, transaction);
++        SDL_strlcat(why, restored ? " The previous installation was preserved." :
++            " Recovery incomplete. Keep update/rollback-*.bak and restore from backup.", sizeof(why));
+         fail(why);
+         return 0;
+     }
+@@ -1472,12 +1513,19 @@ int Update_LastResult(const char **version) {
+                 ver[strcspn(ver, "\r\n ")] = '\0';
+                 /* A stale launcher must not claim a newer package is running. */
+                 result = UpdateVer_Compare(PORT_VERSION, ver) == 0;
+-                { char label[32];UpdateVer_Display(ver,label,sizeof(label));SDL_strlcpy(ver,label,sizeof(ver)); }
+-                fprintf(stderr, "bt3: update: updated to %s (this is %s)\n", ver, PORT_VERSION);
++                if (result) {
++                    char label[32];
++                    UpdateVer_Display(ver,label,sizeof(label));
++                    SDL_strlcpy(ver,label,sizeof(ver));
++                    fprintf(stderr,"bt3: update: updated to %s (this is %s)\n",ver,PORT_VERSION);
++                } else {
++                    ver[0]=0;
++                    fprintf(stderr,"bt3: update: ignoring a mismatched result marker\n");
++                }
+             }
+             SDL_free(data);
+             SDL_snprintf(seen, sizeof(seen), "%sresult_seen.txt", sU.work);
+-            SDL_RenamePath(path, seen); /* (told once) */
++            if (!SDL_RenamePath(path,seen)) SDL_RemovePath(path); /* consume even when previous receipt is locked */
+         }
+     }
+     if (version != NULL) {
+diff --git a/port/src/gs/net_update.h b/port/src/gs/net_update.h
+index c4da841..9fb618d 100644
+--- a/port/src/gs/net_update.h
++++ b/port/src/gs/net_update.h
+@@ -18,6 +18,7 @@ enum {
+     UPD_INSTALLING,  /* files are being swapped */
+     UPD_INSTALLED,   /* swapped: the new version is started and this one closes (Update_Relaunch) */
+     UPD_FAILED,      /* failed to check or download */
++    UPD_PAUSED, /* interrupted in an earlier process: wait for explicit verification */
+     UPD_INSTALL_FAILED /* keep the verified ZIP and wait for an explicit retry */
+ };
+ 
+diff --git a/port/src/gs/online_language.c b/port/src/gs/online_language.c
+index ce9dafe..c87ae2a 100644
+--- a/port/src/gs/online_language.c
++++ b/port/src/gs/online_language.c
+@@ -160,6 +160,10 @@ static const char *const kText[][3]={
+     {"Session expired. Sign in or recover account.","Sesión vencida. Iniciá sesión o recuperá tu cuenta.","Sessão expirada. Entre ou recupere a conta."},
+     {"Access restricted. Contact support.","Acceso restringido. Contactá a soporte.","Acesso restrito. Contate o suporte."},
+     {"Too many requests. Try again later.","Demasiados intentos. Probá más tarde.","Muitas tentativas. Tente mais tarde."},
++    {"Server name lookup failed. Check DNS.","No se encontró el servidor. Revisá el DNS.","Servidor não encontrado. Verifique o DNS."},
++    {"Secure connection failed. Check date and time.","Falló la conexión segura. Revisá fecha y hora.","Falha na conexão segura. Confira data e hora."},
++    {"Connection timed out. Try again later.","La conexión tardó demasiado. Probá más tarde.","A conexão demorou. Tente mais tarde."},
++    {"Network or proxy blocked the request.","La red o el proxy rechazó la solicitud.","A rede ou o proxy recusou a solicitação."},
+     {"Connection failed. Check your network.","Falló la conexión. Revisá tu red.","Falha na conexão. Verifique sua rede."},
+     {"Service unavailable. Try again later.","Servicio no disponible. Probá más tarde.","Serviço indisponível. Tente mais tarde."},
+     {"BT4 Online account","Cuenta de BT4 Online","Conta do BT4 Online"},
+diff --git a/port/src/gs/online_password_client.inc b/port/src/gs/online_password_client.inc
+index ebd00d9..b80235e 100644
+--- a/port/src/gs/online_password_client.inc
++++ b/port/src/gs/online_password_client.inc
+@@ -31,10 +31,17 @@ static int cloudAccountTick(){
+     cloudRecordBan(answer);
+     std::lock_guard<std::mutex> guard(state.lock);
+     if(revision!=state.accountRevision)return 0;
+-    if(ok&&(guest||resume||cloudStoreSession(answer))){
++    if(ok && str(answer,"error").empty() &&
++       (guest || (resume ? str(answer,"state")=="ready" : cloudStoreSession(answer)))){
+         return !resume&&identity.user!=prior?2:1;
+     }
+     const auto error=str(answer,"error");
++    // Do not keep using a bearer that the password endpoint just rejected.
++    // Keep refresh and established user ID for recovery. Never replay registration.
++    if(!signIn && status==401 && error=="AUTH_REQUIRED"){
++        identity.access.clear();
++        identity.renewAt=0;
++    }
+     const bool restricted=error=="ACCOUNT_BANNED"||error=="ACCOUNT_UNAVAILABLE";
+     const bool expired=error=="AUTH_REQUIRED"||error=="INVALID_MIGRATION_PROOF";
+     if(!resume&&SDL_getenv("BT4_SIGNAL_DIAGNOSTICS"))
+@@ -45,7 +52,11 @@ static int cloudAccountTick(){
+         restricted?BT4_ONLINE_LOGIN_DENIED:
+         expired?BT4_ONLINE_LOGIN_REAUTH:
+         status==429||error=="RATE_LIMITED"?BT4_ONLINE_LOGIN_WAIT:
+-        status>=500||error=="SERVICE_UNAVAILABLE"||error=="MIGRATION_IN_PROGRESS"?BT4_ONLINE_LOGIN_SERVER:
++        error=="CLIENT_DNS"?BT4_ONLINE_LOGIN_DNS:
++        error=="CLIENT_TLS"?BT4_ONLINE_LOGIN_TLS:
++        error=="CLIENT_TIMEOUT"||status==408?BT4_ONLINE_LOGIN_TIMEOUT:
++        (status==403||status==407||(status>=300&&status<400))&&error.empty()?BT4_ONLINE_LOGIN_FILTER:
++        status>=500||(status>=200&&status<300&&error.empty())||error=="SERVICE_UNAVAILABLE"||error=="MIGRATION_IN_PROGRESS"?BT4_ONLINE_LOGIN_SERVER:
+         status==0?BT4_ONLINE_LOGIN_OFFLINE:
+         error=="NICKNAME_TAKEN"?BT4_ONLINE_LOGIN_NAME_TAKEN:
+         error=="ACCOUNT_NAME_MISMATCH"?BT4_ONLINE_LOGIN_NAME_MISMATCH:
+diff --git a/port/src/gs/state.c b/port/src/gs/state.c
+index 786db58..b0b794b 100644
+--- a/port/src/gs/state.c
++++ b/port/src/gs/state.c
+@@ -424,6 +424,8 @@ static inline uint8_t *page_at(uint32_t g, uint8_t **shadow) {
+ }
+ 
+ static inline void dirty_note(uint32_t g) {
++    /* Write watch may report pages already marked by explicit touches. */
++    if (__atomic_load_n(&sDirtyMark[g], __ATOMIC_RELAXED)) return;
+     if (!__atomic_exchange_n(&sDirtyMark[g], 1, __ATOMIC_SEQ_CST)) {
+         sDirty[__atomic_fetch_add(&sDirtyCount, 1, __ATOMIC_SEQ_CST)] = g;
+     }
+@@ -628,6 +630,9 @@ static uint32_t dirty_collect(void) {
+ }
+ 
+ static int cmp_u32(const void *a, const void *b);
++#ifndef _WIN32
++#include "dirty_sort.h"
++#endif
+ 
+ /* After a collect has been dealt with: nothing counts as written, every page is watched again. */
+ static void dirty_rearm(void) {
+@@ -637,7 +642,7 @@ static void dirty_rearm(void) {
+     uint32_t j;
+     for (i = 1; i < n; ++i) {
+         if (sDirty[i - 1] > sDirty[i]) {
+-            qsort(sDirty, n, sizeof(sDirty[0]), cmp_u32);
++            dirty_sort(sDirty,n,sTrackPages);
+             break;
+         }
+     }
+diff --git a/port/src/gs/supabase_signal.cpp b/port/src/gs/supabase_signal.cpp
+index 19fed7c..d27e8c4 100644
+--- a/port/src/gs/supabase_signal.cpp
++++ b/port/src/gs/supabase_signal.cpp
+@@ -149,39 +149,77 @@ static bool http(const std::string &path,const Sj &body,bool authenticated,Sj &a
+     const size_t receiveLimit=binary?1048576:hostOverride&&path=="/v5/api"&&body.value("op",std::string())=="profile_media_get"
+         ? BT4_PROFILE_MEDIA_WIRE_CAP : previewTransfer?BT4_DIOS_GIF_WIRE+256:replayTransfer?152128:65536;
+     if(data.size()>sendLimit)return false;
++    const bool account=path.compare(0,9,"/v5/auth/")==0 || path.compare(0,9,"/auth/v1/")==0;
++    const bool login=path=="/v5/auth/password" && !authenticated && body.is_object() &&
++                     body.value("action",std::string())=="login";
++    // Only a failed connection before password transmission may be retried.
++    // Never repeat a submitted request or retry a rejection or TLS failure.
++    for(int attempt=1;;++attempt){
++    result.clear();code=0;
++    if(account)answer=Sj();
++    auto failed=[&](const char *backend,unsigned long error,bool preconnect){
++        if(!account)return false;
++        if(SDL_getenv("BT4_SIGNAL_DIAGNOSTICS"))
++            fprintf(stderr,"BT4 transport backend=%s error=%lu http=%ld attempt=%d\n",backend,error,code,attempt);
++        if(code>=400 && status)*status=code;
++        if(!code){
++#ifdef _WIN32
++            // WinHTTP codes from winhttp.h. Do not change proxy or certificate policy.
++            const bool dns=error==12007, timeout=error==12002;
++            const bool tls=error==12175||error==12037||error==12038||error==12045||error==12157;
++#else
++            const bool dns=error==CURLE_COULDNT_RESOLVE_HOST||error==CURLE_COULDNT_RESOLVE_PROXY;
++            const bool timeout=error==CURLE_OPERATION_TIMEDOUT;
++            const bool tls=error==CURLE_SSL_CONNECT_ERROR||error==CURLE_PEER_FAILED_VERIFICATION||error==CURLE_SSL_CACERT_BADFILE;
++#endif
++            if(dns||timeout||tls)answer=Sj{{"error",dns?"CLIENT_DNS":timeout?"CLIENT_TIMEOUT":"CLIENT_TLS"}};
++        }else if(code<400)answer=Sj{{"error","SERVICE_UNAVAILABLE"}};
++        if(!login||!preconnect||attempt!=1||code||state.quit)return false;
++        SDL_Delay(400);
++        return !state.quit;
++    };
+ #ifdef _WIN32
+     HINTERNET session=WinHttpOpen(L"BT4decomp signaling",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0);
+-    if(!session)return false;
++    if(!session){failed("winhttp",GetLastError(),false);return false;}
+     if(optional)WinHttpSetTimeouts(session,700,700,700,900);
+     else WinHttpSetTimeouts(session,10000,10000,10000,20000);
+     HINTERNET connection=WinHttpConnect(session,pathWide(hostOverride?hostOverride:endpoint().host).c_str(),443,0);
+     std::wstring wide(path.begin(),path.end());
+     HINTERNET request=connection?WinHttpOpenRequest(connection,get?L"GET":L"POST",wide.c_str(),nullptr,WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,WINHTTP_FLAG_SECURE):nullptr;
+-    if(request && binary){
++    if(request && (binary||account)){
+         DWORD policy=WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+         if(!WinHttpSetOption(request,WINHTTP_OPTION_REDIRECT_POLICY,&policy,sizeof(policy))){
+             WinHttpCloseHandle(request);request=nullptr;
+         }
+-        WinHttpSetTimeouts(session,2500,2500,2500,5000);
++        if(binary)WinHttpSetTimeouts(session,2500,2500,2500,5000);
+     }
+     std::string headers="Content-Type: application/json\r\n";
+     if(!hostOverride)headers+="apikey: "+std::string(endpoint().key)+"\r\n";
+     if(authenticated)headers+="Authorization: Bearer "+(accessOverride?*accessOverride:currentIdentity().access)+"\r\n";
+     std::wstring wh(headers.begin(),headers.end());
+-    bool ok=request&&WinHttpSendRequest(request,wh.c_str(),(DWORD)wh.size(),(void*)data.data(),(DWORD)data.size(),(DWORD)data.size(),0)&&WinHttpReceiveResponse(request,nullptr);
++    bool sent=request&&WinHttpSendRequest(request,wh.c_str(),(DWORD)wh.size(),(void*)data.data(),(DWORD)data.size(),(DWORD)data.size(),0);
++    bool ok=sent&&WinHttpReceiveResponse(request,nullptr);
+     if(ok){DWORD status=0,size=sizeof(status),got;ok=WinHttpQueryHeaders(request,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,WINHTTP_HEADER_NAME_BY_INDEX,&status,&size,WINHTTP_NO_HEADER_INDEX);code=status;
+-        char bytes[4096];while(ok){if(!WinHttpReadData(request,bytes,sizeof(bytes),&got)){ok=false;break;}if(!got)break;if(result.size()+got>receiveLimit){ok=false;break;}result.append(bytes,got);}}
++        char bytes[4096];while(ok){if(!WinHttpReadData(request,bytes,sizeof(bytes),&got)){ok=false;break;}if(!got)break;if(result.size()+got>receiveLimit){SetLastError(ERROR_INSUFFICIENT_BUFFER);ok=false;break;}result.append(bytes,got);}}
++    DWORD error=ok?0:GetLastError();
++    const bool preconnect=request&&!sent&&(error==ERROR_WINHTTP_NAME_NOT_RESOLVED||error==ERROR_WINHTTP_CANNOT_CONNECT);
+     if(request)WinHttpCloseHandle(request);if(connection)WinHttpCloseHandle(connection);WinHttpCloseHandle(session);
+-    if(!ok)return false;
++    if(!ok){if(failed("winhttp",error,preconnect))continue;return false;}
+ #else
+-    CURL *request=curl_easy_init();if(!request)return false;curl_slist *headers=nullptr;
++    CURL *request=curl_easy_init();if(!request){failed("curl",CURLE_FAILED_INIT,false);return false;}curl_slist *headers=nullptr;
+     headers=curl_slist_append(headers,"Content-Type: application/json");
+     if(!hostOverride)headers=curl_slist_append(headers,("apikey: "+std::string(endpoint().key)).c_str());
+     if(authenticated)headers=curl_slist_append(headers,("Authorization: Bearer "+(accessOverride?*accessOverride:currentIdentity().access)).c_str());
+     std::string url=(hostOverride?std::string("https://")+hostOverride:std::string(endpoint().url))+path;
+     curl_easy_setopt(request,CURLOPT_URL,url.c_str());curl_easy_setopt(request,CURLOPT_HTTPHEADER,headers);
+     if(!get){curl_easy_setopt(request,CURLOPT_POSTFIELDS,data.c_str());curl_easy_setopt(request,CURLOPT_POSTFIELDSIZE,(long)data.size());}
+-    curl_easy_setopt(request,CURLOPT_TIMEOUT_MS,optional?1600L:8000L);curl_easy_setopt(request,CURLOPT_CONNECTTIMEOUT_MS,optional?750L:4000L);curl_easy_setopt(request,CURLOPT_NOSIGNAL,1L);
++    curl_easy_setopt(request,CURLOPT_TIMEOUT_MS,optional?1600L:(account?16000L:8000L));
++    curl_easy_setopt(request,CURLOPT_CONNECTTIMEOUT_MS,optional?750L:(account?6500L:4000L));
++    curl_easy_setopt(request,CURLOPT_NOSIGNAL,1L);
++#if LIBCURL_VERSION_NUM >= 0x073b00
++    // Race IPv4 a little earlier on dual-stack routes. Still a single HTTPS request.
++    if(account)curl_easy_setopt(request,CURLOPT_HAPPY_EYEBALLS_TIMEOUT_MS,100L);
++#endif
+     struct Download {std::string &body;size_t limit;} download{result,receiveLimit};
+     curl_easy_setopt(request,CURLOPT_WRITEFUNCTION,+[](char *data,size_t size,size_t n,void *p)->size_t{
+         auto &out=*static_cast<Download*>(p);
+@@ -190,12 +228,22 @@ static bool http(const std::string &path,const Sj &body,bool authenticated,Sj &a
+     });
+     curl_easy_setopt(request,CURLOPT_WRITEDATA,&download);
+     auto rc=curl_easy_perform(request);curl_easy_getinfo(request,CURLINFO_RESPONSE_CODE,&code);
+-    curl_easy_cleanup(request);curl_slist_free_all(headers);if(rc!=CURLE_OK)return false;
++    curl_easy_cleanup(request);curl_slist_free_all(headers);
++    if(rc!=CURLE_OK){
++        if(failed("curl",rc,rc==CURLE_COULDNT_RESOLVE_HOST||rc==CURLE_COULDNT_CONNECT))continue;
++        return false;
++    }
+ #endif
+     if(status)*status=code;
+     if(binary){if(code!=200)return false;*binary=std::move(result);return true;}
+     answer=Sj::parse(result,nullptr,false);
++    if(account && code>=200 && code<300 && (!answer.is_object()||!str(answer,"error").empty())){
++        if(answer.is_object())return false;
++        answer=Sj{{"error","SERVICE_UNAVAILABLE"}};
++        return false;
++    }
+     return code>=200&&code<300&&!answer.is_discarded();
++    }
+ }
+ static bool authenticate(){
+     auto &identity=currentIdentity();
+diff --git a/port/src/gs/supabase_signal.h b/port/src/gs/supabase_signal.h
+index b18e2e4..5401b64 100644
+--- a/port/src/gs/supabase_signal.h
++++ b/port/src/gs/supabase_signal.h
+@@ -20,6 +20,10 @@ void Bt4Signal_Close(void);
+ const char *Bt4Signal_Project(void);
+ void Bt4Signal_ReleaseRoom(const char *generation);
+ enum {
++    BT4_ONLINE_LOGIN_DNS = -12,
++    BT4_ONLINE_LOGIN_TLS = -13,
++    BT4_ONLINE_LOGIN_TIMEOUT = -14,
++    BT4_ONLINE_LOGIN_FILTER = -15,
+     BT4_ONLINE_LOGIN_LOCAL = -6,
+     BT4_ONLINE_LOGIN_REAUTH = -7,
+     BT4_ONLINE_LOGIN_DENIED = -8,
+diff --git a/port/src/gs/ui.cpp b/port/src/gs/ui.cpp
+index 6e20843..5b66530 100644
+--- a/port/src/gs/ui.cpp
++++ b/port/src/gs/ui.cpp
+@@ -575,6 +575,8 @@ static const char *f1_text(const char *english) {
+         {"No newer release is available for this build.", "No hay una versión más reciente disponible para esta compilación.", "Não há uma versão mais recente disponível para esta compilação."},
+         {"Could not check for updates. Check your connection and try again.", "No se pudieron buscar actualizaciones. Revisa la conexión e inténtalo de nuevo.", "Não foi possível verificar as atualizações. Verifique a conexão e tente novamente."},
+         {"Retry installation", "Reintentar instalación", "Tentar instalar novamente"},
++        {"Update paused. Review it in Settings > Updates.", "Actualización en pausa. Revisá Configuración > Actualizaciones.", "Atualização pausada. Confira Configurações > Atualizações."},
++        {"Verify and resume", "Verificar y continuar", "Verificar e continuar"},
+         {"Retry download", "Reintentar descarga", "Tentar baixar novamente"},
+         {"Return to an offline menu to apply the update.", "Vuelve a un menú sin conexión para aplicar la actualización.", "Volte a um menu offline para aplicar a atualização."},
+         {"Update %s found. Downloading automatically.", "Se encontró la actualización %s. Se descargará automáticamente.", "Atualização %s encontrada. O download será feito automaticamente."},
+@@ -2459,6 +2461,8 @@ static void update_line(char *out, size_t size) {
+     Update_Status(&u);
+     if(Update_OnlineRequired() && u.state!=UPD_READY) {
+         SDL_strlcpy(out,f1_text("Online play requires this update. Offline play remains available."),size);
++    } else if (u.state == UPD_PAUSED) {
++        SDL_strlcpy(out, f1_text("Update paused. Review it in Settings > Updates."), size);
+     } else if (u.state == UPD_AVAILABLE && u.canInstall) {
+         upd_fill(out, size, PORT_TEXT_UPDATE_AVAILABLE, "Update {version} found. Downloading automatically.", u.latest, 0);
+     } else if (u.state == UPD_DOWNLOADING || u.state == UPD_VERIFYING) {
+@@ -2485,7 +2489,9 @@ static void update_panel(void) {
+         return;
+     }
+     // the line that says where it stands
+-    if (u.state == UPD_AVAILABLE) {
++    if (u.state == UPD_PAUSED) {
++        ImGui::TextWrapped("%s",f1_text("Update paused. Review it in Settings > Updates."));
++    } else if (u.state == UPD_AVAILABLE) {
+         ImGui::TextColored(gold, f1_text("Update %s found. Downloading automatically."), u.latest);
+     } else if (u.state == UPD_DOWNLOADING) {
+         ImGui::TextColored(gold, f1_text("Downloading %s: %d%% (%.1f of %.1f MB). You can go on playing."), u.latest, upd_percent(u), (double)u.got / 1e6,
+@@ -2559,7 +2565,16 @@ static void updates_tab(void) {
+     ImGui::Text(f1_text("Installed version: %s"), Update_Version());
+     ImGui::TextWrapped("%s", f1_text("The updater checks for signed releases and downloads them in the background. In an offline menu, it asks before restarting to apply an update."));
+     ImGui::Spacing();
+-    if (u.state == UPD_IDLE || u.state == UPD_NONE || u.state == UPD_FAILED || u.state == UPD_INSTALL_FAILED) {
++    if (u.state == UPD_PAUSED) {
++        ImGui::BeginDisabled(upd_online() || !upd_menu());
++        if (ImGui::Button(f1_text("Verify and resume"))) {
++            sUpdAttempts=3; // an explicit retry must not start another automatic cycle
++            sUpdPromptDismissed=false;
++            Update_Download();
++        }
++        ImGui::EndDisabled();
++    }
++    if (u.state == UPD_IDLE || u.state == UPD_NONE || u.state == UPD_FAILED || u.state == UPD_INSTALL_FAILED || u.state == UPD_PAUSED) {
+         if (ImGui::Button(f1_text("Check for updates"))) {
+             sUpdAsked = true;
+             sUpdAttempts = 0;
+diff --git a/port/tests/duel_pace/test_duel.c b/port/tests/duel_pace/test_duel.c
+index f9bd9a9..5bdd7a1 100644
+--- a/port/tests/duel_pace/test_duel.c
++++ b/port/tests/duel_pace/test_duel.c
+@@ -64,7 +64,7 @@ static Result pair(unsigned pace,int old,int slow,int gpu,int cpu,int latency,in
+         }
+     }
+     for(int i=0;i<2;i++){
+-        assert(a[i].shown+a[i].skips==TICKS/2 && a[i].maxrun<=(old?4:1));
++        assert(a[i].shown+a[i].skips==TICKS/2 && a[i].maxrun<=(old?4:(i==slow && gpu+cpu>=60?2:1)));
+         for(int t=1;t<TICKS;t++)assert(a[i].sent[t]>=a[i].sent[t-1]);
+     }
+     uint64_t end=a[0].now>a[1].now?a[0].now:a[1].now;
+@@ -106,10 +106,16 @@ int main(void){
+         Result load=pair(114,0,i,66,3,28,7,thread,1,1);
+         /* A 66 ms GPU cannot deliver a real frame every 29 ms. Preserve visual feedback
+            instead of hiding the bottleneck by dropping 4 consecutive pictures. */
+-        assert(reset.speed<50 && load.speed>80 && !load.fast_skips);
++        assert(reset.speed<50 && load.speed>113 && !load.fast_skips);
+         Result wait=pair(114,0,i,4,3,120,1,thread,1,0);
+         assert(!wait.fast_skips && !wait.slow_skips);
+     }
++    for(int i=0;i<2;i++)for(int t=0;t<2;t++){
++        Result mixed=pair(114,0,i,66,18,28,7,t,1,0);
++        assert(mixed.speed>(t?93:67) && !mixed.fast_skips);
++        pair(114,0,i,48,18,28,7,t,1,0);
++        pair(114,0,i,56,22,28,7,t,1,0);
++    }
+     Result cpu=pair(114,0,0,4,55,25,6,0,1,0);
+     assert(cpu.slow_skips<=TICKS/4 && !cpu.fast_skips);
+     pair(114,0,1,175,3,25,6,1,1,0);
+diff --git a/port/tests/performance/dirty_sort.c b/port/tests/performance/dirty_sort.c
+new file mode 100644
+index 0000000..4c1cb19
+--- /dev/null
++++ b/port/tests/performance/dirty_sort.c
+@@ -0,0 +1,39 @@
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <assert.h>
++#include <string.h>
++#include <time.h>
++static int cmp_u32(const void *x,const void *y) {
++    uint32_t a=*(const uint32_t *)x,b=*(const uint32_t *)y;
++    return (a>b)-(a<b);
++}
++#include "../../src/gs/dirty_sort.h"
++static uint32_t a[8192],b[8192],src[8192];
++static volatile uint32_t sum;
++int main(void){
++    unsigned seed=42;
++    unsigned sizes[]={0,1,63,64,65,128,512,1024,4096,4097,8192};
++    for(unsigned k=0;k<sizeof(sizes)/sizeof(*sizes);++k){
++        unsigned n=sizes[k];
++        for(int pass=0;pass<60;pass++){
++            unsigned cap=pass%3==0?65536:pass%3==1?120000:10240;
++            for(unsigned j=0;j<n;j++)src[j]=(seed=seed*1664525u+1013904223u)%cap;
++            memcpy(a,src,4*n);memcpy(b,src,4*n);
++            qsort(a,n,4,cmp_u32);dirty_sort(b,n,cap);
++            assert(!memcmp(a,b,n*4));
++        }
++        if(n!=128 && n!=1024 && n!=4096)continue;
++        int reps=4000000/n;
++        for(int test=0;test<2;test++){
++            clock_t t=clock();
++            for(int j=0;j<reps;j++){
++                memcpy(b,src,4*n);
++                if(test)dirty_sort(b,n,10240);else qsort(b,n,4,cmp_u32);
++                sum+=b[j%n];
++            }
++            printf("%s n=%u %.3f us per sort\n",test?"rearm":"qsort",n,1e6*(clock()-t)/CLOCKS_PER_SEC/reps);
++        }
++    }
++    puts("PASS identical ordering, 660 cases");
++}
+diff --git a/port/tests/performance/files.c b/port/tests/performance/files.c
+index 751d6da..a4200aa 100644
+--- a/port/tests/performance/files.c
++++ b/port/tests/performance/files.c
+@@ -12,6 +12,9 @@ int PortSongs_Alias(const char*s,char*p,unsigned n){return 0;}
+ int Port_StageFits(const char *s,long n){return 1;}
+ int Port_StageBufSize(void){return 0;}
+ void Port_StateTouch(void *p,unsigned long n){}
++/* No private duel or modern assets in this isolated loose-file fixture. */
++int R5_ModernPath(const char *s,char *p,int n){return 0;}
++long Bt4DuelRead(int i,long off,void *p,size_t n){return -1;}
+ static int mod;
+ const char *Port_ModRedirect(const char *s){return mod?"override":NULL;}
+ uint8_t *Port_BankLoad(const char *p,long *n){*n=3;return (uint8_t *)strdup("xyz");}
+diff --git a/port/tests/setup_ui/download_probe.cpp b/port/tests/setup_ui/download_probe.cpp
+index a822180..a3c90c7 100644
+--- a/port/tests/setup_ui/download_probe.cpp
++++ b/port/tests/setup_ui/download_probe.cpp
+@@ -1,3 +1,4 @@
++#include <exception>
+ // Verify the production HTTPS downloader and native PT-BR ZIP reader without
+ // requiring an ISO, opening a window or starting a game.
+ #include "../../setup/native.cpp"
+diff --git a/port/tests/test_cloudflare_session_recovery.py b/port/tests/test_cloudflare_session_recovery.py
+index 0e8a0d0..c1a07e6 100644
+--- a/port/tests/test_cloudflare_session_recovery.py
++++ b/port/tests/test_cloudflare_session_recovery.py
+@@ -55,6 +55,14 @@ static Sj rejected(){return {{"error","AUTH_REQUIRED"}};}
+ static void reset(){identities={};activeProject=0;saves=0;replies.clear();consumed=0;}
+ static void done(const char *name){assert(consumed==replies.size());assert(activeProject==0);std::cout<<name<<": PASS\n";}
+ int main(){
++ reset();identities[2].user=uid;identities[2].refresh="same";
++ replies={{"/v5/auth/refresh",0,200,session("22222222-2222-4222-8222-222222222222")}};
++ assert(!cloudAuthenticate());assert(!saves && identities[2].user==uid && identities[2].refresh=="same");done("renewal identity mismatch");
++
++ reset();identities[1].refresh="keep";identities[0].refresh="other";
++ replies={{"/auth/v1/token?grant_type=refresh_token",1,503,{{"error_code","session_not_found"}}}};
++ assert(!cloudAuthenticate());assert(!saves && identities[1].refresh=="keep");done("503 cannot authorize fallback");
++
+  reset();identities[2].refresh="old";replies={{"/v5/auth/refresh",0,200,session()}};
+  assert(cloudAuthenticate());assert(identities[2].user==uid);done("healthy cloud renewal");
+ 
+@@ -96,7 +104,7 @@ int main(){
+             self.assertEqual(compile_result.returncode,0,compile_result.stderr)
+             result=subprocess.run([str(exe)],capture_output=True,text=True,**flags)
+             self.assertEqual(result.returncode,0,result.stderr+result.stdout)
+-            self.assertEqual(result.stdout.count(': PASS'),9)
++            self.assertEqual(result.stdout.count(': PASS'),11)
+             print(result.stdout)
+ 
+ 
+diff --git a/port/tests/test_r53_login.py b/port/tests/test_r53_login.py
+new file mode 100644
+index 0000000..bed4396
+--- /dev/null
++++ b/port/tests/test_r53_login.py
+@@ -0,0 +1,135 @@
++from pathlib import Path
++import subprocess,tempfile,os
++os.chdir(Path(__file__).resolve().parents[1]/"src/gs")
++s=Path('supabase_signal.cpp').read_text()
++a=Path('cloudflare_signal.inc').read_text()
++h=r'''
++#include <string>
++#include <mutex>
++#include <cstring>
++#include <cassert>
++#include <curl/curl.h>
++#include "supabase_signal.h"
++#include "../../third_party/voice/json.hpp"
++using Sj=nlohmann::json;
++struct Identity{std::string user,access,refresh;long renewAt=0;} identities[3];
++int activeProject=0;
++Identity &currentIdentity(){return identities[activeProject];}
++struct {std::mutex lock;bool quit=false;int accountCommand,accountStatus;unsigned accountRevision;std::string accountName,accountPassword;}state;
++bool identitySlotFor(Identity&,const char*){return true;}
++bool identitySlot(){return true;}
++void saveIdentityFor(Identity&){}
++void saveIdentity(){}
++void cloudRecordBan(const Sj&){}
++int SDL_GetTicks(){return 1;}
++#define SDL_getenv getenv
++int waits=0,calls=0;
++void SDL_Delay(int){++waits;}
++struct Endpoint{const char *key="",*url="https://fixture.invalid";};
++Endpoint endpoint(){return {};}
++#define BT4_PROFILE_MEDIA_WIRE_CAP 50000
++#define BT4_DIOS_GIF_WIRE 50000
++struct Reply {int err;long code;std::string payload;};
++std::vector<Reply> replies;
++void *sink;
++size_t (*writer)(char*,size_t,size_t,void*);
++template<class T>void opt(CURL*,CURLoption key,T v){
++ if constexpr(std::is_same_v<T,decltype(writer)>)writer=v;
++ else if constexpr(std::is_pointer_v<T>)if(key==CURLOPT_WRITEDATA)sink=(void*)v;
++}
++int perform(){
++ auto &r=replies.at(calls++);
++ writer(r.payload.data(),1,r.payload.size(),sink);
++ return r.err;
++}
++#undef curl_easy_setopt
++#undef curl_easy_getinfo
++#define curl_easy_setopt opt
++#define curl_easy_perform(q) perform()
++#define curl_easy_getinfo(q,k,p) (*(p)=replies.at(calls-1).code)
++'''
++h+=s[s.index('std::string str('):s.index('struct Job{')]+s[s.index('static bool http('):s.index('static bool authenticate()')]
++h+=a[:a.index('static void cloudRecordBan(')]+Path('online_password_client.inc').read_text()
++h+=r'''
++int run(std::vector<Reply> seq,int action=2){
++ replies=seq;calls=waits=0;
++ state.accountCommand=action;state.accountStatus=0;
++ state.accountPassword="synthetic";state.accountName="fixture";
++ int ok=cloudAccountTick();
++ assert(calls==seq.size());
++ return ok?1:state.accountStatus;
++}
++int main(){
++ Reply dns{6,0,""},conn{7,0,""},ok{0,200,R"({"user":{"id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"},"access_token":"ok","refresh_token":"r"})"};
++ assert(run({dns,ok})==1&&waits==1);
++ assert(run({conn,dns})==BT4_ONLINE_LOGIN_DNS&&waits==1);
++ assert(run({{60,0,""}})==BT4_ONLINE_LOGIN_TLS&&!waits);
++ assert(run({{28,0,""}})==BT4_ONLINE_LOGIN_TIMEOUT&&!waits);
++ assert(run({{18,200,"{"}})==BT4_ONLINE_LOGIN_SERVER);
++ assert(run({{0,200,"<html>"}})==BT4_ONLINE_LOGIN_SERVER);
++ assert(run({{18,429,""}})==BT4_ONLINE_LOGIN_WAIT);
++ assert(run({{0,401,R"({"error":"AUTH_INVALID_CREDENTIALS"})"}})==BT4_ONLINE_LOGIN_FAILED);
++ assert(run({{0,403,R"({"error":"ACCOUNT_BANNED"})"}})==BT4_ONLINE_LOGIN_DENIED);
++ assert(run({{0,403,"<html>Access denied</html>"}})==BT4_ONLINE_LOGIN_FILTER&&!waits);
++ assert(run({{0,407,""}})==BT4_ONLINE_LOGIN_FILTER);
++ assert(run({{0,200,"{}"}})==BT4_ONLINE_LOGIN_SERVER);
++ assert(run({{0,200,R"({"error":"ACCOUNT_BANNED"})"}})==BT4_ONLINE_LOGIN_DENIED);
++ assert(run({{0,423,R"({"error":"ACCOUNT_UNAVAILABLE"})"}})==BT4_ONLINE_LOGIN_DENIED);
++ assert(run({{0,503,""}})==BT4_ONLINE_LOGIN_SERVER);
++ assert(run({{0,408,""}})==BT4_ONLINE_LOGIN_TIMEOUT);
++ assert(run({{0,200,"{}"}},BT4_ACCOUNT_RESUME)==BT4_ONLINE_LOGIN_IDLE);
++ assert(run({{0,200,R"({"state":"ready"})"}},BT4_ACCOUNT_RESUME)==1);
++ assert(run({dns},3)==BT4_ONLINE_LOGIN_DNS&&!waits);
++ assert(run({{0,401,R"({"error":"AUTH_REQUIRED"})"}},3)==BT4_ONLINE_LOGIN_REAUTH);
++ assert(identities[2].access.empty()&&identities[2].refresh=="r");
++ identities[2]={};identities[1].refresh="old";
++ Reply stale{0,400,R"({"error_code":"refresh_token_not_found"})"};
++ assert(run({stale},4)==BT4_ONLINE_LOGIN_REAUTH);
++ identities[0].refresh="other";
++ assert(run({stale,{0,503,""}},4)==BT4_ONLINE_LOGIN_SERVER);
++ assert(run({stale,ok,ok},4)==1);
++ assert(activeProject==0);
++ puts("PASS auth and session recovery, simulated curl, no external requests");
++}
++'''
++with tempfile.TemporaryDirectory() as d:
++ exe=Path(d)/'test'
++ subprocess.run(['g++','-std=c++17','-I.','-x','c++','-','-lcurl','-o',exe],input=h,text=True,check=True)
++ subprocess.run([exe],check=True)
++# Run the WinHTTP branch with a deterministic stand-in for the Windows API.
++win=r'''
++#define _WIN32
++using DWORD=unsigned;
++using HINTERNET=void*;
++#define WinHttpOpen(...) ((void*)1)
++#define WinHttpConnect(...) ((void*)2)
++#define WinHttpOpenRequest(...) ((void*)3)
++#define WinHttpSetTimeouts(...) ((void)0)
++#define WinHttpSetOption(...) true
++#define WinHttpCloseHandle(...) ((void)0)
++#define WINHTTP_OPTION_REDIRECT_POLICY_NEVER 0
++#define ERROR_WINHTTP_NAME_NOT_RESOLVED 12007
++#define ERROR_WINHTTP_CANNOT_CONNECT 12029
++#define SetLastError(x) ((void)0)
++#define GetLastError() replies.at(calls-1).err
++#define WinHttpSendRequest(...) sendfake()
++#define WinHttpReceiveResponse(...) (GetLastError()!=12002)
++#define WinHttpQueryHeaders(a,b,c,p,d,e) ((*(p)=replies.at(calls-1).code),true)
++bool delivered;
++bool sendfake(){
++ delivered=false;
++ auto err=replies.at(calls++).err;
++ return err!=12007 && err!=12029 && err!=12175;
++}
++bool WinHttpReadData(void*,char* buf,size_t size,DWORD* n){
++ auto &r=replies.at(calls-1);
++ if(delivered){*n=0;return !r.err;}
++ assert(r.payload.size()<size);
++ *n=r.payload.size();memcpy(buf,r.payload.data(),*n);delivered=true;return true;
++}
++'''
++h=h.replace('static bool http(',win+'\nstatic bool http(').replace('dns{6,','dns{12007,').replace('conn{7,','conn{12029,').replace('{{60,','{{12175,').replace('{{28,','{{12002,').replace('simulated curl','simulated WinHTTP')
++with tempfile.TemporaryDirectory() as d:
++ exe=Path(d)/'test'
++ subprocess.run(['g++','-std=c++17','-I.','-x','c++','-','-o',exe],input=h,text=True,check=True)
++ subprocess.run([exe],check=True)
+diff --git a/port/tests/update/test_restart_transaction.py b/port/tests/update/test_restart_transaction.py
+new file mode 100644
+index 0000000..f9518f8
+--- /dev/null
++++ b/port/tests/update/test_restart_transaction.py
+@@ -0,0 +1,98 @@
++"""Linux, SDL3, real updater. Local HTTP and disposable Ed25519 signing key only."""
++import io, os, subprocess as sp, tempfile, json, hashlib, zipfile, threading, collections
++from http.server import HTTPServer, BaseHTTPRequestHandler
++from pathlib import Path
++from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
++from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
++
++gs=Path(__file__).resolve().parents[2]/'src/gs'
++driver=r'''
++#include "net_update.c"
++#include <assert.h>
++static int wait_state(void) {
++  for (int i=0;i<4000;i++) {
++    int st=SDL_GetAtomicInt(&sU.state);
++    if(st!=UPD_CHECKING && st!=UPD_DOWNLOADING && st!=UPD_VERIFYING && st!=UPD_INSTALLING) {
++      fprintf(stderr,"state=%d reason=%s\n",st,sU.why);
++      return st;
++    }
++    SDL_Delay(5);
++  }
++  abort();
++}
++int main(int argc, char **argv) {
++  const char *v=NULL;
++  assert(argc==3);
++  int op=atoi(argv[1]);
++  assert(Update_LastResult(&v)==atoi(argv[2]));
++  Update_Check();
++  int state=wait_state();
++  if(op==0){assert(state==UPD_NONE); return 0;}
++  assert(state==(op==1||op==5||op==6 ? UPD_AVAILABLE : UPD_PAUSED));
++  if(op==2)return 0;
++  Update_Download();
++  if(op==5){assert(wait_state()==UPD_FAILED);return 0;}
++  assert(wait_state()==UPD_READY);
++  if(op==6)return 0;
++  Update_Install();
++  assert(wait_state()==(op==1||op==4?UPD_INSTALL_FAILED:UPD_INSTALLED));
++  return 0;
++}'''
++key=Ed25519PrivateKey.generate()
++pub=key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw).hex()
++name='BT4decomp-linux-x64.zip'
++safe=['saves/game','gamedata/a','mods/old/test','net_session/session','online_name.txt','bt3_settings.txt','bt3_mods.txt']
++files=['BT4decomp','BT4decomp.dat','BT4decomp.mem']
++buf=io.BytesIO()
++with zipfile.ZipFile(buf,'w',compression=zipfile.ZIP_DEFLATED) as z:
++    for path in files+safe:z.writestr('BT4decomp/'+path,b'new')
++data={name:buf.getvalue(),name+'.sig':key.sign(buf.getvalue()).hex().encode()+b'\n'}
++count=collections.Counter()
++class Local(BaseHTTPRequestHandler):
++    def log_message(self,*args):pass
++    def do_GET(self):
++        f=self.path.split('/')[-1]
++        count[f]+=1
++        if f=='latest':
++            body=json.dumps({'tag_name':'v0.1.40.0-R5.3','assets':[dict(name=n,size=len(d),
++                browser_download_url=api+'/'+n,digest='sha256:'+hashlib.sha256(d).hexdigest()) for n,d in data.items()]}).encode()
++        else:body=data[f]
++        self.send_response(200)
++        self.send_header('Content-Length',str(len(body)))
++        self.end_headers()
++        self.wfile.write(body)
++
++with tempfile.TemporaryDirectory() as td, HTTPServer(('127.0.0.1',0),Local) as srv:
++    api='http://127.0.0.1:'+str(srv.server_port)
++    threading.Thread(target=srv.serve_forever,daemon=True).start()
++    d=Path(td)
++    (d/'driver.c').write_text(driver)
++    for rev in (1,3):
++        (d/'port_version.h').write_text(f'#define PORT_VERSION "0.1.40.0-R5.{rev}"\n#define PORT_UPDATE_TEST_KEY "{pub}"\n')
++        sp.run(['gcc','-O1','-ffunction-sections','-fdata-sections','-Wl,--gc-sections','-I',d,'-I',gs,d/'driver.c',
++                *[gs/('update_'+x+'.c') for x in ('sign','crypto','monocypher')],'-lSDL3','-lm','-lpthread','-ldl','-o',d/str(rev)],check=True)
++    for path in files+safe:
++        (d/path).parent.mkdir(exist_ok=True,parents=True)
++        (d/path).write_bytes(b'old')
++    def run(op,receipt=0):
++        env=dict(os.environ,BT3_UPDATE_API=api,NO_PROXY='127.0.0.1',no_proxy='127.0.0.1')
++        env.pop('BT3_UPDATE_FAIL_AT',None)
++        if op in (1,4):env['BT3_UPDATE_FAIL_AT']='2'
++        sp.run([d/('1' if op else '3'),str(op),str(receipt)],env=env,cwd=d,check=True,timeout=30)
++        assert all((d/p).read_bytes()==b'old' for p in safe)
++        assert all((d/p).read_bytes()==(b'old' if op in (1,2,4,5,6) else b'new') for p in files)
++    sig=data[name+'.sig']
++    data[name+'.sig']=b'00'*64
++    run(5)
++    data[name+'.sig']=sig
++    run(2);run(2)
++    assert count[name]==1
++    (d/'update/attempt.txt').unlink()
++    run(1);run(2);run(2)
++    assert count[name]==2
++    run(4);run(3)
++    assert count[name]==2
++    run(0,1);run(0);run(0)
++    assert count[name]==2
++    print('PASS bad signature refused, executable swap failed twice, cache reverified, 7 user files kept, 3 restarts',dict(count))
++    srv.shutdown()
+diff --git a/src/menu/port_tbo.c b/src/menu/port_tbo.c
+index 4e88a1b..61911b9 100644
+--- a/src/menu/port_tbo.c
++++ b/src/menu/port_tbo.c
+@@ -2953,6 +2953,10 @@ static void Tb_DrawLogin(void) {
+         : status == BT4_ONLINE_LOGIN_REAUTH ? "Session expired. Sign in or recover account."
+         : status == BT4_ONLINE_LOGIN_DENIED ? "Access restricted. Contact support."
+         : status == BT4_ONLINE_LOGIN_WAIT ? "Too many requests. Try again later."
++        : status == BT4_ONLINE_LOGIN_DNS ? "Server name lookup failed. Check DNS."
++        : status == BT4_ONLINE_LOGIN_TLS ? "Secure connection failed. Check date and time."
++        : status == BT4_ONLINE_LOGIN_TIMEOUT ? "Connection timed out. Try again later."
++        : status == BT4_ONLINE_LOGIN_FILTER ? "Network or proxy blocked the request."
+         : status == BT4_ONLINE_LOGIN_OFFLINE ? "Connection failed. Check your network."
+         : status == BT4_ONLINE_LOGIN_SERVER ? "Service unavailable. Try again later."
+         : status == BT4_ONLINE_LOGIN_UNAVAILABLE ? "Account sign-in is unavailable."
