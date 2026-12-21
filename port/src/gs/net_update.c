@@ -34,6 +34,16 @@
  * Testing: BT3_UPDATE_API=<http://host:port> asks there instead of https://api.github.com (a local stand-in that
  * serves .../releases/latest and the files it names); BT3_UPDATE_FAIL_AT=<n> makes the n-th swap of step b fail.
  */
+/* Older MinGW headers gate SetFileInformationByHandle and the disposition
+ * types behind the Vista SDK level. Set it before SDL includes Windows. */
+#if defined(_WIN32) && (!defined(_WIN32_WINNT) || _WIN32_WINNT < 0x0601)
+#undef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
+#if defined(_WIN32) && (!defined(WINVER) || WINVER < 0x0601)
+#undef WINVER
+#define WINVER 0x0601
+#endif
 #include <SDL3/SDL.h>
 #include <stdint.h>
 #include <stdio.h>

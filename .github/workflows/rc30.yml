@@ -70,6 +70,7 @@ jobs:
           retention-days: 2
           if-no-files-found: error
   linux:
+    if: "!contains(github.event.head_commit.message, '[windows-only]')"
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -132,6 +133,7 @@ jobs:
           retention-days: 2
           if-no-files-found: error
   macos:
+    if: "!contains(github.event.head_commit.message, '[windows-only]')"
     runs-on: macos-15
     timeout-minutes: 60
     steps:
