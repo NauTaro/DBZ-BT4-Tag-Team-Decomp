@@ -15,6 +15,10 @@ from bundle_r5_media import package_name, sha
 texture = r'''
 #include "gs_texpack.c"
 #include <assert.h>
+const char *Port_GetEnv(const char *name) { return SDL_getenv(name); }
+/* The migration must not access GPU memory. Fail if it ever tries. */
+uint32_t Gs_VramRead(uint32_t a,uint32_t b,uint32_t c,uint32_t x,uint32_t y) { abort(); }
+const uint8_t *Gs_BlockPtr(uint32_t a,uint32_t b,uint32_t c,uint32_t x,uint32_t y) { abort(); }
 int Port_Setting(const char *key,int def) { return !strcmp(key,"modern_renders") ? 1 : def; }
 int Port_ZwHdPath(uint32_t key,char *out,int max) { return 0; }
 void load_active(const char *name) {
