@@ -1,0 +1,40 @@
+name: Windows R5.1 Modern Renders migration
+on:
+  push:
+    branches: [dev/incremental-modern]
+permissions:
+  contents: read
+jobs:
+  migration:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 4924094d65d2600fb5110d43f6c1103f72efad74
+          path: legacy
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: bash
+        run: |
+          set -euo pipefail
+          curl --retry 3 -fLsS https://github.com/libsdl-org/SDL/releases/download/release-3.4.12/SDL3-devel-3.4.12-mingw.tar.gz -o sdl.tar.gz
+          echo 'ea8071241b934e1feec0337f7d78807a5004de9a500dba1942aaf615a988d7a2  sdl.tar.gz' | sha256sum -c -
+          tar xzf sdl.tar.gz
+          sdl="$PWD/SDL3-3.4.12/x86_64-w64-mingw32"
+          export PATH="$sdl/bin:/c/mingw64/bin:$PATH"
+          export CPATH="$(cygpath -w "$sdl/include")" LIBRARY_PATH="$(cygpath -w "$sdl/lib")"
+          gcc -dumpmachine
+          python -m pip install cryptography
+          for rev in 1 4; do
+            for ext in zip zip.sig; do
+              curl --retry 3 -fLsS "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.40.0-R5.$rev/BT4decomp-windows-x64.$ext" -o "$rev.$ext"
+            done
+          done
+          python -u port/tests/update/windows_migration.py
+          python -u port/tests/update/test_modern_cleanup.py 4.zip

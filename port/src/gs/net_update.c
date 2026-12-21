@@ -49,6 +49,7 @@
 #include "net_update.h"
 #include "update_notes.h"
 #include "update_sign.h"
+#include "update_hotfix.h"
 #include "port_version.h" /* internal bridge/canonical update identifier */
 #include "../../include/bt4_version.h"
 #include "../../include/bt4_texture_update.h"
@@ -91,7 +92,8 @@ static struct {
     SDL_Mutex *lock;
     SDL_AtomicInt state, busy;
     char latest[32], page[256], why[512], cannot[256];
-    char *notes;
+    char *notes, *plan;
+    char target[64];
     Asset zip, sig;
     int canInstall;
     char root[1024], work[1100], part[1200], file[1200], sha[65];
@@ -677,6 +679,37 @@ static int mark_attempt(void) {
     return 1;
 }
 
+/* This runs in the background, after the normal complete package is found. */
+#define HF_ZIP ASSET ".hotfix.zip"
+#define HF_PLAN ASSET ".plan"
+static char *select_hotfix(const char *json, const char *tag, const uint8_t key[32],
+                           Asset *zip, Asset *sig) {
+    Asset meta, proof, small, signature;
+    char *body = NULL, *text = NULL, digest[65];
+    uint8_t bytes[64];
+    size_t size = 0;
+    if (!js_asset(json, HF_PLAN, &meta) || !js_asset(json, HF_PLAN ".sig", &proof) ||
+        !js_asset(json, HF_ZIP, &small) || !js_asset(json, HF_ZIP ".sig", &signature) ||
+        small.size <= 0 || small.size >= zip->size || meta.size <= 0 || meta.size > BT4_PLAN_LIMIT)
+        return NULL;
+    if (!http_get(proof.url, 0, NULL, &text, NULL, SIG_MAX) ||
+        !Upd_HexBytes(js_ws(text), bytes, 64) ||
+        !http_get(meta.url, 0, NULL, &body, &size, BT4_PLAN_LIMIT) ||
+        size != (size_t)meta.size || strlen(body) != size ||
+        !UpdCrypto_Check(bytes, key, (const uint8_t *)body, size) ||
+        !hotfix_matches(body, PORT_VERSION, tag, ASSET, sU.root, digest) ||
+        (small.sha[0] && SDL_strcasecmp(small.sha, digest))) {
+        SDL_free(text);
+        SDL_free(body);
+        return NULL;
+    }
+    SDL_free(text);
+    SDL_strlcpy(small.sha, digest, sizeof(small.sha));
+    *zip = small;
+    *sig = signature;
+    return body;
+}
+
 /* ---- the check ---- */
 static int SDLCALL check_thread(void *arg) {
     char url[512], tag[64], cannot[256] = "";
@@ -722,6 +755,7 @@ static int SDLCALL check_thread(void *arg) {
     } else if (can && !folder_ready(cannot, sizeof(cannot))) {
         can = 0;
     }
+    char *plan = can ? select_hotfix(json, tag, key, &zip, &sig) : NULL;
     if (!can) {
         fprintf(stderr, "bt3: update: %s\n", cannot);
     }
@@ -735,6 +769,8 @@ static int SDLCALL check_thread(void *arg) {
     }
     SDL_free(sU.notes);
     sU.notes = notes;
+    sU.plan = plan;
+    SDL_strlcpy(sU.target, tag, sizeof(sU.target));
     sU.zip = zip;
     sU.sig = sig;
     sU.canInstall = can;
@@ -770,6 +806,8 @@ static void check_start(int manual) {
     SDL_zero(sU.sig);
     SDL_free(sU.notes);
     sU.notes = NULL;
+    SDL_free(sU.plan);
+    sU.plan = NULL;
     unlock();
     if (UpdateVer_Compare(PORT_VERSION, PORT_VERSION) == -2) { /* a "dev" build: nothing to compare with */
         fprintf(stderr, "bt3: update check: this is a development build (%s): no updates are offered\n", PORT_VERSION);
@@ -1186,6 +1224,25 @@ static int undo(Item *items, int count, char (*made)[512], int madeCount, Uint64
     return restored;
 }
 
+/* Windows may deny renaming an open texture pack. Compare actual bytes
+   against the signed payload, never trust size or timestamps alone. */
+static int same_render_pack(const char *rel, const char *path, const void *data, size_t size) {
+    unsigned char block[16384];
+    const unsigned char *bytes = (const unsigned char *)data;
+    if (SDL_strncasecmp(rel, "modern_renders/", 15) || !SDL_strcasestr(rel, ".zip")) return 0;
+    SDL_IOStream *in = SDL_IOFromFile(path, "rb");
+    if (!in) return 0;
+    int same = SDL_GetIOSize(in) == (Sint64)size;
+    while (same && size) {
+        size_t n = size < sizeof(block) ? size : sizeof(block);
+        same = SDL_ReadIO(in, block, n) == n && !memcmp(block, bytes, n);
+        bytes += n;
+        size -= n;
+    }
+    SDL_CloseIO(in);
+    return same;
+}
+
 static int SDLCALL install_thread(void *arg) {
     enum { MAX_ITEMS = 4096, MAX_DIRS = 256 };
     static Item items[MAX_ITEMS];
@@ -1201,6 +1258,11 @@ static int SDLCALL install_thread(void *arg) {
     (void)arg;
     if (SDL_getenv("BT3_UPDATE_FAIL_AT") != NULL) {
         failAt = SDL_atoi(SDL_getenv("BT3_UPDATE_FAIL_AT")); /* (testing: that swap fails) */
+    }
+    if (sU.plan && (!hotfix_matches(sU.plan, PORT_VERSION, sU.target, ASSET, sU.root, hex) ||
+                    strcmp(hex, sU.sha))) {
+        fail("The installed files changed. Check for updates again to get the complete package.");
+        return 0;
     }
     zipData = SDL_LoadFile(sU.file, &zipSize);
     if (zipData != NULL) {
@@ -1301,6 +1363,10 @@ static int SDLCALL install_thread(void *arg) {
             SDL_snprintf(why, sizeof(why), "The archive's %s could not be unpacked.", it->rel);
             break;
         }
+        if (it->existed && same_render_pack(it->rel, path, data, size)) {
+            mz_free(data);
+            continue;
+        }
         if (it->existed && SDL_strcasecmp(it->rel, "fonts/fonts.tsv") == 0) {
             size_t mineSize = 0;
             void *mine = SDL_LoadFile(path, &mineSize);
@@ -1322,6 +1388,7 @@ static int SDLCALL install_thread(void *arg) {
     /* b. Keep rollback copies on the same volume, outside the game files. */
     for (i = 0; i < count && why[0] == '\0'; i++) {
         Item *it = &items[i];
+        if (!it->staged) continue;
         path_of(path, sizeof(path), it->rel, "");
         char backup[64];
         rollback_name(backup, sizeof(backup), transaction, i);
@@ -1356,7 +1423,7 @@ static int SDLCALL install_thread(void *arg) {
     SDL_snprintf(path, sizeof(path), "%scleanup.txt", sU.work);
     list = SDL_IOFromFile(path, "ab"); /* (SDL: the folder's path may have any letters; '\n' alone on every system) */
     for (i = 0; i < count; i++) {
-        if (items[i].existed) {
+        if (items[i].swapped && items[i].existed) {
             char backup[64];
             rollback_name(backup, sizeof(backup), transaction, i);
             path_of(other, sizeof(other), backup, "");
@@ -1445,12 +1512,37 @@ int Update_Relaunch(void) {
     return 1;
 }
 
+#ifdef _WIN32
+#include "modern_cleanup.h"
+static int SDLCALL cleanup_modern(void *unused) {
+    char *root = (char *)unused;
+    for (int i = 0; i < 9; ++i) {
+        int result = modern_prune(root, BT4_MODERN_SHA);
+        if (result > 0) SDL_Log("BT4 update: removed verified duplicate Modern.zip");
+        if (result >= 0 || i == 8) break;
+        SDL_Delay(500);
+    }
+    SDL_free(root);
+    return 0;
+}
+#endif
+
 /* At start: the last update's recorded backups, including ones from legacy clients. */
 void Update_Cleanup(void) {
     char path[1300], *data, *line, *next, *keep;
     size_t size = 0, kept = 0;
 
     folders();
+#ifdef _WIN32
+    /* Retry on a later launch if an older process still holds the file. */
+    const char *base = SDL_GetBasePath();
+    char *root = base ? SDL_strdup(base) : NULL;
+    if (root) {
+        SDL_Thread *clean = SDL_CreateThread(cleanup_modern, "bt4-render-cleanup", root);
+        if (clean) SDL_DetachThread(clean);
+        else SDL_free(root);
+    }
+#endif
     SDL_RemovePath(sU.part);
     SDL_snprintf(path, sizeof(path), "%scleanup.txt", sU.work);
     data = (char *)SDL_LoadFile(path, &size);

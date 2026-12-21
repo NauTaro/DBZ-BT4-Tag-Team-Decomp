@@ -308,8 +308,16 @@ void TexPack_Init(void) {
         }
     }
     extern int Port_Setting(const char *,int);
-    if(!getenv("BT4_SAFE_MODE") && Port_Setting("modern_renders",0))
-        add_zip("modern_renders/Modern.zip");
+    if(!getenv("BT4_SAFE_MODE") && Port_Setting("modern_renders",0)) {
+        /* Legacy Windows clients hold Modern.zip open during update. New
+           packages use a content-specific name, checked before signing. */
+#ifdef _WIN32
+        int before = sZipCount;
+        add_zip("modern_renders/Modern-70c5c23db0e2bca1.zip");
+        if (sZipCount == before)
+#endif
+            add_zip("modern_renders/Modern.zip");
+    }
     size_t n = strlen(root);
     char *dir = malloc(n + 2);
     uint32_t i, dup = 0;

@@ -19,32 +19,50 @@ def check(condition, message):
     if not condition:
         raise ValueError(message)
 
+def package_name(platform_zip, name, digest):
+    if platform_zip.name == "BT4decomp-windows-x64.zip" and name == ROOT + "modern_renders/Modern.zip":
+        rel = f"modern_renders/Modern-{digest[:16]}.zip"
+        loader = Path(__file__).resolve().parents[1] / "src/gs/gs_texpack.c"
+        check(f'add_zip("{rel}");' in loader.read_text(), "Update the Windows pack name in gs_texpack.c")
+        cleanup = loader.with_name("modern_cleanup.h").read_text()
+        check(f'#define BT4_MODERN_SHA "{digest}"' in cleanup and
+              f'#define BT4_MODERN_NAME "{Path(rel).name}"' in cleanup,
+              "Pack digest and cleanup target must match shipped media")
+        return ROOT + rel
+    return name
+
 def merge(path, media, hashes):
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
         out = Path(tmp.name)
     try:
         with ZipFile(path) as src, ZipFile(out, "w", ZIP_DEFLATED, compresslevel=2) as dest:
             paths = set()
-            expected = dict(hashes)
+            expected = {package_name(path, key, value): value for key, value in hashes.items()}
+            check(len(expected) == len(hashes), "duplicate media destination")
             for item in src.infolist():
                 n = item.filename
                 key = n.lower().replace(chr(92), "/")
                 check(n.startswith(ROOT) and ".." not in key.split("/") and "exclusive-costumes/" not in key and key not in paths, n)
                 paths.add(key)
-                if n in hashes:
+                if n in hashes or n in expected:
                     continue
                 with src.open(item) as f, dest.open(copy(item), "w") as w:
                     shutil.copyfileobj(f, w, 1048576)
             check(MOD.lower() in paths, "missing camera")
             for n in hashes:
-                check(n.lower() not in paths or n in src.namelist(), "case conflict")
-                with media.open(n[len(ROOT):]) as f, dest.open(n, "w") as w:
+                target = package_name(path, n, hashes[n])
+                check(target.lower() not in paths or target in src.namelist(), "case conflict")
+                paths.add(target.lower())
+                with media.open(n[len(ROOT):]) as f, dest.open(target, "w") as w:
                     shutil.copyfileobj(f, w, 1048576)
         expected[MOD] = CAMERA
         with ZipFile(out) as z:
             for n, digest in expected.items():
                 with z.open(n) as f:
                     check(sha(f) == digest, n)
+            if path.name == "BT4decomp-windows-x64.zip":
+                check(not any(n.lower() == "bt4decomp/modern_renders/modern.zip" for n in z.namelist()),
+                      "legacy Windows archive must not be a swap target")
             check(z.testzip() is None, "CRC failure")
         os.replace(out, path)
         print(path, len(expected), "shared files verified")

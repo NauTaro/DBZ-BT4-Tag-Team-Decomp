@@ -125,7 +125,8 @@ if __name__ == '__main__':
     args = parser.parse_args()
     names = ['BT4decomp-' + platform + '.zip' + suffix
              for platform in ('windows-x64', 'linux-x64', 'macos-arm64') for suffix in ('', '.sig')]
-    if '(hotfix)' in args.title.lower():
+    # The title is presentation only. Never upload an incomplete set.
+    if any(args.assets.glob('BT4decomp-*.zip.plan*')) or any(args.assets.glob('BT4decomp-*.zip.hotfix.zip*')):
         names += [n + ext for n in names if n.endswith('.zip')
                   for ext in ('.plan', '.plan.sig', '.hotfix.zip', '.hotfix.zip.sig')]
     assets = [args.assets / name for name in names]

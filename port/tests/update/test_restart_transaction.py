@@ -1,12 +1,23 @@
 """Linux, SDL3, real updater. Local HTTP and disposable Ed25519 signing key only."""
+import sys
 import io, os, subprocess as sp, tempfile, json, hashlib, zipfile, threading, collections
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
+partial = '--incremental' in sys.argv
 gs=Path(__file__).resolve().parents[2]/'src/gs'
 driver=r'''
+#include <SDL3/SDL.h>
+#include <string.h>
+/* Emulate a Windows reader without FILE_SHARE_DELETE on Linux CI. */
+static bool test_rename(const char *src,const char *dst) {
+  if (strstr(src,"modern_renders/Modern.zip") && !strstr(src,".new"))
+    return SDL_SetError("simulated ERROR_SHARING_VIOLATION");
+  return SDL_RenamePath(src,dst);
+}
+#define SDL_RenamePath test_rename
 #include "net_update.c"
 #include <assert.h>
 static int wait_state(void) {
@@ -28,14 +39,19 @@ int main(int argc, char **argv) {
   Update_Check();
   int state=wait_state();
   if(op==0){assert(state==UPD_NONE); return 0;}
-  assert(state==(op==1||op==5||op==6 ? UPD_AVAILABLE : UPD_PAUSED));
+  assert(state==(op==1||op==5||op==6||op==7 ? UPD_AVAILABLE : UPD_PAUSED));
   if(op==2)return 0;
+  if(op==7){assert(!sU.plan);return 0;}
   Update_Download();
   if(op==5){assert(wait_state()==UPD_FAILED);return 0;}
   assert(wait_state()==UPD_READY);
   if(op==6)return 0;
+  if(op==8){
+    assert(sU.plan);
+    assert(remove("modern_renders/static.bin")==0);
+  }
   Update_Install();
-  assert(wait_state()==(op==1||op==4?UPD_INSTALL_FAILED:UPD_INSTALLED));
+  assert(wait_state()==(op==1||op==4||op==8?UPD_INSTALL_FAILED:UPD_INSTALLED));
   return 0;
 }'''
 key=Ed25519PrivateKey.generate()
@@ -45,6 +61,8 @@ safe=['saves/game','gamedata/a','mods/old/test','net_session/session','online_na
 files=['BT4decomp','BT4decomp.dat','BT4decomp.mem']
 buf=io.BytesIO()
 with zipfile.ZipFile(buf,'w',compression=zipfile.ZIP_DEFLATED) as z:
+    z.writestr('BT4decomp/modern_renders/Modern.zip',b'renders')
+    z.writestr('BT4decomp/modern_renders/changed.zip',b'ABC')
     for path in files+safe:z.writestr('BT4decomp/'+path,b'new')
 data={name:buf.getvalue(),name+'.sig':key.sign(buf.getvalue()).hex().encode()+b'\n'}
 count=collections.Counter()
@@ -66,6 +84,31 @@ with tempfile.TemporaryDirectory() as td, HTTPServer(('127.0.0.1',0),Local) as s
     api='http://127.0.0.1:'+str(srv.server_port)
     threading.Thread(target=srv.serve_forever,daemon=True).start()
     d=Path(td)
+    if partial:
+        sys.path.insert(0,str(gs.parents[1]/'tools'))
+        import hotfix
+        (d/'modern_renders').mkdir()
+        static=d/'modern_renders/static.bin'
+        static.write_bytes(b'x'*8192)
+        full=d/name
+        with zipfile.ZipFile(full,'w',compression=zipfile.ZIP_STORED) as z:
+            for path in files+safe+['BT4_VERSION.txt','tbo/changed.bin']:
+                z.writestr('BT4decomp/'+path,b'new')
+            z.write(static,'BT4decomp/modern_renders/static.bin')
+        assert hotfix.build(full,'v0.1.40.0-R5.1','v0.1.40.0-R5.4',
+                            {'BT4decomp/modern_renders/static.bin':hashlib.sha256(static.read_bytes()).hexdigest()})
+        for suffix in ('','.hotfix.zip','.plan'):
+            blob=(d/(name+suffix)).read_bytes()
+            data[name+suffix]=blob
+            data[name+suffix+'.sig']=key.sign(blob).hex().encode()+b'\n'
+        full.unlink()
+    else:
+        (d/'modern_renders').mkdir()
+        locked=d/'modern_renders/Modern.zip'
+        locked.write_bytes(b'renders')
+        inode=locked.stat().st_ino
+        changed=d/'modern_renders/changed.zip'
+        changed.write_bytes(b'XYZ')
     (d/'driver.c').write_text(driver)
     for rev in (1,4):
         (d/'port_version.h').write_text(f'#define PORT_VERSION "0.1.40.0-R5.{rev}"\n#define PORT_UPDATE_TEST_KEY "{pub}"\n')
@@ -79,8 +122,18 @@ with tempfile.TemporaryDirectory() as td, HTTPServer(('127.0.0.1',0),Local) as s
         env.pop('BT3_UPDATE_FAIL_AT',None)
         if op in (1,4):env['BT3_UPDATE_FAIL_AT']='2'
         sp.run([d/('1' if op else '4'),str(op),str(receipt)],env=env,cwd=d,check=True,timeout=30)
+        if not partial:
+            assert locked.read_bytes()==b'renders' and locked.stat().st_ino==inode
+            assert changed.read_bytes()==(b'ABC' if op in (0,3) else b'XYZ')
         assert all((d/p).read_bytes()==b'old' for p in safe)
-        assert all((d/p).read_bytes()==(b'old' if op in (1,2,4,5,6) else b'new') for p in files)
+        assert all((d/p).read_bytes()==(b'old' if op in (1,2,4,5,6,7,8) else b'new') for p in files)
+    if partial:
+        original=name
+        name+='.hotfix.zip'
+        static.write_bytes(b'changed')
+        run(7)
+        static.write_bytes(b'x'*8192)
+        assert count[original]==count[name]==0
     sig=data[name+'.sig']
     data[name+'.sig']=b'00'*64
     run(5)
@@ -90,7 +143,15 @@ with tempfile.TemporaryDirectory() as td, HTTPServer(('127.0.0.1',0),Local) as s
     (d/'update/attempt.txt').unlink()
     run(1);run(2);run(2)
     assert count[name]==2
+    if partial:
+        run(8)
+        assert not static.exists()
+        static.write_bytes(b'x'*8192)
     run(4);run(3)
+    if partial:
+        assert count[original]==0
+        assert (d/'tbo/changed.bin').read_bytes()==b'new'
+        assert static.read_bytes()==b'x'*8192
     assert count[name]==2
     run(0,1);run(0);run(0)
     assert count[name]==2

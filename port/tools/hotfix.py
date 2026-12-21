@@ -49,7 +49,29 @@ def sha(stream):
     return h.hexdigest()
 
 
-def build(full, base, target):
+def baseline(repo, tag, name):
+    """Index only a signature-verified full archive for the stated release."""
+    import io
+    release = json.loads(subprocess.check_output(['gh', 'api', repo + '/releases/tags/' + tag]))
+    if release['tag_name'] != tag or release['draft'] or release['prerelease']:
+        raise ValueError('Unexpected baseline')
+    assets = {a['name']: a['id'] for a in release['assets']}
+    def fetch(n):
+        return gh(repo + '/releases/assets/' + str(assets[n]))
+    signature = bytes.fromhex(fetch(name + '.sig').decode())
+    archive = fetch(name)
+    if not update_key.verify(update_key.header_key(), archive, signature):
+        raise ValueError('Invalid baseline signature')
+    with ZipFile(io.BytesIO(archive)) as src:
+        result = {}
+        for item in src.infolist():
+            if not item.is_dir():
+                with src.open(item) as stream:
+                    result[item.filename] = sha(stream)
+        return result
+
+
+def build(full, base, target, previous=None):
     if version(base) >= version(target):
         raise ValueError('Wrong base')
     small = full.with_name(full.name + '.hotfix.zip')
@@ -67,26 +89,43 @@ def build(full, base, target):
                     or any(p in ('', '.', '..') for p in rel.split('/')) or len(rel.encode()) > 510):
                 raise ValueError(path)
             seen.add(rel.lower())
-            if rel.startswith(('modern_renders/', 'tbo/')):
+            # Keep the runtime together. Never require a locally customized file.
+            managed = (rel.startswith(('modern_renders/', 'tbo/', 'lib/', 'licenses/', 'fonts/'))
+                       or rel in ('SDL3.dll', 'libdatachannel.dll', 'libopus-0.dll', 'libwinpthread-1.dll'))
+            if managed and rel != 'fonts/fonts.tsv':
                 with src.open(item) as f:
-                    required.append(sha(f) + ' ' + rel)
-            else:
-                out.writestr(item, src.read(item))
+                    digest = sha(f)
+                if previous is None or previous.get(path) == digest:
+                    required.append(digest + ' ' + rel)
+                    continue
+            out.writestr(item, src.read(item))
     if not {exe.lower(), exe.lower()+'.mem', 'bt4decomp.dat', 'bt4_version.txt'} <= seen:
         raise ValueError('Missing runtime')
-    if not all(any(row[65:].startswith(prefix) for row in required) for prefix in ('modern_renders/', 'tbo/')):
+    if not all(any(path.startswith(prefix) for path in seen) for prefix in ('modern_renders/', 'tbo/')):
         raise ValueError('Missing full resources')
     with small.open('rb') as f:
         header = f'BT4-HF1 {base} {target} {full.name} {sha(f)}'
     data = ('\n'.join([header, *sorted(required)]) + '\n').encode()
-    if len(data) > 1048576 or small.stat().st_size >= full.stat().st_size:
-        raise ValueError('Invalid hotfix size')
+    if (not required or len(data) > 1048576 or
+            small.stat().st_size + len(data) + 258 >= full.stat().st_size):
+        small.unlink()
+        plan.unlink(missing_ok=True)
+        return False
     plan.write_bytes(data)
     print(header, len(required), 'verified base files required')
+    return True
 
 
 if __name__ == '__main__':
     target = os.environ['GITHUB_REF_NAME']
     base = latest_base('repos/' + os.environ['GITHUB_REPOSITORY'], target)
     for platform in PLATFORMS:
-        build(Path('release-assets') / f'BT4decomp-{platform}.zip', base, target)
+        full = Path('release-assets') / f'BT4decomp-{platform}.zip'
+        previous = baseline('repos/' + os.environ['GITHUB_REPOSITORY'], base, full.name)
+        if not build(full, base, target, previous):
+            # All platforms follow one release policy. Keep the full ZIPs intact.
+            for suffix in ('.plan', '.hotfix.zip'):
+                for item in full.parent.glob('BT4decomp-*.zip' + suffix):
+                    item.unlink()
+            print('No useful partial package. Shipping complete archives only.')
+            break

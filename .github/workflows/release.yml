@@ -343,8 +343,8 @@ jobs:
           [[ "$asset" =~ ^[0-9]+$ ]]
           gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > "$RUNNER_TEMP/r5-media.zip"
           python3 port/tools/bundle_r5_media.py "$RUNNER_TEMP/r5-media.zip" release-assets/BT4decomp-{windows-x64,linux-x64,macos-arm64}.zip
-      - name: Build small packages against the latest complete release
-        if: contains(needs.build.outputs.title, '(Hotfix)')
+      - name: Build signed-plan candidates alongside complete packages
+        if: vars.BT4_FULL_ONLY != '1'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 port/tools/hotfix.py

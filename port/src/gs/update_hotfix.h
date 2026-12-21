@@ -25,8 +25,14 @@ static int hotfix_matches(const char *plan, const char *current, const char *tar
         n = snprintf(path, sizeof(path), "%s%.*s", root, (int)(end - rel), rel);
         if (n < 0 || (size_t)n >= sizeof(path)) return 0;
         rel = path + strlen(root);
-        if ((strncmp(rel, "modern_renders/", 15) && strncmp(rel, "tbo/", 4)) ||
-            strstr(rel, "/../") || strchr(rel, '\\') || strchr(rel, ':') ||
+        if ((strncmp(rel, "modern_renders/", 15) && strncmp(rel, "tbo/", 4) &&
+             strncmp(rel, "lib/", 4) && strncmp(rel, "licenses/", 9) && strncmp(rel, "fonts/", 6) &&
+             strcmp(rel, "SDL3.dll") && strcmp(rel, "libdatachannel.dll") &&
+             strcmp(rel, "libopus-0.dll") && strcmp(rel, "libwinpthread-1.dll")) ||
+            strstr(rel, "/../") || strstr(rel, "/./") || strstr(rel, "//") ||
+            !strcmp(rel, "fonts/fonts.tsv") ||
+            (strlen(rel) >= 3 && !strcmp(rel + strlen(rel) - 3, "/..")) ||
+            strchr(rel, '\\') || strchr(rel, ':') ||
             !UpdSha256_File(path, hash) || memcmp(hash, plan, 64)) return 0;
         plan = end + 1;
     }
