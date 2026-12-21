@@ -2727,8 +2727,14 @@ static void sample_local(unsigned tick) {
         if (fseek(sScript, (long)tick * 2 * PAD, SEEK_SET) == 0 && fread(both, 1, sizeof(both), sScript) == sizeof(both)) {
             memcpy(mine, both + sMe * PAD, PAD);
         }
-    } else if (!Port_PadRead(0, mine)) {
-        memcpy(mine, kIdle, PAD);
+    } else {
+        /* Sample after the pacing wait. The render thread owns event pumping
+           in threaded builds (PortInput_Fresh respects this). Keep existing
+           input deadlines and never rewrite an already queued input. */
+        extern int GsGpu_Enabled(void);
+        extern void PortInput_Fresh(void);
+        if (GsGpu_Enabled()) PortInput_Fresh();
+        if (!Port_PadRead(0, mine)) memcpy(mine, kIdle, PAD);
     }
     {extern void Port_DevRulesEncode(unsigned char *);Port_DevRulesEncode(mine+8);}
     memcpy(sIn[sMe][at % RING], mine, PAD);

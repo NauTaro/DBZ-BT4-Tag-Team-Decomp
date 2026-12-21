@@ -39,14 +39,16 @@ int main(void){
     online=0;STEP(1,0);
     online=1;battle=1;
     STEP(1,0);assert(!gsSkipFrame);
-    STEP(55000000,0);assert(gsSkipFrame);
-    STEP(3500000,0);assert(!gsSkipFrame && sDuelMode==DUEL_NATIVE);
+    STEP(55000000,0);assert(!gsSkipFrame && sDuelMode==DUEL_FULL);
+    STEP(3500000,0);assert(!gsSkipFrame && sDuelMode==DUEL_FULL);
     for(int i=0;i<80;i++)STEP(2*Port_BlankNs(),0);
     assert(sDuelMode==DUEL_FULL);
     for(int i=0;i<100;i++) {STEP(120000000,100000000);assert(!gsSkipFrame && sDuelMode==DUEL_FULL);}
+    STEP(70000000,0);assert(!gsSkipFrame);
     STEP(70000000,0);assert(gsSkipFrame);
     gPortOverlayOpen=1;STEP(50000000,0);assert(!gsSkipFrame);
     gPortOverlayOpen=0;STEP(50000000,0);assert(!gsSkipFrame);
+    STEP(50000000,0);assert(!gsSkipFrame);
     STEP(50000000,0);assert(gsSkipFrame);
     gArenaViewer=1;STEP(60000000,0);assert(!gsSkipFrame && sDuelMode==DUEL_FULL);
     gArenaViewer=0;STEP(60000000,0);assert(!gsSkipFrame);

@@ -6,7 +6,9 @@
    Never change input, the simulation grid, prediction limits or network timeouts. */
 typedef struct {
     uint64_t last, debt, period, waits;
-    unsigned live, reduced, skipped, heavy;
+    unsigned live, reduced, skipped, heavy, recent, severe;
+    int64_t excess[4];
+    unsigned head;
     int valid;
 } DuelPace;
 enum { DUEL_FULL, DUEL_NATIVE, DUEL_SKIP };
@@ -36,33 +38,62 @@ static int DuelPace_Step(DuelPace *d, int active, int replay, uint64_t now, unsi
        A late graphics submission is charged even when the vblank grid reset
        after 100 ms. Peer waits alone cannot put the fast side into recovery. */
     const uint64_t slack = count * 1250000ull;
-    if (local > budget + slack) {
-        d->debt += local-budget;
+    /* A wait for the vblank fills the rest of a recovered interval. It will
+       not subsequently be shorter to repay old debt. Once back on the grid,
+       retire it now. Do not accumulate timer jitter or the 1ms peer balancer
+       unless the next vblank is really overdue. */
+    const int over = local > budget + slack;
+    if (over) {
+        uint64_t extra = local-budget;
+        d->debt = (late && !waited ? d->debt : 0) + extra;
         if (d->debt > 4*budget) d->debt=4*budget;
+    } else if (local + slack >= budget && !late) {
+        d->debt=0;
     } else {
         const uint64_t paid = (local<budget ? budget-local : 0) + 250000ull;
         d->debt = d->debt > paid ? d->debt-paid : 0;
     }
-    /* A small sustained deficit can be below the per-frame jitter allowance.
-       Use the scheduler's actual arrears for that case, only on a local overrun. */
     if (!waited && local>budget && late>blank && late>d->debt)
         d->debt=late<4*budget ? late : 4*budget;
-    /* A single short scheduling hiccup should not cut a healthy player's
-       presentation rate for a whole second. Extend the hold only under load. */
-    if (d->debt >= budget/2) d->reduced=45;
-    else if (d->debt >= budget/6 && d->reduced<3) d->reduced=3;
-    else if (d->reduced) --d->reduced;
+    const int pressure = over || (!waited && local>budget && late>blank);
+    /* An expensive submission followed by an early one is ordinary jitter.
+       Require multiple expensive draws AND net excess before compromising
+       presentation. An omitted picture is not a new GPU cost sample. */
+    if (d->recent) --d->recent;
+    if (d->reduced) --d->reduced;
+    if (!d->skipped) {
+        d->excess[d->head++ & 3u] = (int64_t)local - (int64_t)budget;
+    }
+    int64_t sum = 0;
+    unsigned misses = 0;
+    for (int i=0;i<4;i++) {
+        sum += d->excess[i];
+        misses += d->excess[i] > (int64_t)slack;
+    }
+    const int sustained = (misses >= 2 && sum >= (int64_t)(budget/3) &&
+                           sum - d->excess[(d->head-1u) & 3u] > (int64_t)slack) ||
+                          (late > blank && sum > 0 && d->excess[(d->head-2u) & 3u] > 0 && d->excess[(d->head-3u) & 3u] > 0);
+    const int stressed = pressure && !waited && !d->skipped && sustained;
+    if (stressed && d->debt >= budget/6) {
+        d->reduced = d->recent ? 8u : 3u;
+        d->recent = 10;
+    }
     /* A second picture can be omitted only after repeated local overruns
-       and a pictureless step with at least 20% headroom. Never extend a run for network waits,
+       and a cheap pictureless step. Never extend a run for network waits,
        CPU saturation, or a single hitch. All live inputs are still processed. */
     if (!d->skipped) {
-        if (!waited && local > 2*budget) {
-            if (d->heavy<3) ++d->heavy;
+        d->severe = !waited && local >= 5*budget/2;
+        if (!waited && local > 7*budget/4) {
+            if (d->heavy<5) ++d->heavy;
         } else d->heavy=0;
     }
-    const int recover = d->skipped==1 && d->heavy>=3 && !waited &&
-                        local<budget-budget/5 && d->debt>=budget/2;
-    if ((d->debt >= budget/2 && d->skipped==0) || recover) {
+    /* Very slow rendering can require a third or fourth catch-up
+       step. Require three expensive draws, a cheap previous step, a
+       remaining deficit and a severe last draw. Stop on recovery. */
+    const int extra = d->severe && ((d->skipped==2 && d->debt>=budget/4) || (d->skipped==3 && d->debt>0));
+    const int recover = (d->skipped==1 || extra) && d->heavy>=(d->severe ? 3u : 5u) && !waited &&
+                        local<budget/2 && (extra || d->debt>=budget/2);
+    if ((stressed && d->debt >= budget/2) || recover) {
         ++d->skipped;
         return DUEL_SKIP;
     }

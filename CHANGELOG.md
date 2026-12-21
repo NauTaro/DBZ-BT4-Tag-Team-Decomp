@@ -1,26 +1,37 @@
 # BT4decomp 0.1.40.0 R5 2.1
 
-## Online stability
+## Online obligatorio · Required for online play · Atualização obrigatória
 
-- Limit consecutive skipped frames in online duels. Reset presentation recovery outside combat; network waits and loading screens no longer feed the battle's frame-skipping loop.
-- Keep Modern Roster enabled online and offline. Invalidate stale asynchronous model previews after rollback and suppress preview requests during replay.
-- Preserve the R5 1.0 network protocol; no new minimum online client is required.
+Actualizá desde Sistema → Actualizaciones y reiniciá el juego. La versión oficial se identifica como `0.1.40.0-R5.4`. También deben actualizar quienes probaron las versiones preliminares R5.3. Los modos locales siguen disponibles.
 
-## Automatic updates
+## Cambios
 
-- Use a new version identifier and complete signed platform packages instead of reusing the R5 2.0 tag or a partial update.
-- Preserve signature-verified downloads for installation retries, and prevent automatic downloads during online gameplay. Only report a successful update when the installed executable matches its version.
+- **Duelos online.** El juego distingue los tirones aislados de la sobrecarga sostenida. Recupera la interpolación al estabilizarse y evita que una carga del menú deje la pelea limitada a 30 FPS al elegir 60 FPS. Las esperas de red quedan fuera del cálculo.
+- **Controles.** Se actualiza la lectura del mando justo antes de tomar la entrada local, sin modificar entradas ya enviadas ni el tiempo de rollback.
+- **Música.** El selector online usa la misma elección de tema en ambos equipos cuando comparten el catálogo. La reproducción local conserva sus preferencias.
+- **Selector moderno.** Sigue disponible online y offline. Descarta vistas previas obsoletas después de un rollback y evita volver a pedir modelos durante la repetición.
+- **Acceso.** Mejor recuperación de sesiones vencidas, comprobación de identidad y mensajes más específicos para errores de red, certificados y tiempos de espera. Se mantienen las restricciones de las cuentas.
+- **Gráficos.** Comprobaciones adicionales al cargar texturas y procesar geometría interpolada.
+- **Actualizador.** Paquetes acumulativos firmados para Windows x64, Linux x64 y macOS Apple Silicon. Se verifica de nuevo la descarga guardada al reintentar una instalación y se evita descargar durante una partida online.
+
+## English
+
+Update via System → Updates and restart before playing online, including R5.3 testers. This release improves duel frame pacing, controller sampling, synchronized selection music, model previews after rollback, session recovery, network diagnostics and signed update retries.
+
+## Português
+
+Atualize em Sistema → Atualizações e reinicie para jogar online, inclusive se você testou a R5.3. Melhoramos a fluidez dos duelos, a leitura do controle, a música do seletor, as prévias após rollback, a recuperação de sessão e a reinstalação de atualizações assinadas.
 
 <!-- bt4-update:en
-Limits online frame skipping and fixes update recovery. Modern Roster stays enabled online and discards stale previews after rollback. Full signed packages replace the previous hotfix.
+Required for online play. Improves duel pacing, controller input, selection music, login and update recovery. R5.3 testers must also update.
 -->
 
 <!-- bt4-update:es
-Limita los saltos de fotogramas online y corrige la recuperación de actualizaciones. Modern Roster sigue habilitado online y descarta las vistas previas obsoletas después de un rollback. Paquetes completos firmados sustituyen el hotfix anterior.
+Obligatoria para jugar online. Mejora la fluidez, los controles, la música del selector, el acceso y la recuperación de actualizaciones. También deben actualizar los testers de R5.3.
 -->
 
 <!-- bt4-update:pt
-Limita os saltos de quadros online e corrige a recuperação das atualizações. Modern Roster permanece habilitado online e descarta prévias desatualizadas após rollback. Pacotes completos assinados substituem o hotfix anterior.
+Obrigatória para jogar online. Melhora a fluidez, os controles, a música do seletor, o acesso e as atualizações. Quem testou a R5.3 também deve atualizar.
 -->
 
 # BT4decomp 0.1.40.0 R5 2.0 (Hotfix)

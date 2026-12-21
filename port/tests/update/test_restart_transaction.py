@@ -54,7 +54,7 @@ class Local(BaseHTTPRequestHandler):
         f=self.path.split('/')[-1]
         count[f]+=1
         if f=='latest':
-            body=json.dumps({'tag_name':'v0.1.40.0-R5.3','assets':[dict(name=n,size=len(d),
+            body=json.dumps({'tag_name':'v0.1.40.0-R5.4','assets':[dict(name=n,size=len(d),
                 browser_download_url=api+'/'+n,digest='sha256:'+hashlib.sha256(d).hexdigest()) for n,d in data.items()]}).encode()
         else:body=data[f]
         self.send_response(200)
@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory() as td, HTTPServer(('127.0.0.1',0),Local) as s
     threading.Thread(target=srv.serve_forever,daemon=True).start()
     d=Path(td)
     (d/'driver.c').write_text(driver)
-    for rev in (1,3):
+    for rev in (1,4):
         (d/'port_version.h').write_text(f'#define PORT_VERSION "0.1.40.0-R5.{rev}"\n#define PORT_UPDATE_TEST_KEY "{pub}"\n')
         sp.run(['gcc','-O1','-ffunction-sections','-fdata-sections','-Wl,--gc-sections','-I',d,'-I',gs,d/'driver.c',
                 *[gs/('update_'+x+'.c') for x in ('sign','crypto','monocypher')],'-lSDL3','-lm','-lpthread','-ldl','-o',d/str(rev)],check=True)
@@ -78,7 +78,7 @@ with tempfile.TemporaryDirectory() as td, HTTPServer(('127.0.0.1',0),Local) as s
         env=dict(os.environ,BT3_UPDATE_API=api,NO_PROXY='127.0.0.1',no_proxy='127.0.0.1')
         env.pop('BT3_UPDATE_FAIL_AT',None)
         if op in (1,4):env['BT3_UPDATE_FAIL_AT']='2'
-        sp.run([d/('1' if op else '3'),str(op),str(receipt)],env=env,cwd=d,check=True,timeout=30)
+        sp.run([d/('1' if op else '4'),str(op),str(receipt)],env=env,cwd=d,check=True,timeout=30)
         assert all((d/p).read_bytes()==b'old' for p in safe)
         assert all((d/p).read_bytes()==(b'old' if op in (1,2,4,5,6) else b'new') for p in files)
     sig=data[name+'.sig']

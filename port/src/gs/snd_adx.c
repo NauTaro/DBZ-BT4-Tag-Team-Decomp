@@ -56,11 +56,42 @@ static int ShuffleTrack(const int *ids, int count, Uint64 *state, int *previous)
     return *previous = ids[index];
 }
 
-/* Avoid repeating the previous soundtrack in consecutive selectors. */
+/* Bgm_Play calls ADXT_StartAfs synchronously on the same thread. */
+static int sSelectorFile = -1;
+/* Online music is a pure function of the shared session and restored
+   simulation tick. No host clock, playback history or battle RNG. */
+static int OnlineSelectorTrack(const int *ids, int count, Uint32 seed, Uint32 tick) {
+    unsigned char seen[PORT_NATIVE_SONG_LAST+1] = {0};
+    Uint32 n=0;
+    for (int i=0; ids && i<count; ++i) {
+        unsigned id=(unsigned)ids[i];
+        if (id<=PORT_NATIVE_SONG_LAST && id!=0x18 && id!=0x19 && !seen[id]) {
+            seen[id]=1;
+            ++n;
+        }
+    }
+    Uint32 r=seed ^ (tick*0x9e3779b9u) ^ 0x42474d31u;
+    r=(r^(r>>16))*0x7feb352du;
+    r=(r^(r>>15))*0x846ca68bu;
+    r^=r>>16;
+    if (!n) return 8+(int)(((Uint64)r*9u)>>32);
+    Uint32 pick=(Uint32)(((Uint64)r*n)>>32);
+    for (int id=0;id<=PORT_NATIVE_SONG_LAST;id++)
+        if (seen[id] && !pick--) return id;
+    return 8;
+}
+
+/* Offline keeps its own shuffle history. */
 int PortSongs_SelectorTrack(const int *ids, int count) {
     static Uint64 state;
     static int previous = -1;
-    const int track = ShuffleTrack(ids, count, &state, &previous);
+    extern int Port_NetActive(void);
+    extern unsigned Port_NetSeed(void), Port_NetTick(void);
+    const int online = Port_NetActive();
+    const int track = online
+        ? OnlineSelectorTrack(ids,count,Port_NetSeed(),Port_NetTick())
+        : ShuffleTrack(ids, count, &state, &previous);
+    sSelectorFile=online ? PORT_BGM_FILE(track)-1 : -1;
     if (SDL_getenv("BT3_BGM_DEBUG"))
         SDL_Log("Selector soundtrack: %d", track);
     return track;
@@ -929,11 +960,15 @@ void ADXT_StartAfs(void *adxt, int patid, int fid) {
             return;
         }
 #endif
+        const int selector=adxt==sPlayers && patid==1 && fid==sSelectorFile && Port_NetActive();
+        if (adxt==sPlayers) sSelectorFile=-1;
         found = Port_FilePath(patid, fid, NULL, path, sizeof(path));
         if (found) {
             extern void PortA11y_StreamStart(const char *path); /* a11y_game.c: a voice with its line shown as text */
             char soundtrack[1800];
-            start(adxt, adxt==sPlayers&&Port_GameProfileAnimeMusicPath(patid,fid,soundtrack,sizeof(soundtrack)) ? soundtrack : path);
+            int alternate=selector ? Port_GameProfileSelectorMusicPath(patid,fid,soundtrack,sizeof soundtrack)
+                                   : adxt==sPlayers && Port_GameProfileAnimeMusicPath(patid,fid,soundtrack,sizeof soundtrack);
+            start(adxt,alternate ? soundtrack : path);
             PortA11y_StreamStart(path);
         }
         if (found || (by_ticks() && Port_NetActive() && disc_blanks(path) != 0)) { /* (a match: counted even when this copy lacks the file) */

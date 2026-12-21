@@ -68,7 +68,7 @@ void UpdateVer_Display(const char *text,char *out,size_t size) {
         SDL_snprintf(out,size,"0.1.40.0 R5 1.0");
     else if(base[0]==0 && base[1]==1 && base[2]==40 && base[3]==0 && revision==5 && revision_patch==2)
         SDL_snprintf(out,size,"0.1.40.0 R5 2.0 (Hotfix)");
-    else if(base[0]==0 && base[1]==1 && base[2]==40 && base[3]==0 && revision==5 && revision_patch==3)
+    else if(base[0]==0 && base[1]==1 && base[2]==40 && base[3]==0 && revision==5 && (revision_patch==3 || revision_patch==4))
         SDL_snprintf(out,size,"0.1.40.0 R5 2.1");
     else if(revision_patch)SDL_snprintf(out,size,"%d.%d.%d.%d R%d.%d",base[0],base[1],base[2],base[3],revision,revision_patch);
     else if(revision)SDL_snprintf(out,size,"%d.%d.%d.%d R%d",base[0],base[1],base[2],base[3],revision);

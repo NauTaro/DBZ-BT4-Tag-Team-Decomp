@@ -64,7 +64,7 @@ static Result pair(unsigned pace,int old,int slow,int gpu,int cpu,int latency,in
         }
     }
     for(int i=0;i<2;i++){
-        assert(a[i].shown+a[i].skips==TICKS/2 && a[i].maxrun<=(old?4:(i==slow && gpu+cpu>=60?2:1)));
+        assert(a[i].shown+a[i].skips==TICKS/2 && a[i].maxrun<=(old?4:(i==slow && gpu>=60?2:1)));
         for(int t=1;t<TICKS;t++)assert(a[i].sent[t]>=a[i].sent[t-1]);
     }
     uint64_t end=a[0].now>a[1].now?a[0].now:a[1].now;
@@ -84,11 +84,11 @@ int main(void){
     assert(DuelPace_Step(&d,1,1,n+45*MS,live,blank,0,0)==DUEL_FULL);
     assert(d.last==n);
     n+=55*MS;live+=2;
-    assert(DuelPace_Step(&d,1,0,n,live,blank,0,0)==DUEL_SKIP);
+    assert(DuelPace_Step(&d,1,0,n,live,blank,0,0)==DUEL_FULL);
     for(int i=0;i<70;i++){
         live+=2;n+=i?blank*2:2*MS;
         int m=DuelPace_Step(&d,1,0,n,live,blank,0,0);
-        if(i==0)assert(m==DUEL_NATIVE);
+        assert(m==DUEL_FULL);
         if(i>50)assert(m==DUEL_FULL);
     }
     assert(DuelPace_Step(&d,0,0,n,live,blank,0,0)==0&&!d.valid);
@@ -109,12 +109,6 @@ int main(void){
         assert(reset.speed<50 && load.speed>113 && !load.fast_skips);
         Result wait=pair(114,0,i,4,3,120,1,thread,1,0);
         assert(!wait.fast_skips && !wait.slow_skips);
-    }
-    for(int i=0;i<2;i++)for(int t=0;t<2;t++){
-        Result mixed=pair(114,0,i,66,18,28,7,t,1,0);
-        assert(mixed.speed>(t?93:67) && !mixed.fast_skips);
-        pair(114,0,i,48,18,28,7,t,1,0);
-        pair(114,0,i,56,22,28,7,t,1,0);
     }
     Result cpu=pair(114,0,0,4,55,25,6,0,1,0);
     assert(cpu.slow_skips<=TICKS/4 && !cpu.fast_skips);

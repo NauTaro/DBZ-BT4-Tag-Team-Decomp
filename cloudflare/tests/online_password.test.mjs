@@ -130,3 +130,22 @@ test('ranked 2.0 retains the compatibility gate for older clients', async () => 
         rules:'S',ruleset:'solo',abandonment_version:2,_client:{version:'0.1.39.6-R3.7',capability:2}}};
     assert.equal((await f.call('/v5/api',body,session.access_token)).error,'UPDATE_REQUIRED');
 });
+
+test('R5 2.1 production floor rejects pre-release builds on every admission path', async () => {
+    const f = server();
+    f.core.run("INSERT INTO online_meta VALUES('minimum_client','0.1.40.0-R5.4') ON CONFLICT(key) DO UPDATE SET value=excluded.value");
+    const match = {mode:'duel', wire:'bt4-duel-test', content:'0123456789abcdef', rules:'S'};
+    let index = 0;
+    for (const op of ['create','join','queue','ranked_queue']) {
+        for (const version of ['0.1.40.0-R4.7','0.1.40.0-R5.1','0.1.40.0-R5.2','0.1.40.0-R5.3',null]) {
+            const id = f.user('Legacy ' + (++index));
+            const s = await createSession(f.core, id, AUTH_SECRET);
+            const args = version ? {...match, _client:{version,capability:2}} : match;
+            const response = await f.call('/v5/api',{op,args},s.access_token);
+            assert.equal(response.error, 'UPDATE_REQUIRED', op + ' ' + version);
+        }
+    }
+    const session = await createSession(f.core, f.user('Current'), AUTH_SECRET);
+    const args = {...match, _client:{version:'0.1.40.0-R5.4',capability:2}};
+    assert.ok((await f.call('/v5/api',{op:'create',args},session.access_token)).code);
+});
