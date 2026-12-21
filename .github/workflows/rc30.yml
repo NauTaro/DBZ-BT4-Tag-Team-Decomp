@@ -1,0 +1,196 @@
+name: BT4 R5 3.0 candidate
+on:
+  push:
+    branches: [dev/incremental-modern]
+    paths: ['.github/workflows/rc30.yml', 'src/**', 'port/src/**', 'port/include/**']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: port/release
+          tags: bt4-port-release:jammy
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build the Windows package
+        env:
+          BT3_BUILD_KEY: ''
+          BT3_VERSION: 0.1.40.0-R5.5
+        run: |
+          mkdir -p port/build
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e BT3_BUILD_KEY -e BT3_VERSION -v "$PWD":/src -w /src \
+            bt4-port-release:jammy sh port/release/inside.sh
+
+      - name: Verify and protect the candidate for private QA
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEETCCAnmgAwIBAgIUFeKUzFylNCiyVsCQXeAV4aAnt9swDQYJKoZIhvcNAQEL
+          BQAwGDEWMBQGA1UEAwwNQlQ0IFJDIFI1IDMuMDAeFw0yNjEyMjExNzQzMDVaFw0y
+          NjEyMjgxNzQzMDVaMBgxFjAUBgNVBAMMDUJUNCBSQyBSNSAzLjAwggGiMA0GCSqG
+          SIb3DQEBAQUAA4IBjwAwggGKAoIBgQCKb1sGV/947fMtjNhw2/ApB9G2Bm10cEli
+          T5tLLiwhjk9kYz4U0z1VARtn3F1DP9Xu+1znVDTTagCZSLv0BcjXCYqduuJIFDIR
+          PdzGltq15KOMe8dLEQIp9ZIW8rTsjJBn1OiekV3iHhFGZWGE9Sbw8vJc1Wlp8AtW
+          JQZjW5Q15DKpmmA3wO0DxjrRj7PRvaekYJVI0OXwAdQam9Is0mb5jxj2gniG9TK1
+          asPwDfqFzD+x98jZelhz2/S7Jhsam66UJ3USKsZlQi+jKqbUCldJrS4VNREbE7G+
+          YDUG5XFELGigTrtGDU5cZIU0c23q3z0mbWalAvDHjnaG2HAAfNcaiX1M8oFUJamN
+          HpMEEyhrC8qGeeRG0xiU3QJvpm9a+oVZi+DZ2RqsRsB74tKjVfPeXOSAG2y0tVm6
+          a100s4TjP2+1gR7vUyTtugw/ulXFF6S8piA/s+NbLU6cRqUqg1TlDGSf6ExAy+sG
+          34eMOqynDe6prCsfxjFRvVcjWX8YIu0CAwEAAaNTMFEwHQYDVR0OBBYEFBPbcPOb
+          svzpfA9wzYZtBwGsCTSWMB8GA1UdIwQYMBaAFBPbcPObsvzpfA9wzYZtBwGsCTSW
+          MA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGBAF03cGbun9J+oqyY
+          OUUlqcAvpXIE3Wqgb/0kGwZ+A3jtp/cLXvh74o6UNkd40zxb7HyXksPRNoIVUsVI
+          XMriOVL8nGcmz7v+rwF/TdELW2UwZGzZ7FtJf+F8kDkkBIjOYI3vUPYYgRLnzMtX
+          CW48q4MWaunhqyk3zxPP+49YzqOHUFI85pDHq/xo4THUhCtOih7JeiQ/QgK8jbAJ
+          BFOtLMkQ1CkW2uUrIWkYA8I2EL4M2cgin6EeHcMRoSwZiIxv2J2O+E0Yv5DXM1ej
+          ZTw6y1xpFPQlrCaAAWZGHUxgrhqzV7lqu1jl4aYainxWFtwA0I6QLrHdNKcT9m3H
+          RgwXLuBzQnCjdkJwYtqeT8fTJAgVb3ZqNMEQX3QQV7jZHjkW26R7XggjZprIv5Ok
+          8COhsxs7uyn6bqhmNhbVU5FNVoMbDSi2RCj/7O0rXbeK1x/3Bxro5ZG3JMjquSsn
+          +sqaeAUntnuHqZMS8+Wa8q+uUjC1UMBDwosE8d+SDxtLjlxg8w==
+          -----END CERTIFICATE-----
+          CERT
+          archive=port/build/BT4decomp-windows-x64.zip
+          unzip -t "$archive" | tail -1
+          shasum -a 256 "$archive"
+          openssl cms -encrypt -binary -aes256 -outform DER -in "$archive" -out windows-x64.cms "$RUNNER_TEMP/recipient.pem"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-windows-x64
+          path: windows-x64.cms
+          retention-days: 2
+          if-no-files-found: error
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: port/release
+          tags: bt4-port-release:jammy
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Build native Linux x86-64 package
+        env:
+          BT3_VERSION: 0.1.40.0-R5.5
+          BT3_BUILD_KEY: ''
+        run: |
+          mkdir -p port/build
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e BT3_VERSION -e BT3_BUILD_KEY \
+            -e BT3_SDL3=/usr/local -v "$PWD":/src -w /src bt4-port-release:jammy \
+            sh port/release/inside_native.sh linux
+      - name: Verify and protect the candidate for private QA
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEETCCAnmgAwIBAgIUFeKUzFylNCiyVsCQXeAV4aAnt9swDQYJKoZIhvcNAQEL
+          BQAwGDEWMBQGA1UEAwwNQlQ0IFJDIFI1IDMuMDAeFw0yNjEyMjExNzQzMDVaFw0y
+          NjEyMjgxNzQzMDVaMBgxFjAUBgNVBAMMDUJUNCBSQyBSNSAzLjAwggGiMA0GCSqG
+          SIb3DQEBAQUAA4IBjwAwggGKAoIBgQCKb1sGV/947fMtjNhw2/ApB9G2Bm10cEli
+          T5tLLiwhjk9kYz4U0z1VARtn3F1DP9Xu+1znVDTTagCZSLv0BcjXCYqduuJIFDIR
+          PdzGltq15KOMe8dLEQIp9ZIW8rTsjJBn1OiekV3iHhFGZWGE9Sbw8vJc1Wlp8AtW
+          JQZjW5Q15DKpmmA3wO0DxjrRj7PRvaekYJVI0OXwAdQam9Is0mb5jxj2gniG9TK1
+          asPwDfqFzD+x98jZelhz2/S7Jhsam66UJ3USKsZlQi+jKqbUCldJrS4VNREbE7G+
+          YDUG5XFELGigTrtGDU5cZIU0c23q3z0mbWalAvDHjnaG2HAAfNcaiX1M8oFUJamN
+          HpMEEyhrC8qGeeRG0xiU3QJvpm9a+oVZi+DZ2RqsRsB74tKjVfPeXOSAG2y0tVm6
+          a100s4TjP2+1gR7vUyTtugw/ulXFF6S8piA/s+NbLU6cRqUqg1TlDGSf6ExAy+sG
+          34eMOqynDe6prCsfxjFRvVcjWX8YIu0CAwEAAaNTMFEwHQYDVR0OBBYEFBPbcPOb
+          svzpfA9wzYZtBwGsCTSWMB8GA1UdIwQYMBaAFBPbcPObsvzpfA9wzYZtBwGsCTSW
+          MA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGBAF03cGbun9J+oqyY
+          OUUlqcAvpXIE3Wqgb/0kGwZ+A3jtp/cLXvh74o6UNkd40zxb7HyXksPRNoIVUsVI
+          XMriOVL8nGcmz7v+rwF/TdELW2UwZGzZ7FtJf+F8kDkkBIjOYI3vUPYYgRLnzMtX
+          CW48q4MWaunhqyk3zxPP+49YzqOHUFI85pDHq/xo4THUhCtOih7JeiQ/QgK8jbAJ
+          BFOtLMkQ1CkW2uUrIWkYA8I2EL4M2cgin6EeHcMRoSwZiIxv2J2O+E0Yv5DXM1ej
+          ZTw6y1xpFPQlrCaAAWZGHUxgrhqzV7lqu1jl4aYainxWFtwA0I6QLrHdNKcT9m3H
+          RgwXLuBzQnCjdkJwYtqeT8fTJAgVb3ZqNMEQX3QQV7jZHjkW26R7XggjZprIv5Ok
+          8COhsxs7uyn6bqhmNhbVU5FNVoMbDSi2RCj/7O0rXbeK1x/3Bxro5ZG3JMjquSsn
+          +sqaeAUntnuHqZMS8+Wa8q+uUjC1UMBDwosE8d+SDxtLjlxg8w==
+          -----END CERTIFICATE-----
+          CERT
+          archive=port/build/BT4decomp-linux-x64.zip
+          unzip -t "$archive" | tail -1
+          shasum -a 256 "$archive"
+          openssl cms -encrypt -binary -aes256 -outform DER -in "$archive" -out linux-x64.cms "$RUNNER_TEMP/recipient.pem"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-linux-x64
+          path: linux-x64.cms
+          retention-days: 2
+          if-no-files-found: error
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native arm64 build dependencies
+        run: |
+          brew install llvm sdl3 shaderc spirv-cross curl pkgconf opus openssl@3 cmake ninja
+          python3 -m venv --system-site-packages .venv
+          .venv/bin/python -m pip install --quiet libclang==18.1.1
+          echo "BT3_CURL=$(brew --prefix curl)" >> "$GITHUB_ENV"
+          echo "BT3_SDL3=$(brew --prefix sdl3)" >> "$GITHUB_ENV"
+      - name: Build pinned RTC media and SCTP SDK
+        run: |
+          python3 port/release/build_rtc.py --prefix "$PWD/port/build/native-rtc" \
+            --work "$RUNNER_TEMP/bt4-native-rtc" --openssl-prefix "$(brew --prefix openssl@3)" --jobs 2
+          echo "BT3_RTC=$PWD/port/build/native-rtc" >> "$GITHUB_ENV"
+      - name: Build native Apple Silicon package
+        env:
+          BT3_VERSION: 0.1.40.0-R5.5
+          BT3_BUILD_KEY: ''
+          PYTHON: .venv/bin/python
+        run: sh port/release/inside_native.sh mac
+      - name: Verify and protect the candidate for private QA
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEETCCAnmgAwIBAgIUFeKUzFylNCiyVsCQXeAV4aAnt9swDQYJKoZIhvcNAQEL
+          BQAwGDEWMBQGA1UEAwwNQlQ0IFJDIFI1IDMuMDAeFw0yNjEyMjExNzQzMDVaFw0y
+          NjEyMjgxNzQzMDVaMBgxFjAUBgNVBAMMDUJUNCBSQyBSNSAzLjAwggGiMA0GCSqG
+          SIb3DQEBAQUAA4IBjwAwggGKAoIBgQCKb1sGV/947fMtjNhw2/ApB9G2Bm10cEli
+          T5tLLiwhjk9kYz4U0z1VARtn3F1DP9Xu+1znVDTTagCZSLv0BcjXCYqduuJIFDIR
+          PdzGltq15KOMe8dLEQIp9ZIW8rTsjJBn1OiekV3iHhFGZWGE9Sbw8vJc1Wlp8AtW
+          JQZjW5Q15DKpmmA3wO0DxjrRj7PRvaekYJVI0OXwAdQam9Is0mb5jxj2gniG9TK1
+          asPwDfqFzD+x98jZelhz2/S7Jhsam66UJ3USKsZlQi+jKqbUCldJrS4VNREbE7G+
+          YDUG5XFELGigTrtGDU5cZIU0c23q3z0mbWalAvDHjnaG2HAAfNcaiX1M8oFUJamN
+          HpMEEyhrC8qGeeRG0xiU3QJvpm9a+oVZi+DZ2RqsRsB74tKjVfPeXOSAG2y0tVm6
+          a100s4TjP2+1gR7vUyTtugw/ulXFF6S8piA/s+NbLU6cRqUqg1TlDGSf6ExAy+sG
+          34eMOqynDe6prCsfxjFRvVcjWX8YIu0CAwEAAaNTMFEwHQYDVR0OBBYEFBPbcPOb
+          svzpfA9wzYZtBwGsCTSWMB8GA1UdIwQYMBaAFBPbcPObsvzpfA9wzYZtBwGsCTSW
+          MA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGBAF03cGbun9J+oqyY
+          OUUlqcAvpXIE3Wqgb/0kGwZ+A3jtp/cLXvh74o6UNkd40zxb7HyXksPRNoIVUsVI
+          XMriOVL8nGcmz7v+rwF/TdELW2UwZGzZ7FtJf+F8kDkkBIjOYI3vUPYYgRLnzMtX
+          CW48q4MWaunhqyk3zxPP+49YzqOHUFI85pDHq/xo4THUhCtOih7JeiQ/QgK8jbAJ
+          BFOtLMkQ1CkW2uUrIWkYA8I2EL4M2cgin6EeHcMRoSwZiIxv2J2O+E0Yv5DXM1ej
+          ZTw6y1xpFPQlrCaAAWZGHUxgrhqzV7lqu1jl4aYainxWFtwA0I6QLrHdNKcT9m3H
+          RgwXLuBzQnCjdkJwYtqeT8fTJAgVb3ZqNMEQX3QQV7jZHjkW26R7XggjZprIv5Ok
+          8COhsxs7uyn6bqhmNhbVU5FNVoMbDSi2RCj/7O0rXbeK1x/3Bxro5ZG3JMjquSsn
+          +sqaeAUntnuHqZMS8+Wa8q+uUjC1UMBDwosE8d+SDxtLjlxg8w==
+          -----END CERTIFICATE-----
+          CERT
+          archive=port/build/BT4decomp-macos-arm64.zip
+          unzip -t "$archive" | tail -1
+          shasum -a 256 "$archive"
+          openssl cms -encrypt -binary -aes256 -outform DER -in "$archive" -out macos-arm64.cms "$RUNNER_TEMP/recipient.pem"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-macos-arm64
+          path: macos-arm64.cms
+          retention-days: 2
+          if-no-files-found: error

@@ -73,7 +73,7 @@ key=Ed25519PrivateKey.generate()
 pub=key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw).hex()
 def compile_test(tmp,old):
     gs=Path('legacy' if old else '.', 'port/src/gs').resolve()
-    rev=1 if old else 4
+    rev=1 if old else 5
     (tmp/'port_version.h').write_text(f'#define PORT_VERSION "0.1.40.0-R5.{rev}"\n#define PORT_UPDATE_TEST_KEY "{pub}"\n')
     (tmp/'driver.c').write_text(driver)
     (tmp/'texture.c').write_text(texture)
@@ -91,7 +91,7 @@ class Local(BaseHTTPRequestHandler):
         f=self.path.split('/')[-1]
         count[f]+=1
         if f=='latest':
-            body=json.dumps({'tag_name':'v0.1.40.0-R5.4','assets':assets}).encode()
+            body=json.dumps({'tag_name':'v0.1.40.0-R5.5','assets':assets}).encode()
         elif f==name+'.sig': body=sig
         elif f==name: body=None
         else: return self.send_error(404)
@@ -125,6 +125,8 @@ with tempfile.TemporaryDirectory() as td, HTTPServer(('127.0.0.1',0),Local) as s
         for item in z.infolist():
             if item.filename=='BT4decomp/BT4decomp.exe':
                 out.write(current,item.filename)
+            elif item.filename=="BT4decomp/BT4_VERSION.txt":
+                out.write("port/release/BT4_VERSION.txt",item.filename)
             else:
                 from copy import copy
                 dest=copy(item)

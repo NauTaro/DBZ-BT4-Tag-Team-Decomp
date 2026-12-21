@@ -1,3 +1,23 @@
+# BT4decomp 0.1.40.0 R5 3.0
+
+- Improved Z Warriors previews, imported colors, armor shading and online form grouping.
+- Prevented custom transformations from leaking into Story Mode.
+- Fixed a Tag Team crash when an effect disappears.
+- Protected settings during interrupted saves.
+- Improved Windows updates with Modern Renders enabled and added incremental downloads for compatible clients.
+
+<!-- bt4-update:en
+R5 3.0 improves Z Warriors, Tag Team stability, settings and updates.
+-->
+
+<!-- bt4-update:es
+R5 3.0 mejora Z Warriors, la estabilidad de Tag Team, los ajustes y las actualizaciones.
+-->
+
+<!-- bt4-update:pt
+R5 3.0 melhora os Z Warriors, a estabilidade do Tag Team, as configurações e as atualizações.
+-->
+
 # BT4decomp 0.1.40.0 R5 2.1
 
 **R5 2.1 is required for online play.** Update from Settings → Updates and restart the game.

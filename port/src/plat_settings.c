@@ -10,6 +10,15 @@
  * deadzone_p1_ls / deadzone_p1_rs = a stick's deadzone, vibration_p1 and vibration_p1_strength).
  */
 #include <pthread.h>
+#include <errno.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <io.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#else
+#include <unistd.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +30,7 @@ static struct { char name[24]; int value; } sSet[MAX_SETTINGS];
 #define MAX_TEXTS 16
 static struct { char name[24]; char value[64]; } sText[MAX_TEXTS];
 static int sTextCount;
-static int sDirty;
+static int sDirty, sReadFailed;
 static int sCount;
 static pthread_once_t sOnce = PTHREAD_ONCE_INIT;
 static pthread_mutex_t sLock = PTHREAD_MUTEX_INITIALIZER;
@@ -36,6 +45,7 @@ static void load(void) {
     int value;
     FILE *fp = path() != NULL ? fopen(path(), "r") : NULL;
 
+    if (!fp && path() && errno != ENOENT) sReadFailed = 1;
     while (fp != NULL && fgets(line, sizeof(line), fp) != NULL) {
         int start = 0;
         sscanf(line, " %23[a-z0-9_]=\"%n", name, &start);
@@ -63,6 +73,7 @@ static void load(void) {
         }
     }
     if (fp != NULL) {
+        if (ferror(fp)) sReadFailed = 1;
         fclose(fp);
     }
 }
@@ -146,21 +157,48 @@ void Port_SettingTextSave(const char *name, const char *value) {
     pthread_mutex_unlock(&sLock);
 }
 
+/* Never truncate the only good settings file. Keep pending changes on error. */
 void Port_SettingsWrite(void) {
-    FILE *fp;
-    int i;
-
+    char temp[4096];
+    pthread_once(&sOnce, load);
     pthread_mutex_lock(&sLock);
-    fp = sDirty && path() != NULL ? fopen(path(), "w") : NULL;
-    if (fp != NULL) {
-        for (i = 0; i < sCount; i++) {
-            fprintf(fp, "%s=%d\n", sSet[i].name, sSet[i].value);
+    const char *dst = path();
+    if (sDirty && !sReadFailed && dst) {
+#ifdef _WIN32
+        unsigned long pid = GetCurrentProcessId();
+#else
+        unsigned long pid = (unsigned long)getpid();
+#endif
+        int n = snprintf(temp, sizeof(temp), "%s.%lu.tmp", dst, pid);
+        FILE *fp = NULL;
+        if (n > 0 && n < (int)sizeof(temp)) {
+#ifdef _WIN32
+            int fd = _open(temp, _O_WRONLY | _O_CREAT | _O_EXCL | _O_TEXT, _S_IREAD | _S_IWRITE);
+            if (fd >= 0 && !(fp = _fdopen(fd, "w"))) { _close(fd); remove(temp); }
+#else
+            fp = fopen(temp, "wx");
+#endif
         }
-        for (i = 0; i < sTextCount; i++) {
-            fprintf(fp, "%s=\"%s\"\n", sText[i].name, sText[i].value);
+        if (fp) {
+            for (int i = 0; i < sCount; ++i)
+                fprintf(fp, "%s=%d\n", sSet[i].name, sSet[i].value);
+            for (int i = 0; i < sTextCount; ++i)
+                fprintf(fp, "%s=\"%s\"\n", sText[i].name, sText[i].value);
+            int ok = !ferror(fp) && fflush(fp) == 0;
+#ifdef _WIN32
+            ok = ok && _commit(_fileno(fp)) == 0;
+#else
+            ok = ok && fsync(fileno(fp)) == 0;
+#endif
+            if (fclose(fp)) ok = 0;
+#ifdef _WIN32
+            ok = ok && MoveFileExA(temp, dst, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+#else
+            ok = ok && rename(temp, dst) == 0;
+#endif
+            if (ok) sDirty = 0;
+            else remove(temp);
         }
-        fclose(fp);
     }
-    sDirty = 0;
     pthread_mutex_unlock(&sLock);
 }

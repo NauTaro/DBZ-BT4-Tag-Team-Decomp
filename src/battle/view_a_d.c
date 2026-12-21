@@ -177,6 +177,14 @@ s32 ChrView_GetModelFile(s32 chara, s32 costume, s32 damaged) {
         return Port_SkinFile(chara, costume, 0, damaged != 0);
     }
     if (gPortVariant != 0) {
+        /* Authored previews use the native archive layout. Special UI Goku
+           costumes outside that archive bypass the mod file redirect. */
+        extern s32 Port_ModPreviewIsWarrior(void);
+        if (Port_ModPreviewIsWarrior() && (u32)chara < 250 && costume == 0) {
+            s32 file = 0x1612;
+            for (s32 i = 0; i < chara; ++i) file += 2 * Bt4_Costumes(i);
+            return file + (damaged ? Bt4_Costumes(chara) : 0);
+        }
         return Bt4_ModelFile(chara, costume, damaged != 0);
     }
 #endif

@@ -1432,7 +1432,7 @@ static long mods_stamp(void) {
 #define WARRIOR_VICTORY_PART (WARRIOR_META_PART + 2)
 #define WARRIOR_GRAB_PART (WARRIOR_META_PART + 3)
 #define WARRIOR_MODEL_PARTS ZW_SCENE_MODEL_PARTS
-#define WARRIOR_VERSION "#warrior 80 zw-bt4-140-3"
+#define WARRIOR_VERSION "#warrior 81 zw-bt4-140-4"
 static int warrior_model_parts(uint32_t n) {
     return n == WARRIOR_PARTS || n == WARRIOR_META_PART + 1 || n == WARRIOR_GRAB_PART ||
            n == WARRIOR_GRAB_PART + 1 || n == WARRIOR_MODEL_PARTS;
@@ -2463,6 +2463,29 @@ static uint8_t *warrior_make_pak(const uint8_t *const *part, const uint32_t *siz
         }
     }
     return out;
+}
+
+/* Stats use the native parameter table, not the donor's first outfit.
+   Some valid fighters have special or extended first models. */
+static int warrior_stats_open(WarriorPak *dst, int fighter) {
+    char path[700];
+    long len;
+    uint32_t size = 0, total = 0, sizes[18] = {0};
+    const uint8_t *parts[18] = {0}, *table;
+    uint8_t *pack;
+    if ((unsigned)fighter >= CHARA_COUNT) return 0;
+    stock_path(path, sizeof(path), 0x1036 + fighter);
+    pack = read_all(path, &len);
+    if (!pack) return 0;
+    table = len > 0 && (uint64_t)len <= UINT32_MAX ? warrior_sub(pack, (uint32_t)len, 1, &size) : NULL;
+    if (!table || size < 0x2F50) { free(pack); return 0; }
+    parts[17] = table + 0x2D50;
+    sizes[17] = 0x200;
+    dst->d = warrior_make_pak(parts, sizes, 18, &total);
+    free(pack);
+    dst->len = total;
+    dst->n = 18;
+    return dst->d != NULL;
 }
 
 static int warrior_stock_tables(WarriorPak *model, int fighter) {
@@ -6368,7 +6391,7 @@ static void warrior_build(const char *dir, const char *name) {
         }
     }
     if (ws.style >= 0) {
-        k &= warrior_open(&dn.style, MODEL_FILE + ws.style * 10) && warrior_model_parts(dn.style.n);
+        k &= warrior_stats_open(&dn.style, ws.style);
     }
     if (ws.auraFrom >= 0) {
         k &= warrior_open(&dn.aura, MODEL_FILE + ws.auraFrom * 10) && warrior_model_parts(dn.aura.n);
@@ -8218,7 +8241,9 @@ int Port_WarriorPreview(uint32_t inAddr) {
     free(sPrevBase);
     sPrevBase = NULL;
     if (warrior_write("_zw_preview", &bare)) warrior_build(path, "_zw_preview");
-    if (!load_mod(&preview, path, "_zw_preview")) {
+    /* A partial build must never impersonate the template. Keep the editor
+       on the authored base when the composed first model was not produced. */
+    if (!load_mod(&preview, path, "_zw_preview") || !preview.file[0][0]) {
         if (index >= 0 && sPreview == &sMod[index]) {
             sPreview = NULL;
             rebuild();
@@ -10052,6 +10077,11 @@ void Port_TransApplyFile(int modelFile, uint32_t paramAddr) {
 
     ensure();
     if (p == NULL) {
+        return;
+    }
+    if (modelFile < 0) {
+        FormSkin *old = form_skin_get(paramAddr);
+        if (old) old->param = 0;
         return;
     }
     form_skin_keep(paramAddr, none, NULL);

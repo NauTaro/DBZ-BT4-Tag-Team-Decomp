@@ -163,9 +163,10 @@ static void PortZw_SelLoad(void) {
     s32 listed[PORT_ZW_MAX];
 
     PortZw_SelFree();
-    s32 count = PortZw_ListWarriors(listed, PORT_ZW_MAX);
+
     const s32 owners = Port_NetZwOwnerRoster();
     for (s32 side = 0; side < 2; side++) {
+        s32 count = PortZw_ListOwned(listed, PORT_ZW_MAX, owners ? side : -1);
         sZwRoster[side].count = 0;
         for (s32 i = 0; i < count; i++) {
             const s32 skin = listed[i];

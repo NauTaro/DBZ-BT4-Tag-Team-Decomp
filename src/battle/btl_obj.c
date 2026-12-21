@@ -494,7 +494,11 @@ void BtlObj_Setup(BtlObj *obj, s32 type, BtlResSlot *res, s32 id, s32 active) {
       s32 file = res->file[0].id;
       obj->chara = file >= 0x100000 && file < 0x110000 ? Port_CharaOfFile(file) : Bt4_CharaFromModelFile(file); }
 #ifdef PORT
-    if (res->file[0].id >= 0x100000) {
+    /* Stock fighters can reuse the exact parameter address of a custom fighter. */
+    if (res->file[0].id < 0x100000 && obj->chara >= 0) {
+        extern void Port_TransApplyFile(s32 modelFile, void *param);
+        Port_TransApplyFile(-1, *(void **)((u8 *)obj + 0x91C));
+    } else if (res->file[0].id >= 0x100000) {
         extern void Port_TransApplyFile(s32 modelFile, void *param);
         extern void Port_SkillRewrite(s32 modelFile, u16 **script, u16 *buffer, s32 words);
         static u16 skillText[BTL_OBJ_MAX][12000];

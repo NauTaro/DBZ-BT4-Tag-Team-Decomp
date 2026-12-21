@@ -266,14 +266,18 @@ static int warrior_obj_attach(const uint8_t *model, uint32_t size, WarriorObj *o
     uint8_t *copy;
 
     if (count == 0 || obj->count == 0) return 0;
+    if ((unsigned)shape[ZW_SHAPE_ANCHOR] >= sizeof(nodes)/sizeof(*nodes) ||
+        (unsigned)shape[ZW_SHAPE_MATERIAL] >= sizeof(materials)/sizeof(*materials)) return 0;
     anchor = shape[ZW_SHAPE_ANCHOR] == 0 ? 0 : wp_find(records, count, nodes[shape[ZW_SHAPE_ANCHOR]]);
     if (anchor < 0) return 0;
     for (i = 0; i < count && !material.found; ++i) {
-        int slot = wp_chain_slot_of(records, i);
+        int slot = records[i].node < 0x47 ? wp_slot_of(records[i].node) : wp_chain_slot_of(records, i);
         if (slot == materials[shape[ZW_SHAPE_MATERIAL]]) wp_batches((uint8_t *)model, &records[i], warrior_obj_sample, &material);
     }
     for (i = 0; i < count && !material.found; ++i) {
-        if (records[i].node == 47 || records[i].node == 48) wp_batches((uint8_t *)model, &records[i], warrior_obj_sample, &material);
+        int want = materials[shape[ZW_SHAPE_MATERIAL]];
+        int fallback = want == WP_HAIR || want == WP_FACE ? WP_HEAD : want == WP_FEET ? WP_SHINS : WP_CHEST;
+        if (wp_slot_of(records[i].node) == fallback) wp_batches((uint8_t *)model, &records[i], warrior_obj_sample, &material);
     }
     for (i = 0; i < count && !material.found; ++i) wp_batches((uint8_t *)model, &records[i], warrior_obj_sample, &material);
     if (!material.found) return 0;

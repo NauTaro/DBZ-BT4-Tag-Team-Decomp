@@ -285,7 +285,7 @@ s32 BtlAct_QueueTransform(BtlActJChr *chr, s32 index) {
 #ifdef PORT
     extern s32 Port_FormSkin(void *param, s32 kind, s32 index);
     extern void *BtlParam_Block(void *chr);
-    s32 skin = Port_FormSkin(BtlParam_Block(chr), 0, index);
+    s32 skin = Battle_GetMode() == 1 ? -1 : Port_FormSkin(BtlParam_Block(chr), 0, index);
 #endif
 #ifdef BT4_TAG_TEAM_EXPANDED
     s32 customOutfit = 0;
@@ -434,7 +434,7 @@ s32 BtlAct_CanFuse(BtlActJChr *chr, s32 index, s32 needBlast, s32 needAllowed, s
         extern void *BtlParam_Block(void *);
         extern s32 BtlMember_FindFusionPartner(BtlActJChr *, s32, s32);
         extern s32 BtlMember_HasKi(BtlActJChr *, s32);
-        s32 skin = Port_WarriorFusionPartner(BtlParam_Block(chr), index);
+        s32 skin = Battle_GetMode() == 1 ? -2 : Port_WarriorFusionPartner(BtlParam_Block(chr), index);
         if (skin >= -1) {
             if (needBlast && !BtlMember_HasKi(chr, cost / 5)) return 0;
             member = BtlMember_FindFusionPartner(chr, BtlParam_GetUnkBA(chr, index, 0), skin);
@@ -544,7 +544,7 @@ s32 BtlAct_QueueFusion(BtlActJChr *chr, s32 index, s32 partner) {
     chr->form.unk28 = BtlMember_Get(chr, partner)->costume;
 #ifdef PORT
     {
-        s32 skin = Port_FormSkin(param, 1, index);
+        s32 skin = Battle_GetMode() == 1 ? -1 : Port_FormSkin(param, 1, index);
         if (skin >= 0) chr->form.costume = 8 + skin * 4;
         if (warrior) {
             chr->form.unk24 = BtlMember_Get(chr, partner)->chara;
