@@ -13,7 +13,8 @@
         "program": [
             "BT4decomp.exe",
             "BT4decomp"
-        ]
+        ],
+        "opens": "game"
     },
     "prepare": {
         "program": [
@@ -48,5 +49,24 @@
     "requires": [
         "start",
         "setup"
-    ]
+    ],
+    "system": {
+        "windows": {
+            "minimum": {
+                "os": "x64"
+            }
+        },
+        "linux": {
+            "glibc": "2.35",
+            "minimum": {
+                "os": "x86-64, glibc 2.35 or later"
+            }
+        },
+        "macos": {
+            "version": "15",
+            "minimum": {
+                "os": "Apple Silicon, macOS 15 or later"
+            }
+        }
+    }
 }
