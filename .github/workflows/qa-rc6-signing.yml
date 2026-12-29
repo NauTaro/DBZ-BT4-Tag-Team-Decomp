@@ -1,4 +1,4 @@
-name: RC6 QA signing key compatibility (no release)
+name: RC6 exact private archive signing (QA only)
 on:
   push:
     branches: [qa/1002-private-signature-check]
@@ -6,9 +6,26 @@ on:
 permissions:
   contents: read
 jobs:
-  key-compatibility:
+  sign:
     runs-on: ubuntu-22.04
-    timeout-minutes: 5
+    environment: rc6-qa-signing
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            id: 18181875654
+            digest: d6e8d3ac7104a3ed1276b5310f44b5b2a2f5675fdaef4b08fd140d499d20f3b0
+            count: 1934
+          - platform: linux-x64
+            id: 18180747182
+            digest: d61f590c08c42452cc7ca2dd908b6cd9844c76f0d87488ad799d3f873b0fea97
+            count: 1933
+          - platform: macos-arm64
+            id: 18180966647
+            digest: 17520af8aa6ed7ba4ad731f6ae8948dc90dc79ebe08b9d073df5ea70f928213f
+            count: 1977
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -18,11 +35,88 @@ jobs:
             port/tools/update_key.py
             port/src/update_key.h
           sparse-checkout-cone-mode: false
-      - name: Verify existing signing key without disclosing or changing it
+      - name: Download immutable private artifact and verify outer hash
         env:
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          GH_TOKEN: ${{ secrets.RC6_QA_ARTIFACT_READ }}
+          ARTIFACT_ID: ${{ matrix.id }}
+          OUTER_SHA: ${{ matrix.digest }}
         run: |
           set -eu
-          test -n "$UPDATE_SIGNING_KEY"
+          test -n "$GH_TOKEN"
+          curl --fail --silent --show-error --location --retry 2 -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/NauTaro/bt4-private-builds/actions/artifacts/$ARTIFACT_ID/zip" -o "$RUNNER_TEMP/rc6-outer.zip"
+          echo "$OUTER_SHA  $RUNNER_TEMP/rc6-outer.zip" | sha256sum -c -
+      - name: Verify inner exact archive and every file against CI manifest
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          EXPECTED_COUNT: ${{ matrix.count }}
+        run: |
+          set -eu
+          python3 - <<'PYCODE'
+          import os, pathlib, zipfile, shutil, hashlib
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          name='BT4decomp-'+os.environ['PLATFORM']+'.zip'
+          def require(ok):
+              if not ok: raise RuntimeError('QA archive inventory verification failed')
+          def digest(f):
+              h=hashlib.sha256()
+              for b in iter(lambda:f.read(1048576), b''): h.update(b)
+              return h.hexdigest()
+          with zipfile.ZipFile(root/'rc6-outer.zip') as outer:
+              files=[x for x in outer.infolist() if not x.is_dir()]
+              archives=[x for x in files if pathlib.PurePosixPath(x.filename).name==name]
+              manifests=[x for x in files if x.filename.endswith('.full.sha256')]
+              require(len(archives)==len(manifests)==1)
+              with outer.open(archives[0]) as f,(root/name).open('wb') as g: shutil.copyfileobj(f,g,1048576)
+              rows=[l.split('  ',1) for l in outer.read(manifests[0]).decode().splitlines()]
+              expected={p:h for h,p in rows}
+              require(len(expected)==len(rows)==int(os.environ['EXPECTED_COUNT']))
+          with zipfile.ZipFile(root/name) as inner:
+              files=[x for x in inner.infolist() if not x.is_dir()]
+              require(len(files)==len(expected)==len({x.filename.casefold() for x in files}))
+              require({x.filename for x in files}==set(expected))
+              for x in files:
+                  require(x.filename.startswith('BT4decomp/') and '..' not in x.filename.split('/') and chr(92) not in x.filename)
+                  with inner.open(x) as f: require(digest(f)==expected[x.filename])
+              require(inner.read('BT4decomp/BT4_VERSION.txt').splitlines()[0]==b'BT4Decomp 1.0.0.2 | B14 Rev2')
+          print('PASS: exact immutable RC6 archive and full member SHA-256 inventory')
+          PYCODE
+      - name: Sign only verified original bytes and return encrypted QA receipt
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -eu
+          archive="$RUNNER_TEMP/BT4decomp-$PLATFORM.zip"
           test "$(python3 port/tools/update_key.py public)" = aa69bb8c712822a9193c20042ba8e4a23bff0045cd31e22abc5d375b7efa6db2
-          echo "PASS: Original R5/RC5 Ed25519 key is available and compatible."
+          python3 port/tools/update_key.py sign "$archive"
+          python3 port/tools/update_key.py verify "$archive"
+          unset UPDATE_SIGNING_KEY
+          export ARCHIVE="$archive"
+          python3 - <<'PYCODE'
+          import os, pathlib, hashlib, json
+          p=pathlib.Path(os.environ['ARCHIVE'])
+          with p.open('rb') as f:
+              sha=hashlib.sha256()
+              for chunk in iter(lambda:f.read(1048576), b''): sha.update(chunk)
+              h=sha.hexdigest()
+          receipt={'platform':os.environ['PLATFORM'],'archive_sha256':h,'sig':pathlib.Path(str(p)+'.sig').read_text().strip()}
+          (p.parent/'receipt.json').write_text(json.dumps(receipt,separators=(',',':')))
+          PYCODE
+          cat > "$RUNNER_TEMP/receipt-public.pem" <<'PEM'
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAo8W97WDjb4j0ooxN88qa
+          7O3c5xtfrMlcj15djtgH7sSOsQ92GyVnQukgDVuOySVcDWnH6uOEWmeTgkG+kkes
+          E46gUq9HOIrO/Iq9uNKWFLcmHAjn7o2707ISPRWLoZwt7dqVGWvoxPQ9yq4L8hli
+          nPxrRJMeDrUdFaCLoYwrwoufiI72FYpN/jntzueFCpY/ucOsrUkKdOK4w51HQpkL
+          0eTXtz/mHytl5m1dv+xVjtMEhgJ91drYCLkOkMv3LAWlmalRov7gYRSFx7ri+elR
+          zRj+ogPsAeZtuLAE7KLHcWenrFA4rVr3k8VNZh3jXztUCxd9jJuXMX4JimqWmRr1
+          b6imFtPSYROPaszWxj1A7vrlySbLF3ymxKRin0FeLS9RRBD+gD6FWh1Hmmiz9UMD
+          CYSK2r6Xh8MIHcWVoWixlmv/7toTtKe0E2WVvhYSgGThiwbMrAbLjhPVOy0EgEh8
+          /T/k1Ltba5D32d9BSq99defc2LLmfzjR6JZtMJzKSkyfAgMBAAE=
+          -----END PUBLIC KEY-----
+          PEM
+          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/receipt-public.pem" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in "$RUNNER_TEMP/receipt.json" -out "$RUNNER_TEMP/receipt.enc"
+          printf 'RC6_QA_RECEIPT='
+          base64 -w0 "$RUNNER_TEMP/receipt.enc"
+          printf '\n'
+          rm -f "$RUNNER_TEMP/receipt.json" "$archive" "$archive.sig" "$RUNNER_TEMP/rc6-outer.zip"
