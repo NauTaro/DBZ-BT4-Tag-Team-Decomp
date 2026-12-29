@@ -1,0 +1,151 @@
+name: Localized release notes and final asset audit
+on:
+  push:
+    branches: [repair/changelog100]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  notes:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 060cf6cffbb83149f83dd17e952a18a159f27f49
+          persist-credentials: false
+      - name: Verify release identity and file inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/502274441" --jq '{tag_name,draft,assets:[.assets[]|{name,state,size,download_count}]}'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.id')" = 502274441
+      - name: Update only the published changelog and verify it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat >notes.md <<'NOTES'
+          ## Novedades desde R5 2.1
+          
+          Goku (Daima) llega con cinco formas, los duelos locales estrenan dos opciones de CPU y el balance de combate cambia tanto la forma de encadenar ataques como el momento de esquivarlos.
+          
+          ### Personajes y combate
+          
+          - **Goku (Daima).** En el selector de Goku (Fin) podés elegir la forma base o empezar directamente como Super Saiyajin 1, 2, 3 o 4.
+          - **Combos y agarres.** Varios luchadores reciben nuevos remates, ataques de entrada y agarres. Gohan adulto, por ejemplo, puede encadenar su patada de entrada sin el retroceso que interrumpía la presión.
+          - **Esquive.** Si pulsás y soltás defensa durante la cinemática de una técnica, el juego recuerda esa pulsación al volver a la acción. También se ajustó el momento en que podés esquivar después de recibir un golpe fuerte.
+          - **Balance por personaje.** Cambian el daño y el costo de algunas técnicas, la cantidad de ráfagas de ki consecutivas, la velocidad de vuelo y los tiempos de relevo. Los ajustes varían según el luchador.
+          
+          ### Duelo local
+          
+          - **CPU adaptativa.** El rival ajusta sus decisiones durante el combate. Podés guardar lo aprendido para ese enfrentamiento, practicar sin guardar o borrar el aprendizaje de esa pareja de luchadores.
+          - **Guerrero Definitivo.** Una nueva opción de dificultad para desafiar a la CPU en duelos individuales.
+          
+          ### Z Warriors y Online
+          
+          - **Personajes personalizados.** Duelo, equipos y torneos agrupan las transformaciones bajo su personaje base. Los Z Warriors que ya tenías en R5 2.1 se cargan desde su carpeta habitual, separados de las formas Daima.
+          - **Selección online.** Se corrigió la selección de formas de Z Warriors y se mejoró la sincronización de los controles en Tag Team.
+          - **Conexión.** Se corrigió el cierre al abrir Online en Windows. Los mensajes de inicio de sesión ahora explican mejor por qué falló la conexión.
+          
+          ### Música y presentación
+          
+          - Los menús se adaptan a pantallas panorámicas.
+          - El selector de música suma seis pistas. Entre ellas están *Awakening*, *Hidden Power*, *Jaka Jaan* y *Total War*.
+          
+          <details>
+          <summary><strong>English · Changes since R5 2.1</strong></summary>
+          
+          ### Fighters and combat
+          
+          - **Goku (Daima).** Select Goku (End) to start in base form or as Super Saiyan 1, 2, 3 or 4.
+          - **Combos and throws.** Several fighters have new finishers, step-in attacks and throws. Adult Gohan can follow up his opening kick without stepping back.
+          - **Dodging.** If you press and release guard during a special move’s cinematic, the game remembers the input when the action resumes. Dodge timing after heavy hits has also changed.
+          - **Fighter balance.** Damage, skill costs, consecutive ki blasts, flight speed and tag cooldowns have been adjusted individually.
+          
+          ### Local duels
+          
+          - **Adaptive CPU** changes its decisions during the fight. Save what it learns for that matchup, practice without saving or reset that pairing’s history.
+          - **Ultimate Warrior** adds a tougher CPU option for one-on-one duels.
+          
+          ### Z Warriors and Online
+          
+          - Duels, team battles and tournaments group transformations under their base fighter. Existing Z Warriors load from their usual folder, separately from the Daima forms.
+          - Fixed online form selection for custom fighters and improved input synchronization in Tag Team.
+          - Fixed the Windows crash when opening Online and clarified sign-in errors.
+          
+          ### Music and presentation
+          
+          Menus now support widescreen layouts. Six tracks join the music selector, including *Awakening*, *Hidden Power*, *Jaka Jaan* and *Total War*.
+          
+          </details>
+          
+          <details>
+          <summary><strong>Português · Novidades desde a R5 2.1</strong></summary>
+          
+          ### Personagens e combate
+          
+          - **Goku (Daima).** Selecione Goku (Fim) para começar na forma base ou como Super Saiyajin 1, 2, 3 ou 4.
+          - **Combos e agarrões.** Vários lutadores ganharam novos golpes finais, ataques de aproximação e agarrões. Gohan adulto pode continuar o combo após o chute de entrada sem recuar.
+          - **Esquiva.** Se você apertar e soltar a defesa durante a animação de uma técnica especial, o jogo registra o comando para quando a ação voltar. O tempo de esquiva após golpes fortes também mudou.
+          - **Equilíbrio.** O dano, o custo das técnicas, a quantidade de disparos de ki seguidos, a velocidade de voo e o tempo de troca variam conforme os ajustes de cada lutador.
+          
+          ### Duelo local
+          
+          - **CPU adaptativa.** O adversário ajusta suas decisões durante a luta. Você pode salvar o aprendizado do confronto, praticar sem salvar ou apagar o histórico daquela dupla.
+          - **Guerreiro Supremo.** Uma nova opção de dificuldade para enfrentar a CPU em duelos individuais.
+          
+          ### Z Warriors e Online
+          
+          - Duelos, equipes e torneios agrupam as transformações por personagem base. Os Z Warriors da R5 2.1 são carregados da pasta habitual, separados das formas Daima.
+          - Corrigimos a seleção de formas dos Z Warriors no modo online e melhoramos a sincronização dos comandos no Tag Team.
+          - Corrigimos o fechamento do jogo ao abrir o modo online no Windows e deixamos as mensagens de erro de login mais claras.
+          
+          ### Música e apresentação
+          
+          Os menus se adaptam a telas panorâmicas. O seletor de músicas ganhou seis faixas, incluindo *Awakening*, *Hidden Power*, *Jaka Jaan* e *Total War*.
+          
+          </details>
+          
+          ---
+          
+          ### Descargas · Downloads
+          
+          [**Windows x64**](https://github.com/NauTaro/DBZ-BT4-Tag-Team-Decomp/releases/download/v1.0.0.1/BT4decomp-windows-x64.zip) · [**Linux x64**](https://github.com/NauTaro/DBZ-BT4-Tag-Team-Decomp/releases/download/v1.0.0.1/BT4decomp-linux-x64.zip) · [**macOS Apple Silicon**](https://github.com/NauTaro/DBZ-BT4-Tag-Team-Decomp/releases/download/v1.0.0.1/BT4decomp-macos-arm64.zip)
+          
+          **Base** · [R5 2.1](https://github.com/NauTaro/DBZ-BT4-Tag-Team-Decomp/releases/tag/v0.1.40.0-R5.4) / 1.0.0
+          
+          **Online** · Se requiere la versión 1.0.0.1. Si tenés las actualizaciones automáticas activadas, esperá en el menú principal y aceptá el reinicio al finalizar la descarga.
+          
+          <!-- bt4-update:es
+          Desde R5 2.1 llegan Goku (Daima) en cinco formas, dos opciones de CPU para duelos, seis pistas y cambios en combos, esquives y Z Warriors. Se requiere la 1.0.0.1 para jugar online.
+          -->
+          
+          <!-- bt4-update:en
+          R5 2.1 players get five Goku (Daima) forms, two CPU options for duels, six tracks and changes to combos, dodging and Z Warriors. Online play requires 1.0.0.1.
+          -->
+          
+          <!-- bt4-update:pt
+          Desde a R5 2.1, o jogo ganhou cinco formas de Goku (Daima), duas opções de CPU para duelos, seis faixas e ajustes nos combos, nas esquivas e nos Z Warriors. O modo online exige a versão 1.0.0.1.
+          -->
+          NOTES
+          gh api "repos/$GITHUB_REPOSITORY/releases/502274441" > before.json
+          python3 - <<'PY'
+          import json,pathlib
+          data=json.load(open('before.json'))
+          assert not data['draft'] and data['tag_name']=='v1.0.0.1'
+          expected={'BT4decomp-'+p+'.zip'+s for p in ('windows-x64','linux-x64','macos-arm64') for s in ('','.sig')}
+          assert {a['name'] for a in data['assets'] if a['state']=='uploaded'}==expected
+          text=pathlib.Path('notes.md').read_text().strip()
+          for a in data['assets']:
+              if a['name'].endswith('.zip'):assert a['browser_download_url'] in text
+          pathlib.Path('payload.json').write_text(json.dumps({'body':text}))
+          PY
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/502274441" --input payload.json --silent
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" >after.json
+          python3 - <<'PY'
+          import json
+          a,b=[json.load(open(f+'.json')) for f in ['before','after']]
+          assert b['id']==502274441 and b['body'].replace('\r\n','\n')==json.load(open('payload.json'))['body']
+          assert {x['id']:x['digest'] for x in a['assets']}=={x['id']:x['digest'] for x in b['assets']}
+          print('Notes published. Six unchanged files.',b['html_url'])
+          PY
