@@ -1,0 +1,100 @@
+name: Discord Release Announcements · v1.0.0.1
+on:
+  push:
+    branches: [announce/official-1001]
+    paths: ['.github/workflows/announce-1001.yml']
+permissions:
+  contents: read
+jobs:
+  announce:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/releases/tags/v1.0.0.1" > release.json
+      - name: Send Discord announcement
+        env:
+          WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.request
+          import urllib.error
+
+          webhook = os.environ.get("WEBHOOK_URL", "").strip()
+
+          if not webhook:
+              raise SystemExit("ERROR: DISCORD_WEBHOOK_URL is missing")
+
+          if webhook.endswith("/github"):
+              webhook = webhook[:-7]
+
+          from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+          parts=urlsplit(webhook)
+          if parts.scheme!='https' or parts.hostname not in ('discord.com','discordapp.com','canary.discord.com','ptb.discord.com') or '/webhooks/' not in parts.path:
+              raise SystemExit('Unexpected webhook destination')
+          params=dict(parse_qsl(parts.query))
+          params['wait']='true'
+          webhook=urlunsplit(parts._replace(query=urlencode(params)))
+          with open('release.json') as f:
+              release=json.load(f)
+          tag=release['tag_name']
+          url=release['html_url']
+          name=release['name']
+          assert tag=='v1.0.0.1' and release['id']==502274441 and not release['draft'] and not release['prerelease']
+          assert url=='https://github.com/NauTaro/DBZ-BT4-Tag-Team-Decomp/releases/tag/v1.0.0.1'
+          assert len([a for a in release['assets'] if a['state']=='uploaded'])==6
+          description=release['body'].split('<!-- bt4-update:',1)[0].strip()
+          assert "What's new since R5 2.1" in description and '<!--' not in description and len(description)<=3500
+          description=description.replace('---\n','').replace('　',' ')
+          payload = {
+              "username": "DBZ BT4 | DECOMP",
+              "allowed_mentions": {"parse": []},
+              "embeds": [
+                  {
+                      "title": "DBZ BT4 | " + name,
+                      "url": url,
+                      "description": description[:3500],
+                      "color": 3447003,
+                      "fields": [
+                          {
+                              "name": "Version",
+                              "value": tag[:1024],
+                              "inline": True
+                          },
+                          {
+                              "name": "Download / Details",
+                              "value": "[View on GitHub](" + url + ")"
+                          }
+                      ],
+                      "footer": {
+                          "text": "DBZ BT4 DECOMP | Official Updates"
+                      }
+                  }
+              ]
+          }
+
+          data = json.dumps(payload).encode("utf-8")
+
+          request = urllib.request.Request(
+              webhook,
+              data=data,
+              headers={
+                  "Content-Type": "application/json",
+                  "User-Agent": "DBZ-BT4-Decomp/1.0"
+              },
+              method="POST"
+          )
+
+          try:
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  sent=json.load(response)
+                  assert sent.get('id') and sent.get('channel_id') and sent['embeds'][0]['url']==url
+                  print("Discord confirmed delivery of", tag, "HTTP", response.status)
+          except urllib.error.HTTPError as error:
+              raise SystemExit("Discord HTTP error "+str(error.code))
+          except Exception:
+              raise SystemExit("Delivery could not be verified. Do not retry automatically.")
