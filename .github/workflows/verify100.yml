@@ -1,0 +1,67 @@
+name: Verify emergency desktop packages
+on:
+  push:
+    branches: [repair/verify100]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 060cf6cffbb83149f83dd17e952a18a159f27f49
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52506437837
+          artifact-ids: 18139630377,18138872770
+          merge-multiple: true
+          path: release-assets
+      - name: Confirm exact native executables
+        run: |
+          unzip -p release-assets/BT4decomp-windows-x64.zip '*BT4decomp.exe' | sha256sum | grep 156021ce06e81c38f251a46eae00e5ae0a1c9cc2193c34dc64c0c8e0b1e19457
+          unzip -p release-assets/BT4decomp-linux-x64.zip 'BT4decomp/BT4decomp' | sha256sum | grep 12248cbe8cea230443403c19765bd4c370d266184f77b7d2bbdd51f88b01c9a0
+      - name: Verify and merge the 1.0.0 content for each native package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          asset=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft and .name=="BT4 1.0.0 media staging (internal, do not publish)") | .assets[] | select(.name=="BT4Decomp-1.0.0-Windows-x64.zip" and .size==713765299 and .state=="uploaded") | .id')
+          [[ "$asset" =~ ^[0-9]+$ ]]
+          gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > "$RUNNER_TEMP/media100.zip"
+          python3 port/tools/bundle100.py "$RUNNER_TEMP/media100.zip" release-assets/BT4decomp-{windows-x64,linux-x64}.zip
+          unzip -p release-assets/BT4decomp-windows-x64.zip '*BT4decomp.exe' > "$RUNNER_TEMP/client.exe"
+          objdump -p "$RUNNER_TEMP/client.exe" > "$RUNNER_TEMP/imports"
+          for symbol in CryptProtectData CryptUnprotectData VerQueryValueW; do grep -w "$symbol" "$RUNNER_TEMP/imports"; done
+          sha256sum release-assets/*.zip
+      - name: Sign and verify every automatic update package
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then
+            echo "UPDATE_SIGNING_KEY is required before publishing an automatic update." >&2
+            exit 1
+          fi
+          for platform in windows-x64 linux-x64; do
+            archive="release-assets/BT4decomp-${platform}.zip"
+            test -s "$archive"
+            inputs=("$archive")
+            if [[ -f "$archive.plan" ]]; then inputs+=("$archive.plan" "$archive.hotfix.zip"); fi
+            for input in "${inputs[@]}"; do
+              python3 port/tools/update_key.py sign "$input"
+              python3 port/tools/update_key.py verify "$input"
+            done
+          done
+      - name: Retain the signed packages for draft recovery
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-recovery-desktop
+          path: |
+            release-assets/BT4decomp-*.zip
+            release-assets/BT4decomp-*.zip.sig
+            release-assets/BT4decomp-*.zip.plan*
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
