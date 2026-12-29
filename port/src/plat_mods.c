@@ -361,6 +361,13 @@ static const char *root(void) {
 
 /* The locale selects stock files. User-created warriors belong to the installation. */
 static const char *mods_root(void) {
+    const char *shared = Port_GameSharedData();
+    return shared ? shared : root();
+}
+static int stock_daima(const char *name) {
+    return !strncmp(name,"TestDaima",9) && name[9]>='0' && name[9]<='4' && !name[10];
+}
+static const char *stock_root(void) {
     return "gamedata/roster/daima";
 }
 
@@ -2019,7 +2026,7 @@ static Mod *mod_ref_mod(int who) {
     }
     if (!sModRefRead[r]) {
         sModRefRead[r] = 2;
-        snprintf(dir, sizeof(dir), "%s/mods/%s", mods_root(), sModRef[r]);
+        snprintf(dir, sizeof(dir), "%s/mods/%s", stock_daima(sModRef[r]) ? stock_root() : mods_root(), sModRef[r]);
         memset(&sModRefMod[r], 0, sizeof(sModRefMod[r]));
         sModRefMod[r].target = sModRefMod[r].tmpl = sModRefMod[r].voice = -1;
         if (is_dir(dir) && load_mod(&sModRefMod[r], dir, sModRef[r])) {
@@ -6130,7 +6137,7 @@ static int offline_apply(const char *dir,const char *name,const char *prefix,con
         OfflinePack p={0}, donor={0};
         int ok=0;
         snprintf(path,sizeof path,"%s/%s_%s.pak",dir,prefix,k<8?model[k]:kind);
-        snprintf(source,sizeof source,"%s/mods/Fuente%s/%s_%s.pak",mods_root(),name,prefix,kind);
+        snprintf(source,sizeof source,"%s/mods/Fuente%s/%s_%s.pak",stock_root(),name,prefix,kind);
         uint8_t *src=read_all(source,&n),*raw=NULL;
         if (!src || n<=0 || n>0x900000 || !offline_unpack(&donor,src,n)) goto done;
         if (k<8) {
@@ -8959,6 +8966,7 @@ void Port_ModRescan(void) {
             strcmp(e->d_name, "disc") == 0) {
             continue; /* (loose files by number straight in mods/ keep working: plat_file.c) */
         }
+        if (stock_daima(e->d_name)) continue;
         warrior_note(dir, e->d_name);
         warrior_build(dir, e->d_name);
         if (load_mod(&sMod[sModCount], dir, e->d_name)) {
@@ -8975,6 +8983,21 @@ void Port_ModRescan(void) {
     }
     if (d != NULL) {
         closedir(d);
+    }
+    /* These five prebuilt entries are not user recipes or workshop items. */
+    if (!getenv("BT4_SAFE_MODE")) for (int n=0;n<5 && sModCount<MAX_MODS;n++) {
+        char dir[400], name[32];
+        snprintf(name,sizeof name,"TestDaima%d",n);
+        snprintf(dir,sizeof dir,"%s/mods/%s",stock_root(),name);
+        Mod *entry=&sMod[sModCount];
+        if (is_dir(dir) && load_mod(entry,dir,name)) {
+            entry->warrior=1;
+            read_settings(entry);
+            entry->problem=check_files(entry);
+            entry->on=1;
+            entry->rank=MAX_MODS+n;
+            sModCount++;
+        }
     }
     qsort(sMod, (size_t)sModCount, sizeof(Mod), by_name);
     warrior_sort();

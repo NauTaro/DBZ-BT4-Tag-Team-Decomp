@@ -3,7 +3,7 @@ name: BT4 release
 on:
   push:
     tags: ["v*"]
-    branches: ["release/1.0.0"]
+    branches: ["repair/rescue100"]
   workflow_dispatch:
     inputs:
       signpath_test:
@@ -32,10 +32,10 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Check the release identity
-        if: (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/release/1.0.0')
+        if: (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/repair/rescue100')
         id: version
         env:
-          RELEASE_TAG: ${{ github.ref == 'refs/heads/release/1.0.0' && 'v1.0.0' || github.ref_name }}
+          RELEASE_TAG: ${{ github.ref == 'refs/heads/repair/rescue100' && 'v1.0.0.1' || github.ref_name }}
           WINDOWS_SIGNING_MODE: ${{ vars.BT4_WINDOWS_SIGNING }}
         run: |
           python3 - <<'PY'
@@ -67,7 +67,7 @@ jobs:
           assert tag == canonical or (revision == 2 and revision_patch == 0 and tag == bridge), 'Tag and BT4 revision disagree'
           title = release_title
           marker = pathlib.Path('port/release/BT4_VERSION.txt').read_text(encoding='utf-8').splitlines()[0]
-          assert (marker == 'BT4Decomp 1.0.0 | B14 Rev2' if canonical == '1.0.0' else marker.endswith(title)), 'Package marker and BT4 version disagree'
+          assert (marker == 'BT4Decomp 1.0.0 | B14 Rev2' if canonical == '1.0.0.1' else marker.endswith(title)), 'Package marker and BT4 version disagree'
           series = re.search(r'^#define BT4_RELEASE_SERIES "([^"]+)"$', source, re.M)
           if series:
               assert re.fullmatch(r'\d+(?:\.\d+)+ R\d+', series[1]), 'Invalid release title series'
@@ -93,8 +93,8 @@ jobs:
 
       - name: Build the Windows package
         env:
-          BT3_BUILD_KEY: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/release/1.0.0') && secrets.BT3_BUILD_KEY || '' }}
-          BT3_VERSION: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/release/1.0.0') && (github.ref == 'refs/heads/release/1.0.0' && 'v1.0.0' || github.ref_name) || '' }}
+          BT3_BUILD_KEY: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/repair/rescue100') && secrets.BT3_BUILD_KEY || '' }}
+          BT3_VERSION: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/repair/rescue100') && (github.ref == 'refs/heads/repair/rescue100' && 'v1.0.0.1' || github.ref_name) || '' }}
         run: |
           mkdir -p port/build
           docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e BT3_BUILD_KEY -e BT3_VERSION -v "$PWD":/src -w /src \
@@ -107,10 +107,10 @@ jobs:
           if-no-files-found: error
 
   native:
-    if: (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/release/1.0.0')
+    if: (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/repair/rescue100')
     uses: ./.github/workflows/native-platforms.yml
     with:
-      version: ${{ github.ref == 'refs/heads/release/1.0.0' && 'v1.0.0' || github.ref_name }}
+      version: ${{ github.ref == 'refs/heads/repair/rescue100' && 'v1.0.0.1' || github.ref_name }}
       platform: all
     secrets: inherit
 
@@ -212,7 +212,7 @@ jobs:
           "Test certificate only; no release was modified. SignPath request: $env:REQUEST_URL" >> $env:GITHUB_STEP_SUMMARY
 
   windows-authenticode:
-    if: (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/release/1.0.0') && vars.BT4_WINDOWS_SIGNING == 'signpath'
+    if: (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/repair/rescue100') && vars.BT4_WINDOWS_SIGNING == 'signpath'
     needs: build
     runs-on: windows-2022
     timeout-minutes: 60
@@ -281,7 +281,7 @@ jobs:
 
   prepare-release:
     if: >-
-      ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/release/1.0.0') &&
+      ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/repair/rescue100') &&
       needs.build.result == 'success' && needs.native.result == 'success' &&
       (vars.BT4_WINDOWS_SIGNING != 'signpath' || needs.windows-authenticode.result == 'success') }}
     needs: [build, native, windows-authenticode]
@@ -345,7 +345,7 @@ jobs:
           gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > "$RUNNER_TEMP/r5-media.zip"
           python3 port/tools/bundle_r5_media.py "$RUNNER_TEMP/r5-media.zip" release-assets/BT4decomp-{windows-x64,linux-x64,macos-arm64}.zip
       - name: Verify and merge the 1.0.0 content for each native package
-        if: needs.build.outputs.canonical == '1.0.0'
+        if: needs.build.outputs.canonical == '1.0.0.1'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -354,6 +354,9 @@ jobs:
           [[ "$asset" =~ ^[0-9]+$ ]]
           gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > "$RUNNER_TEMP/media100.zip"
           python3 port/tools/bundle100.py "$RUNNER_TEMP/media100.zip" release-assets/BT4decomp-{windows-x64,linux-x64,macos-arm64}.zip
+          unzip -p release-assets/BT4decomp-windows-x64.zip '*BT4decomp.exe' > "$RUNNER_TEMP/client.exe"
+          objdump -p "$RUNNER_TEMP/client.exe" > "$RUNNER_TEMP/imports"
+          for symbol in CryptProtectData CryptUnprotectData VerQueryValueW; do grep -w "$symbol" "$RUNNER_TEMP/imports"; done
           sha256sum release-assets/*.zip
       - name: Build small packages against the latest complete release
         if: contains(needs.build.outputs.title, '(Hotfix)')
@@ -393,7 +396,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TITLE: ${{ needs.build.outputs.title }}
-          RELEASE_REF: ${{ github.ref == 'refs/heads/release/1.0.0' && 'v1.0.0' || github.ref_name }}
+          RELEASE_REF: ${{ github.ref == 'refs/heads/repair/rescue100' && 'v1.0.0.1' || github.ref_name }}
           STAGING_ID: ${{ vars.BT4_RELEASE_STAGING_ID }}
         run: |
           python3 - <<'PY'
@@ -414,7 +417,7 @@ jobs:
           requirement = f"**Required base for this update:** [BT4decomp 0.1.40.0 R4 1.0]({base}/tag/v0.1.40.0)."
           if tag.startswith("v0.1.40.0-R5."):
               requirement = f"**Required base for this update:** [BT4decomp 0.1.40.0 R4 6.0]({base}/tag/v0.1.40.0-R4.7)."
-          if tag == "v1.0.0":
+          if tag == "v1.0.0.1":
               requirement = f"**B14 Rev2** · [R5 2.1]({base}/tag/v0.1.40.0-R5.4) · Back up your saves before updating. / Respaldá tus partidas antes de actualizar. / Faça backup dos saves antes de atualizar."
           if tag == "v0.1.40.0-R4.4":
               requirement = f"**Required base for this update:** [BT4decomp 0.1.40.0 R4 2.0]({base}/tag/v0.1.40.0-R4.2)."
@@ -422,8 +425,8 @@ jobs:
           pathlib.Path('release-assets/notes.md').write_text(
               f"## Download\n\n{downloads}\n\n{requirement}\n\n{body.strip()}\n\n{resources}\n", encoding='utf-8')
           PY
-          if [[ "$GITHUB_REF" == refs/heads/release/1.0.0 ]]; then
-            test "$RELEASE_REF" = v1.0.0
+          if [[ "$GITHUB_REF" == refs/heads/repair/rescue100 ]]; then
+            test "$RELEASE_REF" = v1.0.0.1
             if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_REF" --silent 2>/dev/null; then
               gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$RELEASE_REF" -f sha="$GITHUB_SHA"
             fi

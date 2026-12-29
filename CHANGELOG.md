@@ -1,3 +1,19 @@
+# BT4decomp 1.0.0.1
+
+<!-- bt4-update:es
+Corrección de 1.0.0. Recupera los Z Warriors de gamedata/mods y corrige el cierre al abrir Online en Windows. No muevas tus carpetas ni ejecutes el BAT.
+-->
+<!-- bt4-update:en
+1.0.0 repair. Restores Z Warriors from gamedata/mods and fixes the Windows crash when opening Online. No folder moves or BAT needed.
+-->
+<!-- bt4-update:pt
+Correção da 1.0.0. Recupera os Z Warriors de gamedata/mods e corrige o fechamento ao abrir o Online no Windows. Não mova pastas nem execute o BAT.
+-->
+
+- ES • Vuelve a leer tus Z Warriors de la carpeta compartida. Corrige el cierre al abrir Online en Windows.
+- EN • Restores shared Z Warriors and fixes the Windows crash when opening Online.
+- PT • Restaura os Z Warriors compartilhados e corrige o fechamento ao abrir o Online no Windows.
+
 # BT4Decomp 1.0.0
 
 - Added five Daima forms for Goku (End), new music and widescreen menus.
