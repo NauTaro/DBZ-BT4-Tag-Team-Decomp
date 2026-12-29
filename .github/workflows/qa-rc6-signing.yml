@@ -1,0 +1,28 @@
+name: RC6 QA signing key compatibility (no release)
+on:
+  push:
+    branches: [qa/1002-private-signature-check]
+    paths: [.github/workflows/qa-rc6-signing.yml]
+permissions:
+  contents: read
+jobs:
+  key-compatibility:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 060cf6cffbb83149f83dd17e952a18a159f27f49
+          persist-credentials: false
+          sparse-checkout: |
+            port/tools/update_key.py
+            port/src/update_key.h
+          sparse-checkout-cone-mode: false
+      - name: Verify existing signing key without disclosing or changing it
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          set -eu
+          test -n "$UPDATE_SIGNING_KEY"
+          test "$(python3 port/tools/update_key.py public)" = aa69bb8c712822a9193c20042ba8e4a23bff0045cd31e22abc5d375b7efa6db2
+          echo "PASS: Original R5/RC5 Ed25519 key is available and compatible."
