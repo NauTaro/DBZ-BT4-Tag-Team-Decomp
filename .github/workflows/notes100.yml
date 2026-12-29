@@ -1,0 +1,106 @@
+name: Localized release notes and final asset audit
+on:
+  push:
+    branches: [repair/notes100]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  notes:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 060cf6cffbb83149f83dd17e952a18a159f27f49
+          persist-credentials: false
+      - name: Verify release identity and file inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/502274441" --jq '{tag_name,draft,assets:[.assets[]|{name,state,size,download_count}]}'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.id')" = 502274441
+      - name: Update only the published changelog and verify it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat >notes.md <<'NOTES'
+          [**Windows x64**](https://github.com/NauTaro/DBZ-BT4-Tag-Team-Decomp/releases/download/v1.0.0.1/BT4decomp-windows-x64.zip) · [**Linux x64**](https://github.com/NauTaro/DBZ-BT4-Tag-Team-Decomp/releases/download/v1.0.0.1/BT4decomp-linux-x64.zip) · [**macOS Apple Silicon**](https://github.com/NauTaro/DBZ-BT4-Tag-Team-Decomp/releases/download/v1.0.0.1/BT4decomp-macos-arm64.zip)
+          
+          **Base** · [R5 2.1](https://github.com/NauTaro/DBZ-BT4-Tag-Team-Decomp/releases/tag/v0.1.40.0-R5.4) / 1.0.0
+          
+          ## Español
+          
+          **La 1.0.0.1 es obligatoria para jugar online.** Esperá en el menú principal y aceptá el reinicio cuando termine la descarga.
+          
+          - **Z Warriors** · El selector recupera tus personajes desde la carpeta habitual de mods. Las formas Daima se cargan por separado.
+          - **Online** · Corregimos el cierre al entrar en Windows. Ya no necesitás ejecutar el archivo `.bat`.
+          
+          **Si venís de R5 2.1**, también recibís las cinco formas Daima de Goku (Fin), la CPU adaptativa y Guerrero Definitivo para duelos locales, los menús panorámicos y los ajustes al esquive y a Tag Team.
+          
+          ---
+          
+          ## English
+          
+          **Online play requires 1.0.0.1.** Stay at the main menu and accept the restart when the download finishes.
+          
+          - **Z Warriors** · Your custom fighters appear in character selection again. The game reads your usual mods folder and loads the Daima forms separately.
+          - **Online** · Fixed the crash when opening Online on Windows. You no longer need the `.bat` file.
+          
+          **Coming from R5 2.1?** This update also includes five Daima forms for Goku (End), Adaptive CPU and Ultimate Warrior for local duels, widescreen menus, and adjustments to dodging and Tag Team.
+          
+          ---
+          
+          ## Português
+          
+          **A versão 1.0.0.1 é obrigatória para jogar online.** Aguarde no menu principal e confirme a reinicialização quando o download terminar.
+          
+          - **Z Warriors** · Seus lutadores voltam a aparecer na seleção de personagens. O jogo usa a pasta de mods de sempre e carrega as formas Daima separadamente.
+          - **Online** · Corrigimos o fechamento do jogo ao abrir o modo online no Windows. Você não precisa mais executar o arquivo `.bat`.
+          
+          **Quem vem da R5 2.1** também recebe as cinco formas Daima de Goku (Fim), a CPU adaptativa e o Guerreiro Supremo para duelos locais, menus panorâmicos e ajustes na esquiva e no Tag Team.
+          
+          <!-- bt4-update:es
+          Actualización obligatoria para jugar online. Vuelven tus Z Warriors y se corrige el cierre al abrir Online en Windows. Aceptá el reinicio al terminar la descarga.
+          -->
+          
+          <!-- bt4-update:en
+          Required for online play. Restores your Z Warriors and fixes the crash when opening Online on Windows. Accept the restart when the download finishes.
+          -->
+          
+          <!-- bt4-update:pt
+          Atualização obrigatória para jogar online. Seus Z Warriors voltam à seleção e o jogo não fecha mais ao abrir o modo online no Windows. Confirme a reinicialização após o download.
+          -->
+          NOTES
+          gh api "repos/$GITHUB_REPOSITORY/releases/502274441" > before.json
+          python3 - <<'PY'
+          import json,pathlib
+          data=json.load(open('before.json'))
+          assert not data['draft'] and data['tag_name']=='v1.0.0.1'
+          expected={'BT4decomp-'+p+'.zip'+s for p in ('windows-x64','linux-x64','macos-arm64') for s in ('','.sig')}
+          assert {a['name'] for a in data['assets'] if a['state']=='uploaded'}==expected
+          text=pathlib.Path('notes.md').read_text().strip()
+          for a in data['assets']:
+              if a['name'].endswith('.zip'):assert a['browser_download_url'] in text
+          pathlib.Path('payload.json').write_text(json.dumps({'body':text}))
+          PY
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/502274441" --input payload.json --silent
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" >after.json
+          python3 - <<'PY'
+          import json
+          a,b=[json.load(open(f+'.json')) for f in ['before','after']]
+          assert b['id']==502274441 and b['body'].replace('\r\n','\n')==json.load(open('payload.json'))['body']
+          assert {x['id']:x['digest'] for x in a['assets']}=={x['id']:x['digest'] for x in b['assets']}
+          print('Notes published. Six unchanged files.',b['html_url'])
+          PY
+      - name: Verify Apple Silicon through public download
+        run: |
+          set -euo pipefail
+          zip=BT4decomp-macos-arm64.zip
+          for file in "$zip" "$zip.sig"; do
+            curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.0.0.1/$file" -o "$file"
+            digest=$(jq -er --arg a "$file" '.assets[] | select(.name==$a) | .digest' after.json)
+            echo "${digest#sha256:}  $file" | sha256sum -c -
+          done
+          python3 port/tools/update_key.py verify "$zip"
+          unzip -tq "$zip"
