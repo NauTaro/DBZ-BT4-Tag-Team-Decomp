@@ -1,0 +1,20 @@
+name: Pause affected Windows distribution
+on:
+  push:
+    branches: [repair/hold100]
+permissions:
+  contents: write
+jobs:
+  hold:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          api="repos/$GITHUB_REPOSITORY/releases/501792776"
+          gh api "$api" > before.json
+          jq -e '.tag_name=="v1.0.0" and any(.assets[]; .name=="BT4decomp-windows-x64.zip" and .digest=="sha256:9d8d87098a7a12e4a5793f2026daeaa50d098d0ba21f5d39e4b53df4fe7d25ba")' before.json
+          gh api -X PATCH "$api" -F draft=true --jq '{id,draft,tag_name}'
+          gh api "$api" --jq '{id,draft,tag_name}'
+          gh api "$api" --jq '.draft' | grep -x true
