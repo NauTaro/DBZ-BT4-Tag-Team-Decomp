@@ -1,0 +1,94 @@
+name: Localized release notes and final asset audit
+on:
+  push:
+    branches: [repair/english100]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  notes:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 060cf6cffbb83149f83dd17e952a18a159f27f49
+          persist-credentials: false
+      - name: Verify release identity and file inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/502274441" --jq '{tag_name,draft,assets:[.assets[]|{name,state,size,download_count}]}'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.id')" = 502274441
+      - name: Update only the published changelog and verify it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat >notes.md <<'NOTES'
+          ## What's new since R5 2.1
+          
+          **Online play requires version 1.0.0.1.** If automatic updates are enabled, stay at the main menu until the download finishes, then accept the restart.
+          
+          ### Fighters and combat
+          
+          - **Goku (Daima)** joins the roster with five starting forms. Select Goku (End) and choose base form, Super Saiyan, Super Saiyan 2, 3 or 4.
+          - **Combos and throws.** Several fighters have new finishers, step-in attacks and throws. Adult Gohan can now follow up his opening kick without stepping back.
+          - **Dodging.** The game now registers a quick press of the guard button during a special move’s cinematic, even if you release it before the action resumes. Dodge timing after heavy hits has also changed.
+          - **Balance.** Individual fighters received adjustments to attack damage, skill costs, consecutive ki blasts, flight speed and the time between character switches.
+          
+          ### Local duels
+          
+          - **Adaptive CPU** adjusts its tactics as the fight unfolds. You can save what it learns for each matchup, practice without saving or reset its memory for a specific pair of fighters.
+          - **Ultimate Warrior** adds a tougher CPU opponent for one-on-one duels.
+          
+          ### Z Warriors and online play
+          
+          - Existing Z Warriors load from your usual mods folder again. The game keeps Daima forms separate from your custom fighters.
+          - Duels, team battles and tournaments now group transformations under their base fighter.
+          - Fixed form selection for custom fighters online and improved input synchronization in Tag Team.
+          - Fixed a Windows crash when opening Online and made sign-in errors easier to understand.
+          
+          ### Music and menus
+          
+          - Updated menu layouts for widescreen displays.
+          - Added six tracks to the music selector, including *Awakening*, *Hidden Power*, *Jaka Jaan* and *Total War*.
+          
+          ### Downloads
+          
+          [**Windows x64**](https://github.com/NauTaro/DBZ-BT4-Tag-Team-Decomp/releases/download/v1.0.0.1/BT4decomp-windows-x64.zip) · [**Linux x64**](https://github.com/NauTaro/DBZ-BT4-Tag-Team-Decomp/releases/download/v1.0.0.1/BT4decomp-linux-x64.zip) · [**macOS Apple Silicon**](https://github.com/NauTaro/DBZ-BT4-Tag-Team-Decomp/releases/download/v1.0.0.1/BT4decomp-macos-arm64.zip)
+          
+          Install over [R5 2.1](https://github.com/NauTaro/DBZ-BT4-Tag-Team-Decomp/releases/tag/v0.1.40.0-R5.4) or 1.0.0.
+          
+          <!-- bt4-update:en
+          Upgrading from R5 2.1 adds five Goku (Daima) forms, two CPU options, six tracks and combat adjustments. Your Z Warriors are back. Online requires 1.0.0.1.
+          -->
+          
+          <!-- bt4-update:es
+          Desde R5 2.1 sumamos cinco formas de Goku (Daima), dos opciones de CPU, seis temas y ajustes de combate. Vuelven tus Z Warriors. Online requiere la 1.0.0.1.
+          -->
+          
+          <!-- bt4-update:pt
+          Desde a R5 2.1, adicionamos cinco formas de Goku (Daima), duas opções de CPU, seis músicas e ajustes de combate. Seus Z Warriors estão de volta. O modo online exige a versão 1.0.0.1.
+          -->
+          NOTES
+          gh api "repos/$GITHUB_REPOSITORY/releases/502274441" > before.json
+          python3 - <<'PY'
+          import json,pathlib
+          data=json.load(open('before.json'))
+          assert not data['draft'] and data['tag_name']=='v1.0.0.1'
+          expected={'BT4decomp-'+p+'.zip'+s for p in ('windows-x64','linux-x64','macos-arm64') for s in ('','.sig')}
+          assert {a['name'] for a in data['assets'] if a['state']=='uploaded'}==expected
+          text=pathlib.Path('notes.md').read_text().strip()
+          for a in data['assets']:
+              if a['name'].endswith('.zip'):assert a['browser_download_url'] in text
+          pathlib.Path('payload.json').write_text(json.dumps({'body':text}))
+          PY
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/502274441" --input payload.json --silent
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" >after.json
+          python3 - <<'PY'
+          import json
+          a,b=[json.load(open(f+'.json')) for f in ['before','after']]
+          assert b['id']==502274441 and b['body'].replace('\r\n','\n')==json.load(open('payload.json'))['body']
+          assert {x['id']:x['digest'] for x in a['assets']}=={x['id']:x['digest'] for x in b['assets']}
+          print('Notes published. Six unchanged files.',b['html_url'])
+          PY
