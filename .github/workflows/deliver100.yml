@@ -1,0 +1,71 @@
+name: Deliver signed 1.0.0.1 recovery
+on:
+  push:
+    branches: [repair/deliver100]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 060cf6cffbb83149f83dd17e952a18a159f27f49
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 52508365689
+          github-token: ${{ github.token }}
+          name: verified-recovery-desktop
+          path: packages
+      - name: Check, stage and publish exact signed updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.0.0.1
+          SOURCE: 060cf6cffbb83149f83dd17e952a18a159f27f49
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52508365689 --jq '.head_sha + ":" + .conclusion')" = '367a04fe5edd40bf175db0d6d7be5ff780a4b122:success'
+          test "$(gh api repos/$GITHUB_REPOSITORY/releases/501792776 --jq '.draft')" = true
+          for os in windows-x64 linux-x64; do
+            python3 port/tools/update_key.py verify "packages/BT4decomp-$os.zip"
+          done
+          echo '142d22ca9e488383c4576b91a5cb0b5164ec4fe955df738457e7c404899a7330  packages/BT4decomp-windows-x64.zip' | sha256sum -c -
+          echo 'e23b9e8864d54c42e8980cab768bf9b9a86cbca313b0fc9b8c6ce2d7d3fe1f59  packages/BT4decomp-linux-x64.zip' | sha256sum -c -
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --silent 2>/dev/null; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$SOURCE"
+          fi
+          PYTHONPATH=port/tools python3 - <<'PY'
+          from release_draft import refresh
+          from pathlib import Path
+          import os
+          repo=os.environ['GITHUB_REPOSITORY']
+          base='https://github.com/'+repo+'/releases'
+          tag=os.environ['TAG']
+          files=[Path('packages/BT4decomp-'+s+'.zip'+e) for s in ['windows-x64','linux-x64'] for e in ['', '.sig']]
+          body=Path('CHANGELOG.md').read_text().split('\n# ',1)[0].split('\n',1)[1]
+          notes=f"""## Download
+          - [Windows x64]({base}/download/{tag}/BT4decomp-windows-x64.zip)
+          - [Linux x64]({base}/download/{tag}/BT4decomp-linux-x64.zip)
+
+          **B14 Rev2 · [R5 2.1]({base}/tag/v0.1.40.0-R5.4) / 1.0.0**
+
+          **ES** Abrí el juego, quedate en el menú y aceptá el reinicio cuando termine la descarga. No hace falta el BAT. Conservá tus partidas y tu carpeta gamedata.
+          
+          **EN** Stay in the main menu and accept the restart once the download finishes. Keep your saves and gamedata. No BAT required.
+
+          **PT** Aguarde no menu principal e confirme a reinicialização após o download. Mantenha seus dados e a pasta gamedata. Não precisa do BAT.
+          {body}"""
+          r=refresh(repo,tag,'BT4decomp 1.0.0.1',os.environ['SOURCE'],notes,files)
+          assert r['draft'] and len(r['assets'])==4 and r['tag_name']==tag
+          print(r['id'],[(a['name'],a['size'],a['digest']) for a in r['assets']])
+          Path('rid').write_text(str(r['id']))
+          PY
+          id=$(cat rid)
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false -F prerelease=false -f make_latest=true --jq '[.id,.tag_name,.draft,.html_url]'
+          for i in {1..8}; do
+            if gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '[.id,.tag_name,.draft,.assets[].name]' | grep -q "$id"; then echo "latest verified $id"; exit 0; fi
+            sleep 5
+          done
+          exit 1
