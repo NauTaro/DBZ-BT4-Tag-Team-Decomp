@@ -141,7 +141,15 @@ void Port_GameSpeedSet(int percent) {
         Port_SettingSave("game_speed", percent);
     }
 }
+/* The opening owns its clock from before ADX startup until the decoder
+   closes. The audio callback reads the same override as video pacing. */
+PORT_HOST static int sOpeningClock;
+void Port_OpeningClock(int fps) {
+    __atomic_store_n(&sOpeningClock, fps, __ATOMIC_RELAXED);
+    sPaceNext = 0;
+}
 int Port_SpeedMilli(void) {
+    if (__atomic_load_n(&sOpeningClock, __ATOMIC_RELAXED)) return 1000;
     extern int Port_TagBattleRenderActive(void);
     if(Port_TagBattleRenderActive())return 1140;
     return Port_NetSession() || Port_NetActive() ? Port_NetSpeedMilli() : Port_GameSpeed() * 10;
@@ -188,7 +196,8 @@ void Port_LagNote(int what, unsigned long long value) {
 int Port_LateInput(void);
 
 /* A vertical blank's length: 16.68 ms at the game's own pace. */
-#define BLANK_NS (16683350ull * 1000ull / (unsigned long long)Port_SpeedMilli())
+/* The replacement PSS is 60/1 fps. The fallback uses two NTSC fields. */
+#define BLANK_NS (__atomic_load_n(&sOpeningClock, __ATOMIC_RELAXED)==60 ? 16666667ull : 16683350ull * 1000ull / (unsigned long long)Port_SpeedMilli())
 unsigned long long Port_BlankNs(void) { return BLANK_NS; }
 
 /* The last vertical blank was waited for (the game had time to spare), not reached late: then the pad read waits
@@ -548,9 +557,12 @@ static int pad_read(int socket, unsigned char *data) {
 
     if (!sPadFilesTried) {
         sPadFilesTried = 1;
+        #ifdef BT4_QA_INPUT
         if (getenv("BT3_PAD_PLAY") != NULL) {
             sPadPlay = fopen(getenv("BT3_PAD_PLAY"), "rb");
-        } else if (getenv("BT3_PAD_REC") != NULL) {
+        } else
+#endif
+        if (getenv("BT3_PAD_REC") != NULL) {
             sPadRec = fopen(getenv("BT3_PAD_REC"), "wb");
         }
     }
@@ -711,4 +723,66 @@ int Port_PageAspectMilli(void) {
     int actual=Arena_AspectMilli();
     if(actual>0)return actual;
     return gPortMenuMode && Port_Menus43() ? 1333 : Port_AspectMilli();
+}
+
+/* Only the old selection screen calls this on its private, unpacked 8-bit sheet. */
+void Port_ClassicSSJ2(uint32_t addr) {
+    static const unsigned char art[] = {
+#include "classic_ssj2.inc"
+    };
+    unsigned char *res = Port_Ptr(addr);
+    uint32_t f[2];
+    if (!res || Port_Setting("arena_select",0)) return;
+    memcpy(f,res+0x20,sizeof f);
+    if(f[0]!=0x18 || f[1]!=0x8038 || sizeof art!=0x20400) return;
+    memcpy(res+0xc0,art,0x20000);
+    memcpy(res+0x20140,art+0x20000,0x400);
+}
+
+/* The classic duel and team reels share one stock texture per fighter.
+   Replace only ID 5 in the unpacked pack. Keep its relocated pointers,
+   the hexagonal alpha mask, the animated frame and custom chips intact. */
+void Port_ClassicSSJ2Chip(uint32_t addr) {
+    static const unsigned char chip[] = {
+#include "classic_ssj2_chip.inc"
+    };
+    enum { id = 5, slot = id + 1 };
+    const uint32_t *pack = Port_Ptr(addr);
+    unsigned char *res;
+    uint32_t desc[4];
+
+    if (!addr || !pack || Port_Setting("arena_select", 0) || sizeof chip != 0x1400) return;
+    if (pack[0] != 250 || pack[slot] != 0x400 + id * 0x1580 ||
+        pack[slot + 1] - pack[slot] != 0x1580) return;
+    res = Port_Ptr(addr + pack[slot]);
+    if (!res) return;
+    memcpy(desc, res + 0x20, sizeof desc);
+    if (desc[0] != 0x18 || desc[1] != 0x438 || desc[2] != 0x1080 || desc[3] != 0x480) return;
+    memcpy(res + 0xc0, chip, 0x1000);
+    memcpy(res + 0x1140, chip + 0x1000, 0x400);
+}
+
+/* TEST 19: the battle HUD has two 64x64 PSMT8 sheets. The frame, tint and
+   horizontal reflection belong to HudGauge. Keep the game's DMA packets. */
+void Port_BattlePortraitSSJ2(uint32_t addr) {
+    static const unsigned char art[2][0x1400]={
+#include "hud_ssj2.inc"
+    };
+    const uint32_t *table=Port_Ptr(addr);
+    if(!addr || !table)return;
+    for(int side=0;side<2;++side){
+        const uint32_t *entry=table+side*16;
+        if(entry[2]!=0x1080 || entry[3]!=0x480 || !entry[14] || !entry[15] ||
+           (entry[12] & 0xfff00000u)!=0x99300000u)continue;
+        unsigned char *pixels=Port_Ptr(entry[14]+0x60);
+        unsigned char *clut=Port_Ptr(entry[15]+0x60);
+        if(!pixels || !clut)continue;
+        /* Palette indices 252..254 can identify user-supplied HD portraits. */
+        uint32_t mark;
+        memcpy(&mark,clut+253*4,4);
+        if(mark==0x015A5748u)continue;
+        if(!memcmp(clut,art[side]+4096,1024) && !memcmp(pixels,art[side],4096))continue;
+        memcpy(pixels,art[side],4096);
+        memcpy(clut,art[side]+4096,1024);
+    }
 }

@@ -1501,6 +1501,23 @@ s32 BtlSeqFight_PreUpdate(BtlSeqWaitCtx *ctx) {
 
 /* State 3 update: opens / runs the pause menu, then checks for the end of the battle (-> 4, or 6 without a finish scene). */
 s32 BtlSeqFight_Update(BtlSeqWaitCtx *ctx) {
+#if defined(PORT) && defined(_WIN32)
+    // Local matches and training: use normal abort flow, never report or sanction.
+    if(!Port_NetActive() && !TagBattle_Network() && !Port_DiosViewerActive() && !(BattleReplay_IsActive() && BattleReplay_IsLoaded())){
+        extern int Bt4FairBlocked(void);
+        extern void Port_UiNotice(const char *);
+        int blocked=Bt4FairBlocked();
+        if(blocked){
+            if(Battle_GetWork()->flags & BATTLE_FLAG_PAUSE_MENU)PauseMenu_Reset();
+            Battle_GetWork()->flags &= ~(BATTLE_FLAG_PAUSE_MENU | BATTLE_FLAG_PAUSE);
+            Adx_ResumeSeVoice();
+            Snd_SetPause(4,0);
+            BattleResult_Set(BTL_RESULT_ABORT,0);
+            Port_UiNotice(blocked==1?"Sistema de combate automatizado detectado en tu instalaci\xC3\xB3n":"AC03: no se pudo iniciar la verificaci\xC3\xB3n. Reinici\xC3\xA1 el juego.");
+            return 6;
+        }
+    }
+#endif
 #ifdef PORT
     if(Port_DiosViewerActive()){
         u32 pressed=gPad[0].gamePressed;

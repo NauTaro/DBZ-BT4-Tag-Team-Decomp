@@ -6,10 +6,18 @@
 
 /* The music list holds offsets into the BGM file range: entry value `n` plays file 0x10B16 + n. Offsets 0x00..0x13
    are the disc's 20 tracks, 0x18 is the game's "random" and 0x19 its "locked" marker; the disc's own raw list also
-   carries 0x14..0x17, which the menu drops. BT4 uses native offsets up to 0xE2. Added tracks start at 0x100. */
+   carries 0x14..0x17, which the menu drops. BT4 uses the original offsets through 0xE2 and built-in music through 250. User tracks start at 0x100. */
 #define PORT_SONG_FIRST_OFFSET 0x100
 #define PORT_SONG_BGM_FIRST 0x816 /* Bgm_Play id of music-list offset 0 */
-#define PORT_NATIVE_SONG_LAST 0xE2
+#define PORT_OST_FIRST 227
+#define PORT_UT_COUNT 23
+#define PORT_KISEKI_ID (PORT_OST_FIRST+PORT_UT_COUNT)
+#define PORT_OST_LAST PORT_KISEKI_ID
+#define PORT_OST_COUNT (PORT_OST_LAST-PORT_OST_FIRST+1)
+#define PORT_NATIVE_SONG_LAST PORT_OST_LAST
+/* Return the contiguous number of available native additions (0, 23 or 24). */
+int Port_NetOst(void);
+int Port_OstReady(void);
 #define PORT_SONG_MAX 40            /* the menu's list (64 places of ours) less the disc's songs and "random" */
 /* Synthetic file indices are beyond BT4's 30,000 native archive-3 entries.
    They are resolved only through the local songs manifest, never the save. */

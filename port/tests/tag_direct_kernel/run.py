@@ -7,7 +7,7 @@ from pathlib import Path
 import argparse,hashlib,json,os,shutil,struct,subprocess,tempfile
 
 ROOT=Path(__file__).resolve().parents[3]
-PROTOCOL=0x54540009
+PROTOCOL=0x54540011
 NEUTRAL=bytes([0,0,0,0,127,127]+[0]*12)
 
 def word(packet,offset,value):struct.pack_into('<I',packet,offset,value&0xffffffff)

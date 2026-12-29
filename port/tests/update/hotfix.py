@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory() as tmp:
         exe='BT4decomp.exe' if platform=='windows-x64' else 'BT4decomp'
         with ZipFile(full,'w') as z:
             for rel in (exe,exe+'.mem','BT4decomp.dat','BT4_VERSION.txt','modern_renders/x','tbo/a'):
-                z.writestr('BT4decomp/'+rel,rel.encode())
+                z.writestr('BT4decomp/'+rel,rel.encode()*128 if '/' in rel else rel.encode())
             z.extractall(d)
         hotfix.build(full,base,target)
         with ZipFile(str(full)+'.hotfix.zip') as z:

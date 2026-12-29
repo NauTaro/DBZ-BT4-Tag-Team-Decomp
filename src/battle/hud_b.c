@@ -1036,6 +1036,16 @@ void HudGauge_DrawFace(HudBGroup *node) {
 #endif
     gHudGauge->faceRes[gHudGauge->side] = gHudGauge->obj[gHudGauge->side]->faceRes;
     if (gHudGauge->faceRes[gHudGauge->side] != NULL) {
+#ifdef PORT
+        {
+            extern s32 BtlCharApi_GetChara(s32);
+            extern s32 BtlCharApi_GetCostume(s32);
+            extern void Port_BattlePortraitSSJ2(u32);
+            s32 actor=gHudGauge->obj[gHudGauge->side]->id;
+            if (BtlCharApi_GetChara(actor)==5 && (u32)BtlCharApi_GetCostume(actor)<8)
+                Port_BattlePortraitSSJ2((u32)gHudGauge->faceRes[gHudGauge->side]->tex);
+        }
+#endif
         HudGauge_ClearFaceTexMark();
         for (i = 0; i < node->sprCount; i++) {
             spr = node->sprList[i];

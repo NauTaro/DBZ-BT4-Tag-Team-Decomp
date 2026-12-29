@@ -15,7 +15,7 @@ def render(role):
     numeric += ['0'] * (4 - len(numeric))
     canonical=value('BT4_CANONICAL_VERSION')
     filename='BT4decomp.exe' if role=='game' else 'BT4decomp-setup.exe'
-    description='BT4decomp' if role=='game' else 'BT4decomp Setup'
+    description='BT4Decomp '+canonical if role=='game' else 'BT4decomp Setup'
     icon=(ROOT/'port/release/game_icon.rc').as_posix()
     return f'''#include "{icon}"
 1 VERSIONINFO
@@ -36,7 +36,7 @@ BEGIN
    VALUE "FileVersion", "{canonical}\\0"
    VALUE "InternalName", "{filename}\\0"
    VALUE "OriginalFilename", "{filename}\\0"
-   VALUE "ProductName", "BT4decomp\\0"
+   VALUE "ProductName", "BT4Decomp\\0"
    VALUE "ProductVersion", "{canonical}\\0"
    VALUE "Comments", "Upstream copyright and license notices are preserved in the distributed source and LICENSE files.\\0"
   END

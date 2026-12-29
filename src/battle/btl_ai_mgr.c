@@ -444,19 +444,40 @@ static void TagAi_SelectTarget(s32 actor){
 }
 
 #ifdef PORT
+#include "elite.h"
+#include "pressure.h"
+static int roundMode;
+static Elite eliteCPU[2];
+static int eliteArmed,eliteActive,eliteLog;
+static int elitePair[2][2];
 static s32 sAdaptiveArmed, sAdaptiveActive, sAdaptiveReady;
 static s32 sAdaptiveTracked[2];
 
 void BtlAiMgr_ArmAdaptive(void) {
     extern int Port_Setting(const char *, int);
+    eliteArmed=0;
     sAdaptiveArmed = Port_Setting("duel_adaptive_cpu", 0) == 1;
 }
 
+void Elite_ArmSolo(void){
+    extern int Port_Setting(const char *, int);
+    BtlAiMgr_ArmAdaptive();
+    eliteArmed=Port_Setting("duel_adaptive_cpu",0)==2;
+}
 void BtlAiMgr_StartAdaptive(void) {
     extern int Port_NetSession(void);
     sAdaptiveActive = sAdaptiveArmed && !TagBattle_Active() &&
                      !Port_NetSession() && !BattleReplay_IsLoaded() &&
                      Battle_GetMode() == BTL_MODE_VERSUS;
+    eliteActive=eliteArmed && !TagBattle_Active() && !Port_NetSession() &&
+        !BattleReplay_IsLoaded() && Battle_GetMode()==BTL_MODE_VERSUS;
+    roundMode=eliteActive?2:sAdaptiveActive?1:0;
+    eliteArmed=0;
+    memset(adapt,0,sizeof adapt);
+    if(eliteActive){
+        eliteLog=getenv("BT4_ELITE_TRACE")!=NULL;
+        for(int i=0;i<2;i++)eliteReset(&eliteCPU[i],1);
+    }
     sAdaptiveArmed = 0;
     if (sAdaptiveActive && !sAdaptiveReady) {
         AiBrain_Init(NULL);
@@ -464,8 +485,23 @@ void BtlAiMgr_StartAdaptive(void) {
     }
 }
 
+void Elite_ResumeRound(void){
+    eliteArmed=roundMode==2;
+    sAdaptiveArmed=roundMode==1;
+    BtlAiMgr_StartAdaptive();
+}
 void BtlAiMgr_FinishAdaptive(s32 winner) {
     s32 side;
+    if(eliteActive){
+        if(eliteLog)for(int i=0;i<2;i++){
+            Elite *e=&eliteCPU[i];
+            if(e->tick)fprintf(stderr,"IA12 side=%d close=%d/%d approach=%d/%d interrupted=%d\n",i,e->done[0],e->starts[0],e->done[1],e->starts[1],e->aborted);
+            if(e->tick)for(int k=0;k<2;k++)
+                fprintf(stderr,"IA12 side=%d pattern=%d positive=%d negative=%d neutral=%d discarded=%d skipped=%d pending=%d\n",i,k+1,e->win[k],e->loss[k],e->tie[k],e->discard[k],e->skipped[k],e->trial==k+1);
+            if(e->tick)fprintf(stderr,"Elite %d ticks=%d model=%d opportunities=%d guard=%d dash=%d blast=%d rush=%d feedback=%d result=%d\n",i,e->tick,e->modeled,e->offers,e->used[0],e->used[1],e->used[2],e->used[3],e->learned,winner);
+        }
+        eliteActive=0;
+    }
     if (!sAdaptiveActive) return;
     for (side = 0; side < 2; ++side) {
         if (!sAdaptiveTracked[side]) continue;
@@ -476,6 +512,69 @@ void BtlAiMgr_FinishAdaptive(s32 winner) {
         else
             AiBrain_CancelSide(side);
         sAdaptiveTracked[side] = 0;
+    }
+}
+
+/* Instant timing only for a live CPU actually driven by the elite policy. */
+int Elite_Contact(int side){
+    extern int Port_NetSession(void);
+    if(!eliteActive || (unsigned)side>=2 || !gBtlAi || !eliteCPU[side].tick ||
+       Port_NetSession() || TagBattle_Active() || BattleReplay_IsLoaded() ||
+       Battle_GetMode()!=BTL_MODE_VERSUS || !BtlSeq_IsFighting() ||
+       !BtlCharApi_IsInputInjected(side))return 0;
+    BtlAiWork *w=BtlAi_ActorWork(side);
+    return w && w->param && w->objId==side && w->level>=0;
+}
+static void Elite_AfterNative(int side,BtlAiWork *ai){
+    extern int BtlCharApi_GetHp(int),BtlCharApi_GetKi(int),BtlAnim_GetId(void *);
+    extern int BtlColl_IsGuarding(void *),BtlChar_IsFree(void *),BtlAct_GetCurrent(void *);
+    extern int ChrCam_IsCutActive(void *),Port_NetSession(void);
+    if((unsigned)side>=2||ai->level<0||ai->objId!=side||TagBattle_Active()||Port_NetSession()||
+       BattleReplay_IsLoaded()||Battle_GetMode()!=BTL_MODE_VERSUS)return;
+    void *me=BtlChar_Get(side), *other=BtlChar_Get(side^1);
+    int a=BtlCharApi_GetChara(side),b=BtlCharApi_GetChara(side^1);
+    if(!me||!other||a<0||b<0||!(gBtlAi->dist>=0&&gBtlAi->dist<100000))return;
+    Elite *e=eliteCPU+side;
+    if(elitePair[side][0]!=a+1||elitePair[side][1]!=b+1){
+        eliteReset(e,0);adapt[side]=(Pressure){0};elitePair[side][0]=a+1;elitePair[side][1]=b+1;
+    }
+    EliteView v={(int)(gBtlAi->dist+0.5f),BtlCharApi_GetHp(side),BtlCharApi_GetKi(side),
+        BtlAnim_GetId(me),!!BtlColl_IsGuarding(me),BtlCharApi_GetHp(side^1),!!BtlColl_IsGuarding(other)};
+    if(v.hp<=0||v.foeHp<=0)return;
+    int clear=ai->seq.depth==0 && ai->out.buttons==0 && ai->out.stickX==0 && ai->out.stickY==0 &&
+        !gBtlAi->sight && !ChrCam_IsCutActive(me);
+    int action=BtlAct_GetCurrent(me);
+    int key=elitePlay(e,v,clear,action==11&&BtlChar_IsFree(me),action,ai->out.buttons,ai->level);
+    if(key)ai->out.buttons=key;
+    if((action>=0x130 && action<=0x132) || action==0xfa){
+        ai->out.buttons=clashButton(e->tick,action);
+        ai->out.stickX=ai->out.stickY=0;
+        adapt[side].confirmed=adapt[side].retaliation=adapt[side].shield=adapt[side].frame=adapt[side].cover=adapt[side].chain=0;
+    }else if(!gBtlAi->sight && !ChrCam_IsCutActive(me)){
+        adapt[side].prior=e->suggestion;
+        int button=pressureKey(&adapt[side],v,action,BtlAct_GetCurrent(other),ai->out.buttons,BtlChar_IsFree(me));
+        if(button!=ai->out.buttons){
+            ai->out.buttons=button;
+            if(button==1 || button==4 || button==8 || button==10 || button==0x204)ai->out.stickX=ai->out.stickY=0;
+        }
+    }else{
+        adapt[side].confirmed=adapt[side].retaliation=adapt[side].shield=adapt[side].frame=adapt[side].cover=adapt[side].chain=0;
+    }
+    /* A charged poke locks out the first step against a ready super.
+       Keep movement, give up the poke while the opponent loads at range. */
+    if(ai->out.buttons==4 && gBtlAi->dist>=280 &&
+       BtlCharApi_GetKi(side^1)>=40000 && BtlAct_GetCurrent(other)==0x37 &&
+       action>=11 && action<=15)ai->out.buttons=0;
+    /* Do not trade supers or start an attack into a live ranged volley. */
+    int threat=BtlAct_GetCurrent(other);
+    if(gBtlAi->dist>=120 && ((threat>=0x106 && threat<=0x108) ||
+       (threat>=0x10f && threat<=0x111)) && (action>=11 && action<=15)){
+        ai->out.buttons=0;
+        ai->out.stickX=ai->out.stickY=0;
+    }
+    if(eliteLog && (e->tick==1 || e->tick%300==0)){
+        Pressure *p=adapt+side;
+        fprintf(stderr,"IA12 side=%d tick=%d guard=%d chain=%d poke=%d punish=%d hp=%d foe=%d\n",side,e->tick,p->guards,p->links,p->pokes,p->breaks,v.hp,v.foeHp);
     }
 }
 
@@ -530,7 +629,7 @@ void BtlAiMgr_Update(void) {
     }
     if (BtlAiMgr_IsIdleState()) {
 #ifdef PORT
-        if (sAdaptiveActive && BattleResult_GetFlags())
+        if ((eliteActive||sAdaptiveActive) && BattleResult_GetFlags())
             BtlAiMgr_FinishAdaptive(BattleResult_GetFlags());
 #endif
         return;
@@ -556,7 +655,17 @@ void BtlAiMgr_Update(void) {
             if(TagBattle_Active()){TagAi_SelectTarget(i);TagAi_UpdateSight(i);}
             BtlAiSense_Update(s);
 #ifdef PORT
-            if (sAdaptiveActive && i < 2 && BtlSeq_IsFighting())
+            if (eliteActive && i<2 && BtlSeq_IsFighting() && s->level>=0){
+                int level=s->level;
+                s8 rates[14];
+                memcpy(rates,s->plan.rate,sizeof rates);
+                s->level=29;
+                if(level!=29)BtlAiMgr_BuildRates(s);
+                AiThink_Think(s);
+                BtlAi_RunSeq(s);
+                s->level=level;
+                memcpy(s->plan.rate,rates,sizeof rates);
+            } else if (sAdaptiveActive && i < 2 && BtlSeq_IsFighting())
                 DuelAi_RunAdaptive(i, s);
             else
 #endif
@@ -564,6 +673,9 @@ void BtlAiMgr_Update(void) {
                 AiThink_Think(s);
                 BtlAi_RunSeq(s);
             }
+#ifdef PORT
+            if(eliteActive&&i<2&&BtlSeq_IsFighting())Elite_AfterNative(i,s);
+#endif
             BtlAi_SendInput(s);
         }
         if (TagBattle_Active() && getenv("BT4_RENDER_TEST") && getenv("BT4_TAG_TARGET_TRACE") && gBtlAi->frame%120==0)

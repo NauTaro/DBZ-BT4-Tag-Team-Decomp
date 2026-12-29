@@ -404,6 +404,12 @@ void BtlChar_PlayVoice(BtlCharGetChr *chr, s32 kind) {
     } else {
         line = ent->first;
     }
+#ifdef PORT
+    if (kind==14 || kind==34) {
+        extern void DaimaCue(void *,int,int,int);
+        DaimaCue(obj,chr->player,kind,line);
+    }
+#endif
     if (kind < 15) {
 #ifdef PORT
         extern s32 BtlCharSnd_WarriorCharge(BtlCharGetChr *, s32);
@@ -455,3 +461,12 @@ void BtlChar_PlayVoiceSingle(BtlCharGetChr *chr, s32 kind) {
         BtlCharSnd_StopOwn(chr, ent->first);
     }
 }
+
+#ifdef PORT
+int DaimaIdle(void *obj,int side) {
+    extern s32 BtlAct_GetCurrent(BtlCharGetChr *);
+    if(!gBtlChars || (unsigned)side>=2 || side>=BtlChar_GetCount())return 0;
+    BtlCharGetChr *chr=BtlChar_Get(side);
+    return BtlChar_GetObj(chr)==obj && BtlAct_GetCurrent(chr)==0xB;
+}
+#endif

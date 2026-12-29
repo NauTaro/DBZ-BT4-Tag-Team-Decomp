@@ -817,7 +817,11 @@ static void transfer_data(const uint8_t *p, uint32_t bytes) {
     }
     /* A picture uploaded straight into a display buffer (the movies: page 0, 512 wide, the second buffer 448 lines
        down): the GPU back end has to copy it from GS memory into that buffer's texture at the end of the frame. */
-    if (dbp == 0 && dbw == 8 && Gs_PsmBits(dpsm) == 32) {
+    /* The pending bit means a blit was queued in this picture. On skipped
+       ticks or resimulation the backend discards the draw list. Marking
+       either alternating movie buffer then would suppress the next real
+       blit to it and present the clear alone. Still write GS memory below. */
+    if (!GS_NO_PICTURE && dbp == 0 && dbw == 8 && Gs_PsmBits(dpsm) == 32) {
         unsigned bit = gs.ty < 448 ? 1u : 2u;
         if (!(gGsFbUploads & bit) && sGpu) {
             GsGpu_FbUpload(bit == 2); /* its place among the frame's draws: after the clear, before a fade */

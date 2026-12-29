@@ -1,6 +1,7 @@
 extern int TagBattle_Active(void);
 #include "common.h"
 #include "battle/emotes.h"
+#include "battle/bt4_esquive.h"
 extern s32 TagBattle_IsActorLoading(s32 actor);
 #include "battle/btl_input.h"
 #include "battle/tag_team_native.h"
@@ -454,6 +455,10 @@ void BtlInput_BuildRecord(BtlInputChr *chr) {
         }
     }
 #endif
+    if (in->rec.unk5 & BT4_ESQ_TOQUE) { /* circulo tocado durante la cinematica: entra en este tick */
+        buttons |= BTLB_GUARD | BTLB_ANY_FACE;
+        commands = BtlInput_BuildCommands(chr, buttons, prevButtons);
+    }
     active = 0;
     if (BtlChar_TestFlag(chr, 2) || BtlChar_TestFlag(chr, 3)) {
         if (!BtlChar_TestFlag(chr, 0x136)) {
@@ -487,7 +492,7 @@ void BtlInput_BuildRecord(BtlInputChr *chr) {
         }
     }
 #endif
-    if (active && !BattleReplay_IsActive()) BtlReplay_Record(chr, buttons, commands, stick);
+    if (active && !BattleReplay_IsActive()) BtlReplay_Record(chr, buttons | (in->rec.unk5 & BT4_ESQ_RELEE ? BT4_ESQ_REPETICION : 0), commands, stick);
     chr->input.rec.tag[0] = 'O';
     chr->input.rec.tag[1] = 'P';
     chr->input.rec.tag[2] = 'R';

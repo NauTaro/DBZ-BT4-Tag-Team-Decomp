@@ -499,9 +499,12 @@ static s32 Bt4_IndexOf(s32 pt, s32 id) {
     return id - FILE_PT1_FIRST_ID;
 }
 
+#include "bt4_musica_daima.h"
 int PortSongs_NativeAvailable(int offset) {
+    if(MusicaDaima_Indice(offset)>=0) return MusicaDaima_Disponible(offset);
     extern int Port_FilePath(int, int, const char *, char *, int);
     char path[512];
+    if (offset >= PORT_OST_FIRST && offset <= PORT_OST_LAST) return offset - PORT_OST_FIRST < Port_OstReady();
     if (offset < 0 || offset > PORT_NATIVE_SONG_LAST || offset == 0x18 || offset == 0x19) return 0;
     const s32 id = PORT_BGM_FILE(offset);
     const s32 pt = Bt4_PartitionOf(id);

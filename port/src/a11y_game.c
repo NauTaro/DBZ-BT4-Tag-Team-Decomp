@@ -1592,7 +1592,9 @@ static const char *stage_name(int id) {
 }
 
 /* A song's name by music-list value: the disc's, "random", the ones the port adds (plat_songs.h), else locked. */
+#include "bt4_musica_daima.h"
 const char *PortSongs_NativeName(int offset) {
+    if(MusicaDaima_Indice(offset)>=0) return MusicaDaima_Nombre(offset);
     return offset==CHARSEL_BGM_RANDOM?NULL:Bt4_TrackLabel(offset);
 }
 

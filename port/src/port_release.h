@@ -3,7 +3,7 @@
    releases older than the one its keeper names (port/matchmaking: the variable MIN_RELEASE). */
 #ifndef PORT_RELEASE_H
 #define PORT_RELEASE_H
-#define PORT_RELEASE 139
+#define PORT_RELEASE 142
 /* Repository used by the signed background updater (gs/net_update.c). A fork that publishes its own updates names
    its own repository here. */
 #define PORT_UPDATE_REPO "NauTaro/DBZ-BT4-Tag-Team-Decomp"

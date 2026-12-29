@@ -9,6 +9,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "bt4_version.h"
+#include "bt4_musica_daima.h"
 #include <time.h>
 #include <mutex>
 #include <atomic>
@@ -177,7 +178,7 @@ static int sTab;                               // the settings tab that is open
 #ifdef BT4_SETTINGS_REDESIGN
 static int sOptionsCategory = -1;
 static bool padIndex=true, padEnter=false, padBlocked=false, padUsing=false;
-static int padPage[6]={0,2,4,3,7,9};
+static int padPage[7]={0,2,4,3,7,9,8};
 extern void Bt4SettingsPadMode(bool enabled);
 static Uint64 sOptionsOpened, sOptionsChanged;
 static SDL_AtomicInt sOptionsSound;
@@ -195,7 +196,7 @@ static void options_category(int category,int tab) {
     sOptionsChanged = SDL_GetTicks();
     options_sound(category<0 ? 2 : 0);
 }
-static constexpr int kOptionsTabCategory[] = {0, 0, 1, 3, 2, 5, 5, 4, 4, 5, 0, 5};
+static constexpr int kOptionsTabCategory[] = {0, 0, 1, 3, 2, 5, 5, 4, 6, 5, 0, 5};
 struct OptionsPalette {
     const char *name[3];
     ImU32 accent;
@@ -575,8 +576,6 @@ static const char *f1_text(const char *english) {
         {"No newer release is available for this build.", "No hay una versión más reciente disponible para esta compilación.", "Não há uma versão mais recente disponível para esta compilação."},
         {"Could not check for updates. Check your connection and try again.", "No se pudieron buscar actualizaciones. Revisa la conexión e inténtalo de nuevo.", "Não foi possível verificar as atualizações. Verifique a conexão e tente novamente."},
         {"Retry installation", "Reintentar instalación", "Tentar instalar novamente"},
-        {"Update paused. Review it in Settings > Updates.", "Actualización en pausa. Revisá Configuración > Actualizaciones.", "Atualização pausada. Confira Configurações > Atualizações."},
-        {"Verify and resume", "Verificar y continuar", "Verificar e continuar"},
         {"Retry download", "Reintentar descarga", "Tentar baixar novamente"},
         {"Return to an offline menu to apply the update.", "Vuelve a un menú sin conexión para aplicar la actualización.", "Volte a um menu offline para aplicar a atualização."},
         {"Update %s found. Downloading automatically.", "Se encontró la actualización %s. Se descargará automáticamente.", "Atualização %s encontrada. O download será feito automaticamente."},
@@ -924,6 +923,41 @@ void Ui_TextureFree(SDL_GPUTexture *tex) {
         SDL_ReleaseGPUTexture(sDevice, tex);
     }
 }
+#include "daima_tex.inc"
+extern "C" int DaimaCutFrame(void);
+static SDL_GPUTexture *mouthTexture;
+extern "C" int DaimaArtReady(void){ return 0;
+    if(!sReady)return 0;
+    if(mouthTexture)return 1;
+    FILE *f=fopen("gamedata/roster/daima/Scream.bin","rb");
+    if(!f)return 0;
+    uint8_t *src=(uint8_t *)malloc(266880);
+    bool ok=src && fread(src,1,266880,f)==266880 && fgetc(f)==EOF;
+    fclose(f);
+    if(ok){
+        uint32_t hash=2166136261u;
+        for(int i=0;i<266880;i++)hash=(hash^src[i])*16777619u;
+        ok=hash==0x8edc8d62u;
+    }
+    uint32_t *pix=ok?(uint32_t *)malloc(1024*512*4):nullptr;
+    if(pix && Scream::decode(src,pix))mouthTexture=Ui_Texture((uint8_t*)pix,1024,512);
+    free(pix);free(src);
+    return mouthTexture!=nullptr;
+}
+static void DaimaShow(int frame){
+    if(!mouthTexture || gUiPresentW<=0 || gUiPresentH<=0)return;
+    float t=(frame-1)/59.f;
+    float h=.50f+.48f*t*t*(3.f-2.f*t);
+    float w=h*gUiPresentW/(2.f*gUiPresentH);
+    if(w>1.f){h/=w;w=1.f;}
+    float cy=.735f-.235f*t;
+    if(cy+.5f*h>1.f)cy=1.f-.5f*h;
+    auto *draw=ImGui::GetBackgroundDrawList();
+    draw->AddImage(ImTextureRef((ImTextureID)(intptr_t)mouthTexture),
+        ImVec2(gUiPresentX,gUiPresentY),ImVec2(gUiPresentX+gUiPresentW,gUiPresentY+gUiPresentH),
+        ImVec2(.5f-.5f*w,cy-.5f*h),ImVec2(.5f+.5f*w,cy+.5f*h));
+}
+
 ImFont *Ui_FontBold(void) { return sFontBold; }
 bool FightPanels_Draw(ImDrawList *dl, float lx, float rx, float y0, float y1, float bar, float trim);
 
@@ -1868,6 +1902,7 @@ static int chat_event(const SDL_Event *ev) {
            ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev->type == SDL_EVENT_MOUSE_BUTTON_UP || ev->type == SDL_EVENT_MOUSE_WHEEL;
 }
 
+extern "C" int PortInput_PhotoEvent(const SDL_Event*);
 int Ui_Event(const SDL_Event *ev) {
     Bt4AudioEvent(ev);
     PortVoice_Event(ev);
@@ -1884,6 +1919,7 @@ int Ui_Event(const SDL_Event *ev) {
                ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev->type == SDL_EVENT_MOUSE_BUTTON_UP || ev->type == SDL_EVENT_MOUSE_WHEEL ||
                ev->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || ev->type == SDL_EVENT_GAMEPAD_BUTTON_UP || ev->type == SDL_EVENT_GAMEPAD_AXIS_MOTION;
     }
+    if (!sOpen && !sQuit && !sChat && PortInput_PhotoEvent(ev))return 1;
     if (!sOpen && !sQuit && !sChat && PortInput_TboEvent(ev)) { // typed on a keypad of Tenkaichi Budokai Online
         return 1;
     }
@@ -1913,7 +1949,7 @@ int Ui_Event(const SDL_Event *ev) {
     if (sChat && !sOpen && !sQuit) {
         return chat_event(ev);
     }
-    if (!sOpen && !sQuit && Port_NetSpectating() && ev->type == SDL_EVENT_KEY_DOWN && !ev->key.repeat && ev->key.scancode == SDL_SCANCODE_ESCAPE) {
+    if (!sOpen && !sQuit && !Photo_Active() && Port_NetSpectating() && ev->type == SDL_EVENT_KEY_DOWN && !ev->key.repeat && ev->key.scancode == SDL_SCANCODE_ESCAPE) {
         gPortSpecMenuAsk = 1; // a spectator's own pause menu (the game's, over the match: only on this screen)
         return 1;
     }
@@ -1925,7 +1961,7 @@ int Ui_Event(const SDL_Event *ev) {
         }
         return 1;
     }
-    if (!sOpen && !sQuit && Port_NetSpectating() &&
+    if (!sOpen && !sQuit && !Photo_Active() && Port_NetSpectating() &&
         ((ev->type == SDL_EVENT_KEY_DOWN && !ev->key.repeat && ev->key.scancode == SDL_SCANCODE_V) ||
          (ev->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && ev->gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER))) {
         spec_view_next(); // (a spectator's keys and controller play nobody: the view is all they change)
@@ -2712,75 +2748,7 @@ static void online_tab(void) {
     }
 }
 
-// The existing free, tracking and overview camera controls.
-static void spectator_tab(void) {
-    int mode=PortSpectator_Mode();
-    const char *modes[]={"Game camera","Free camera","Follow fighter","Fight overview"};
-    const int lang=f1_language();
-    const bool xbox=PortInput_XboxGlyphs(0);
-    const char *guide[][3]={
-        {"Cámara libre","Free camera","Câmera livre"},
-        {"Mando","Controller","Controle"},
-        {"Teclado","Keyboard","Teclado"},
-        {"Mover","Move","Mover"},
-        {"Girar","Turn","Girar"},
-        {"Bajar / subir","Down / up","Descer / subir"},
-        {"Alejar / acercar","Zoom out / in","Afastar / aproximar"},
-        {"Acelerar","Speed up","Acelerar"},
-        {"Palanca izquierda","Left stick","Analógico esquerdo"},
-        {"Palanca derecha","Right stick","Analógico direito"},
-        {"Flechas","Arrow keys","Setas"},
-        {"Selecciona Cámara libre y cierra el menú para mover la cámara.",
-         "Select Free camera and close the menu to move the camera.",
-         "Selecione Câmera livre e feche o menu para mover a câmera."},
-        {"Mientras controlas la cámara, no puedes mover a tu luchador. Pulsa Start para pausar.",
-         "While you control the camera, you cannot move your fighter. Press Start to pause.",
-         "Enquanto controla a câmera, você não pode mover seu lutador. Pressione Start para pausar."}
-    };
-    const char *pad[]={guide[8][lang],guide[9][lang],xbox?"LB / RB":"L1 / R1",xbox?"LT / RT":"L2 / R2",xbox?"LS":"L3"};
-    const char *keys[]={"W A S D",guide[10][lang],"Q / E","- / +","Shift"};
-    const float width=ImGui::GetContentRegionAvail().x;
-    const float size=ImGui::GetFontSize();
-    const bool side=width>=36*size;
-    ImGui::BeginGroup();
-    for(int n=0;n<4;n++)if(ImGui::RadioButton(f1_text(modes[n]),mode==n)){PortSpectator_SetMode(n);mode=n;}
-    ImGui::EndGroup();
-    if(side) ImGui::SameLine(width*.36f);
-    ImGui::PushFont(nullptr,size*.82f);
-    if(ImGui::BeginTable("camera-guide",3,ImGuiTableFlags_RowBg|ImGuiTableFlags_SizingStretchProp)){
-        ImGui::TableSetupColumn("action",ImGuiTableColumnFlags_WidthStretch,35);
-        ImGui::TableSetupColumn("pad",ImGuiTableColumnFlags_WidthStretch,40);
-        ImGui::TableSetupColumn("keys",ImGuiTableColumnFlags_WidthStretch,25);
-        for(int i=0;i<6;++i){
-            ImGui::TableNextRow();
-            if(!i) ImGui::PushStyleColor(ImGuiCol_Text,options_accent());
-            for(int j=0;j<3;++j){
-                ImGui::TableSetColumnIndex(j);
-                ImGui::TextWrapped("%s",!i?guide[j][lang]:j==0?guide[i+2][lang]:j==1?pad[i-1]:keys[i-1]);
-            }
-            if(!i) ImGui::PopStyleColor();
-        }
-        ImGui::EndTable();
-    }
-    ImGui::PopFont();
-    ImGui::Separator();
-    ImGui::BeginDisabled(mode==0);
-    if(mode==2) {
-        int actor=PortSpectator_Target()+1,count=PortSpectator_Count();
-        if(actor>count){actor=count;PortSpectator_SetTarget(actor-1);}
-        if(ImGui::SliderInt(f1_text("Fighter"),&actor,1,count))PortSpectator_SetTarget(actor-1);
-    }
-    int speed=PortSpectator_Speed();
-    if(ImGui::SliderInt(f1_text("Camera speed"),&speed,25,400,"%d%%"))PortSpectator_SetSpeed(speed);
-    int zoom=PortSpectator_Zoom();
-    if(ImGui::SliderInt(f1_text("Camera zoom"),&zoom,100,300,"%d%%",ImGuiSliderFlags_AlwaysClamp))PortSpectator_SetZoom(zoom);
-    if(ImGui::Button(f1_text("Reset camera")))PortSpectator_ResetCamera();
-    ImGui::EndDisabled();ImGui::Separator();
-    bool hidden=PortHud_Hidden()!=0;
-    if(ImGui::Checkbox(f1_text("Hide HUD"),&hidden))PortHud_SetHidden(hidden);
-    ImGui::TextWrapped("%s",guide[11][lang]);
-    ImGui::TextWrapped("%s",guide[12][lang]);
-}
+#include "photo_ui.inc"
 
 static void update_prompt_draw(void) {
     const char *popup = "###update-restart-required";
@@ -3081,7 +3049,7 @@ static void online_menu_music() {
     if (!strncmp(saved,"disc:",5)) {
         char *end;
         const long offset = strtol(saved+5,&end,10);
-        if (end != saved+5 && !*end && offset >= 0 && offset <= PORT_NATIVE_SONG_LAST)
+        if (end != saved+5 && !*end && offset >= 0 && offset <= 0xFF)
             preview = online_disc_track_name((int)offset,discName,sizeof(discName));
     }
 
@@ -3106,13 +3074,13 @@ static void online_menu_music() {
         select(standard,"default");
         if (titleAvailable) select(title,"fukkatsu");
         static bool catalogueReady;
-        static bool available[PORT_NATIVE_SONG_LAST+1];
+        static bool available[0xFF+1];
         if (!catalogueReady) {
-            for (int i=0;i<=PORT_NATIVE_SONG_LAST;++i) available[i] = PortSongs_NativeAvailable(i) != 0;
+            for (int i=0;i<=0xFF;++i) available[i] = PortSongs_NativeAvailable(i) != 0;
             catalogueReady = true;
         }
         ImGui::SeparatorText(f1_text("Game soundtrack"));
-        for (int i=0;i<=PORT_NATIVE_SONG_LAST;++i) {
+        for (int i=0;i<=0xFF;++i) {
             if (!available[i]) continue;
             char track[96];
             snprintf(key,sizeof(key),"disc:%d",i);
@@ -3123,7 +3091,7 @@ static void online_menu_music() {
         if (count) ImGui::SeparatorText(f1_text("Imported songs"));
         for (int i=0;i<count;++i) {
             snprintf(key,sizeof(key),"local:%08x",PortSongs_Key(i));
-            ImGui::PushID(i+PORT_NATIVE_SONG_LAST+1);
+            ImGui::PushID(i+0xFF+1);
             select(PortSongs_Name(i),key);
             ImGui::PopID();
         }
@@ -3871,7 +3839,7 @@ static void build(void) {
             if (ImGui::Button(f1_text("Exit game"))) Ui_QuitAsk();
         }
 #else
-        const char *const labels[] = {"Video", "Effects", "Audio", "UI", "Controls", "Cheats", "Misc", "Online", "Spectator", "Mods", "Tech", "Updates"};
+        const char *const labels[] = {"Video", "Effects", "Audio", "UI", "Controls", "Cheats", "Misc", "Online", "Photo mode", "Mods", "Tech", "Updates"};
         ImGui::BeginChild("body", ImVec2(0.0f, -ImGui::GetFrameHeightWithSpacing() - ImGui::GetStyle().ItemSpacing.y), ImGuiChildFlags_NavFlattened);
         if (ImGui::BeginTabBar("tabs")) {
             for (int i=0;i<IM_ARRAYSIZE(labels);++i) {
@@ -4736,7 +4704,9 @@ static bool frame_build(void) {
     sBuilt = false;
     UiA11y_Frame(sReady && sOpen && !sQuit, !sQuit);
     const bool profileFlagAudit=getenv("BT4_RENDER_TEST") && getenv("BT4_PROFILE_FLAG_AUDIT");
-    if (!sReady || (!arenaVisible && !profileFlagAudit && !sOpen && !sQuit && !sUpdPromptOpen && !sUpdPromptQueued && !notice && !overlay && !meter && !names && !showTagCard && !showTagEncounter && !showRankedToast && !bars && !chat && !banner && !ballNoticeOn && !saving && !tagMenu && !voice && !watched && !updateAvailable && !mods && !rankedPreview && !profileHeaderOn && !emoteWheel && !tournamentTarget)) {
+    const bool photoOn=sReady&&!gPortMenuMode&&!sOpen&&!sChat&&!sQuit&&!sUpdPromptOpen&&Photo_Active()&&!Photo_Hide();
+    const int mouthFrame=gPortMenuMode?0:DaimaCutFrame();
+    if (!sReady || (!mouthFrame && !photoOn && !arenaVisible && !profileFlagAudit && !sOpen && !sQuit && !sUpdPromptOpen && !sUpdPromptQueued && !notice && !overlay && !meter && !names && !showTagCard && !showTagEncounter && !showRankedToast && !bars && !chat && !banner && !ballNoticeOn && !saving && !tagMenu && !voice && !watched && !updateAvailable && !mods && !rankedPreview && !profileHeaderOn && !emoteWheel && !tournamentTarget)) {
         return false;
     }
     if (sPadHold && sCapKind != 2) { // a binding was taken: the controller works the window again once nothing is held
@@ -4784,6 +4754,8 @@ static bool frame_build(void) {
     }
     ui_scale_apply(); // (the window's size is known from here)
     ImGui::NewFrame();
+    if(mouthFrame)DaimaShow(mouthFrame);
+    if(photoOn)photoRibbon();
     if (profileFlagAudit) {
         static int frames;
         ImGui::Begin("##bt4-profile-flag-audit");

@@ -556,14 +556,14 @@ void DuelMenu_Draw(void) {
         Ps_Sprite(TBO_TAG_LOGO,Ps_Left()+4,4,Ps_Left()+189,76,0,0,1,1,PS_PLAIN,0x80);
     } else if ((DM->level == DUEL_LEVEL_SETTING || DM->level == DUEL_LEVEL_VALUE) &&
                DM->sel[DUEL_LEVEL_SETTING] == 1) {
-        static const char *const adaptive[3][2] = {
-            {"Select: IA adaptativa desactivada", "Select: IA adaptativa activada"},
-            {"Select: Adaptive CPU off", "Select: Adaptive CPU on"},
-            {"Select: IA adaptativa desligada", "Select: IA adaptativa ligada"}
+        static const char *const adaptive[3][3] = {
+            {"Select: IA adaptativa desactivada", "Select: IA adaptativa activada", "Select: Guerrero definitivo IA12"},
+            {"Select: Adaptive CPU off", "Select: Adaptive CPU on", "Select: Ultimate Warrior IA12"},
+            {"Select: IA adaptativa desligada", "Select: IA adaptativa ligada", "Select: Guerreiro definitivo IA12"}
         };
         s32 lang = Port_GameProfileLanguage();
         TagMenu_Message(adaptive[lang >= 0 && lang <= 2 ? lang : 1]
-                               [Port_Setting("duel_adaptive_cpu", 0) == 1]);
+                               [Port_Setting("duel_adaptive_cpu", 0)==2?2:Port_Setting("duel_adaptive_cpu", 0)==1]);
     } else
 #endif
     MsgWin_Draw(0, 0, DM->voiceLine);
@@ -845,7 +845,8 @@ void DuelMenu_Input(s32 *result) {
     case DUEL_LEVEL_SETTING:
 #ifdef PORT
         if (DM_CUR == 1 && (gPad[0].gamePressed & PADG_SELECT)) {
-            Port_SettingSave("duel_adaptive_cpu", Port_Setting("duel_adaptive_cpu", 0) != 1);
+            int mode=Port_Setting("duel_adaptive_cpu",0);
+            Port_SettingSave("duel_adaptive_cpu", mode==0?1:mode==1?2:0);
             Port_SettingsWrite();
             Snd_PlaySe(1, 1);
             break;

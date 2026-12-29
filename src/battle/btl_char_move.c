@@ -1,6 +1,8 @@
+#include "bt4_finish.h"
 #include "common.h"
 extern s32 TagBattle_IsActorLoading(s32 actor);
 #include "battle/btl_char_move.h"
+#include "battle/bt4_esquive.h"
 #include "battle/bt4_private_balance.h"
 
 /* Fighter movement, 0x1DC9A0-0x1E0290 (see battle/btl_char_move.h for the model and the structures).
@@ -1456,6 +1458,21 @@ void BtlMove_AimVerticalAtOpponent(BtlMoveChr *chr, s32 lead) {
     Vec4 vel;
     f32 v;
 
+#ifdef BT4_TAG_TEAM_EXPANDED
+    /* QA05 #71. Heavy Finish normally aligns the centres of both bodies.
+       Keep the giant's current elevation during its initial approach. */
+    if (lead && Bt4Balance_UsesOnlineRules()) {
+        extern s32 BtlAct_GetCurrent(BtlMoveChr *);
+        extern s32 BtlCharApi_GetChara(s32 actor);
+        if (BtlAct_GetCurrent(chr) == 0x60) {
+            switch (BtlCharApi_GetChara(chr->objId)) {
+                case 201: case 204: case 124: case 202: case 216:
+                    BtlChar_GetPos(chr)->fallSpeed = 0.0f;
+                    return;
+            }
+        }
+    }
+#endif
     BtlOpp_GetDelta(chr, &to);
     if (lead) {
         BtlOpp_GetVelocity(chr, &vel);
@@ -1655,6 +1672,23 @@ void BtlMove_UpdateDefenseTimers(BtlMoveChr *chr) {
             chr->unk1068 = -30;
         }
     }
+    extern s32 BtlAct_GetCurrent(BtlMoveChr *);
+    extern f32 BtlAnim_GetProgress(BtlMoveChr *);
+    s32 current = BtlAct_GetCurrent(chr);
+    if (chr->unk106C < -30) {
+        extern s32 BtlMember_HasKi(BtlMoveChr *, s32);
+        s32 t = chr->unk106C;
+        s32 nuevo;
+        if (Bt4Esquive_CuentaAturdido(current, t, &nuevo)) {
+            chr->unk106C = nuevo;
+        } else {
+            chr->unk106C = Bt4Balance_UsesOnlineRules()
+            ? Bt4FinishTick(t, current, on,
+                (t == FINISH_READY && on) ? BtlAnim_GetProgress(chr) : 0.0f,
+                BtlMember_HasKi(chr, 1))
+            : -30;
+        }
+    } else {
     chr->unk106C--;
     if (chr->unk106C < -30) {
         chr->unk106C = -30;
@@ -1664,11 +1698,13 @@ void BtlMove_UpdateDefenseTimers(BtlMoveChr *chr) {
             } else {
                 chr->unk106C = 1;
             }
+            chr->unk106C = Bt4Esquive_Ventana(chr, chr->unk106C);
         }
     } else {
         if (on) {
             chr->unk106C = -1;
         }
+    }
     }
 #ifdef BT4_TAG_TEAM_EXPANDED
     if(chr->unk1070<=0&&!BtlChar_TestFlag(chr,0x7B)&&BtlAct_GetCurrent(chr)!=0x39){
@@ -1680,7 +1716,23 @@ void BtlMove_UpdateDefenseTimers(BtlMoveChr *chr) {
     if (chr->unk1070 < -30) {
         chr->unk1070 = -30;
         if (BtlInput_TestAction(chr, 0x26, 1)) {
-            chr->unk1070 = 3;
+            static const u8 shorter[256] = {
+                [7]=1, [11]=1, [13]=1, [15]=1, [16]=1, [18]=1, [19]=1, [25]=1, [26]=1, [28]=1,
+                [29]=1, [31]=1, [32]=1, [33]=1, [34]=1, [35]=1, [36]=1, [38]=1, [39]=1, [40]=1,
+                [41]=1, [42]=1, [43]=1, [44]=1, [45]=1, [46]=1, [48]=1, [51]=1, [52]=1, [56]=1,
+                [57]=1, [58]=1, [62]=1, [63]=1, [64]=1, [66]=1, [68]=1, [69]=1, [70]=1, [72]=1,
+                [74]=1, [75]=1, [76]=1, [77]=1, [88]=1, [89]=1, [92]=1, [93]=1, [97]=1, [100]=1,
+                [101]=1, [102]=1, [105]=1, [107]=1, [109]=1, [110]=1, [115]=1, [116]=1, [119]=1, [121]=1,
+                [122]=1, [123]=1, [125]=1, [126]=1, [127]=1, [130]=1, [133]=1, [134]=1, [135]=1, [136]=1,
+                [138]=1, [140]=1, [141]=1, [142]=1, [144]=1, [145]=1, [149]=1, [150]=1, [151]=1, [152]=1,
+                [154]=1, [160]=1, [165]=1, [166]=1, [167]=1, [177]=1, [179]=1, [180]=1, [181]=1, [182]=1,
+                [184]=1, [190]=1, [193]=1, [111]=1, [197]=1, [198]=1, [199]=1, [200]=1, [207]=1, [208]=1,
+                [209]=1, [210]=1, [212]=1, [213]=1, [217]=1, [218]=1, [219]=1, [220]=1, [226]=1, [227]=1,
+                [228]=1, [230]=1
+            };
+            extern s32 BtlCharApi_GetChara(s32 actor);
+            u32 id = BtlCharApi_GetChara(chr->objId);
+            chr->unk1070 = (Bt4Balance_UsesOnlineRules() && id < 256 && shorter[id]) ? 2 : 3;
         }
     } else {
         if (BtlInput_TestAction(chr, 0x26, 1)) {

@@ -42,7 +42,11 @@ static void Arena_StartFor(int stageCount,s32 *stageIds) {
     arenaDual=1;
     Arena_ResetPair();
     arenaIsolate=0;
-    if(!Port_Setting("arena_select",0))return;
+    /* The peers keep their agreed navigation for the current session.
+       In all other cases respect the local modern roster toggle. */
+    if(!Port_NetStageList()){
+        if(!Port_Setting("arena_select",0))return;
+    }
     { extern int Port_NetActive(void); arenaIsolate=Port_NetActive(); }
     if(arenaIsolate)Arena_RandomCopy(&arenaVisual,0);
     Arena_VisualBegin();
@@ -89,7 +93,7 @@ static void Arena_Tick(void) {
 
     if(gCharSel->faceState==CHARSEL_LOAD_IDLE && gCharSel->stageState==CHARSEL_LOAD_IDLE && !arenaBusy &&
        !(gCharSel->flags & (CHARSEL_STAGE_PHASE|CHARSEL_FLAG10))){
-        int enabled=Port_Setting("arena_select",0);
+        int enabled=Port_Setting("arena_select",0) || Port_NetStageList();
         if(!arenaOpen && enabled && !gPortOverlayOpen)Arena_Start();
         else if(arenaOpen && !enabled && !gPortOverlayOpen)Arena_Stop();
     }

@@ -73,7 +73,9 @@ static inline const char *Bt4_StageLabel(int id){
     default: return 0;
     }
 }
+#include "bt4_musica_daima.h"
 static inline const char *Bt4_TrackLabel(int id){
+    if(MusicaDaima_Indice(id)>=0) return MusicaDaima_Nombre(id);
     switch(id){
     case 0: return "CHA-LA HEAD-CHA-LA";
     case 1: return "Setting Off (C)";
@@ -156,7 +158,7 @@ static inline const char *Bt4_TrackLabel(int id){
     case 79: return "Sign of Hope";
     case 80: return "The Legendary Super Saiyan";
     case 81: return "MIND POWER... Ki";
-    case 82: return "The Boy Who Came from the Future";
+    case 82: return "The Boy Who Came From The Future";
     case 83: return "Angel 2";
     case 84: return "Reunion! World's Tournament (B)";
     case 85: return "Limit-Break x Survivor";
@@ -201,6 +203,30 @@ static inline const char *Bt4_TrackLabel(int id){
     case 224: return "Birth of a God";
     case 225: return "Earth's Fate";
     case 226: return "Zero Mortal Plan";
+    case 227: return "Aftermath";
+    case 228: return "Burning Soul";
+    case 229: return "Cosmic Wonder";
+    case 230: return "Courage";
+    case 231: return "Dangerous Mind";
+    case 232: return "Deep Wild";
+    case 233: return "Denouement";
+    case 234: return "Die Hard";
+    case 235: return "Dragon Crisis";
+    case 236: return "Edge of Spirit";
+    case 237: return "Evil Desires";
+    case 238: return "Final Disturbance";
+    case 239: return "Fist of Justice";
+    case 240: return "Gallantry";
+    case 241: return "Heat Capacity";
+    case 242: return "Hot Passion";
+    case 243: return "Joker";
+    case 244: return "Just a Hero";
+    case 245: return "Power Evolution";
+    case 246: return "Rainbow in the Universe";
+    case 247: return "Rising Force";
+    case 248: return "The Limit";
+    case 249: return "The Warrior";
+    case 250: return "Kiseki no Honō yo Moeagare!!";
     default: return 0;
     }
 }

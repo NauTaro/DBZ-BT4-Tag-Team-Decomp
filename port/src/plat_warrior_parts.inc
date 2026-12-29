@@ -534,6 +534,7 @@ static void wp_shf_scan(const uint8_t *m, const WpRec *rec, int nrec, const WpTe
     c.hairs = hairs;
     for (j = 0; j < nrec; j++) {
         c.slot = rec[j].node < 0x47 ? wp_slot_of(rec[j].node) : wp_chain_slot_of(rec, j);
+        if (c.slot == WP_EXTRAS && wp_chain_part_of(rec, j) == WP_WAIST) c.slot = WP_WAIST;
         if (rec[j].node == 46 || rec[j].node == 47) {
             c.slot = WP_HEAD;
         }
@@ -575,7 +576,10 @@ static void wp_shf_scan(const uint8_t *m, const WpRec *rec, int nrec, const WpTe
     }
     for (s = 0; s < WP_SLOTS; s++) { /* (a part it does not have: as its chest, else its head) */
         if (wp_shfTb[s] < 0) {
-            wp_shfTb[s] = wp_shfTb[WP_CHEST] >= 0 ? wp_shfTb[WP_CHEST] : wp_shfTb[WP_HEAD];
+            int donor = wp_shfTb[WP_CHEST] >= 0 ? WP_CHEST : WP_HEAD;
+            wp_shfTb[s] = wp_shfTb[donor];
+            wp_shfPeak[s] = wp_shfPeak[donor];
+            if (wp_shfGlow[s] < 0) wp_shfGlow[s] = wp_shfGlow[donor];
         }
     }
     wp_shfOn = 1;
@@ -937,6 +941,7 @@ typedef struct WpOut {
     const uint8_t *head; /* the record whose header (pivots) it has */
     float pd[3];         /* (a donor's chain: its pivots moved by this) */
     int depth, node, from, b0, nb;
+    int waistChain;
 } WpOut;
 
 typedef struct WpBuild {
@@ -2478,6 +2483,7 @@ static int wp_compose(const uint8_t *bm, uint32_t bmn, const uint8_t *bt, uint32
         u->head = bm + r->off;
         u->pd[0] = u->pd[1] = u->pd[2] = 0.0f;
         u->depth = r->depth;
+        u->waistChain = r->node >= 0x47 && wp_chain_part_of(br, i) == WP_WAIST;
         u->node = r->node;
         u->from = WP_BODY;
         u->b0 = b.bats;
@@ -2946,7 +2952,7 @@ static int wp_compose(const uint8_t *bm, uint32_t bmn, const uint8_t *bt, uint32
                     s2 == UINT64_C(0x2034544221310000)) goto write_batch_vertices;
                 pi = wp_keep_pic(&k, bb->from, (uint32_t)(a & 0x3FFF), (uint32_t)((a >> 37) & 0x3FFF));
                 if (pi >= 0 && pi < WP_MAX_TEX && picNode[pi] < 0 && bb->from >= 0 && bb->from < WP_ORIGINS) { /* (what each picture is on: its union below) */
-                    picNode[pi] = u->node;
+                    picNode[pi] = u->waistChain && bb->from == WP_BODY ? 16 : u->node;
                     picHair[pi] = wp_is_hair(hair[bb->from], hairs[bb->from], wp_tex_key(bb->h)) && (u->node >= 0x47 || wp_head_node(u->node));
                 }
                 { /* (each part shaded as its entry says: wp_shMode, wp_shPick) */
@@ -2959,7 +2965,7 @@ static int wp_compose(const uint8_t *bm, uint32_t bmn, const uint8_t *bt, uint32
                         e = f * 2;
                     } else if (f == WP_BODY) { /* (the body's own part: which, by its node) */
                         hy = wp_is_hair(hair[f], hairs[f], wp_tex_key(bb->h));
-                        q2 = hy && (u->node >= 0x47 || wp_head_node(u->node)) ? WP_HAIR : u->node < 0x47 ? wp_slot_of(u->node) : -1;
+                        q2 = u->waistChain ? WP_WAIST : hy && (u->node >= 0x47 || wp_head_node(u->node)) ? WP_HAIR : u->node < 0x47 ? wp_slot_of(u->node) : -1;
                         e = q2 >= 0 && (dm[q2] == NULL || dm[q2] == wp_empty) ? q2 * 2 : -1;
                     }
                     mode = e < 0 ? 1 : wp_shMode[e] >= 0 ? wp_shMode[e] : (e & 1) ? 0 : 1;

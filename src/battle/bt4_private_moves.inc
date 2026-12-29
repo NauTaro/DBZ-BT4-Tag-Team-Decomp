@@ -2,7 +2,8 @@
 #include "battle/bt4_private_balance.h"
 
 typedef struct Bt4BalanceMoveEdits {
-    s16 skillDonor;         /* fighter + 1; all replacements target Blast 1 slot 0 */
+    s16 skillDonor;         /* fighter + 1 */
+    u8 skillSlot, sourceSkill, skillCost;
     s16 superDonor;         /* fighter + 1, same Blast 2 slot on the donor */
     s16 blastAnimDonor;     /* fighter + 1 */
     s16 throwDonor;         /* fighter + 1 */
@@ -55,6 +56,80 @@ static const Bt4BalanceMoveEdits sBalanceMoves[250] = {
     [228] = {.combo={1, 3, 4, 6}},
 };
 
+static u8 *Bt4Balance_Parameters(s32 chara);
+static const u16 *Bt4Balance_ListRow(s32 chara, s32 row);
+static s32 Bt4V3_Label(const u16 *row, const char *key) {
+    if (!row) return 0;
+    row += 6;
+    for (; *row && *row != 10 && *row != 13; ++row) {
+        const u16 *p = row;
+        const char *q = key;
+        while (*q && *p && *p != 10 && *p != 13) {
+            u16 c = *p++;
+            if (c >= 'A' && c <= 'Z') c += 32;
+            if (c == 0xF3 || c == 0xD3) c = 'o';
+            if (c == 0xED || c == 0xCD) c = 'i';
+            if (c != (u8)*q) break;
+            q++;
+        }
+        if (!*q) return 1;
+    }
+    return 0;
+}
+s32 Bt4V3_NoRetreat(s32 id, s32 slot) {
+    static const u8 skip[250] = {
+        [6] = 8,
+        [8] = 16,
+        [20] = 4,
+        [21] = 8,
+        [24] = 8,
+        [31] = 8,
+        [43] = 16,
+        [57] = 16,
+        [80] = 4,
+        [85] = 8,
+        [92] = 16,
+        [97] = 8,
+        [124] = 8,
+        [130] = 8,
+        [132] = 16,
+        [135] = 8,
+        [146] = 8,
+        [147] = 4,
+        [159] = 8,
+        [168] = 8,
+        [170] = 8,
+        [173] = 8,
+        [189] = 16,
+        [190] = 8,
+        [192] = 16,
+        [195] = 8,
+        [196] = 16,
+        [197] = 16,
+        [199] = 16,
+        [201] = 8,
+        [202] = 8,
+        [216] = 8,
+        [219] = 8
+    };
+    return (u32)id < 250 && slot >= 2 && slot <= 4 && (skip[id] & (1u << slot));
+}
+static void Bt4V3_Combo(Bt4BalanceMoveEdits *e, s32 fighter, s32 from, s32 nth, s32 to) {
+    const u8 *base = Bt4Balance_Parameters(fighter);
+    if (!base) return;
+    for (s32 k = 0; k < 4; k++) {
+        s32 raw = e->combo[k] ? e->combo[k] : base[0x84 + k] + 1;
+        if (raw == from && --nth == 0) { e->combo[k] = to; break; }
+    }
+}
+static void Bt4V3_CopySkill(Bt4BalanceMoveEdits *e, s32 id, s32 src, s32 dest, s32 cost) {
+    if (Bt4Balance_Parameters(id)) {
+        e->skillDonor = id + 1;
+        e->sourceSkill = src;
+        e->skillSlot = dest;
+        e->skillCost = cost;
+    }
+}
 static Bt4BalanceMoveEdits Bt4Balance_MoveEdits(s32 fighter) {
     Bt4BalanceMoveEdits edit = sBalanceMoves[fighter];
     if (!Bt4Balance_UsesOnlineRules()) return edit;
@@ -68,13 +143,59 @@ static Bt4BalanceMoveEdits Bt4Balance_MoveEdits(s32 fighter) {
         case 199: edit.skillDonor = 201; break;
         case 184: edit.blastAnimDonor = 45; break;
     }
+    switch (fighter) {
+        case 21: case 64: case 205: case 220: {
+            static const s8 rows[4][4] = {{4,2,6,1},{4,1,6,2},{4,6,2,1},{1,2,4,1}};
+            s32 row = fighter == 21 ? 0 : fighter == 64 ? 1 : fighter == 205 ? 2 : 3;
+            memcpy(edit.combo, rows[row], 4);
+            if (fighter == 205) { edit.superDonor = 23; edit.superSlot = 0; }
+            if (fighter == 220) edit.step = 4;
+            break;
+        }
+        case 31: Bt4V3_Combo(&edit,fighter,5,1,4); break;
+        case 68: edit.throwDonor = 30; break;
+        case 36: edit.superDonor = 218; edit.superSlot = 2; break;
+        case 48:
+            Bt4V3_Combo(&edit,fighter,2,2,1);
+            if (!edit.combo[0] && !edit.combo[1] && !edit.combo[2] && !edit.combo[3])
+                Bt4V3_Combo(&edit,fighter,2,1,1);
+            break;
+        case 51: Bt4V3_Combo(&edit,fighter,2,1,3); break;
+        case 56: case 165: Bt4V3_Combo(&edit,fighter,6,1,4); break;
+        case 65: Bt4V3_Combo(&edit,fighter,1,2,6); break;
+        case 67: case 100: Bt4V3_Combo(&edit,fighter,1,2,3); break;
+        case 213: Bt4V3_CopySkill(&edit,212,1,1,2); break;
+        case 208: Bt4V3_CopySkill(&edit,2,0,0,2); break;
+        case 70: Bt4V3_CopySkill(&edit,130,0,0,0); edit.superDonor=95; break;
+        case 77: Bt4V3_CopySkill(&edit,230,0,0,0); break;
+        case 78: edit.combo[3] = 6; break;
+        case 88: Bt4V3_Combo(&edit,fighter,6,1,1); break;
+        case 95: edit.combo[3] = 2; break;
+        case 96:
+            Bt4V3_CopySkill(&edit,102,0,0,1);
+            edit.superDonor = 215; edit.superSlot = 0; break;
+        case 121: Bt4V3_Combo(&edit,fighter,5,1,2); break;
+        case 122: case 176: case 229:
+            Bt4V3_CopySkill(&edit,26,0,fighter==176,3); break;
+        case 123: Bt4V3_CopySkill(&edit,140,0,0,0); break;
+        case 137: Bt4V3_CopySkill(&edit,11,0,0,3); break;
+        case 144: Bt4V3_Combo(&edit,fighter,2,1,1); break;
+        case 146: Bt4V3_Combo(&edit,fighter,5,1,6); edit.step=2; break;
+        case 34: Bt4V3_CopySkill(&edit,93,0,0,0); break;
+        case 196: edit.combo[2] = 6; break;
+        case 217: Bt4V3_Combo(&edit,fighter,2,2,3); break;
+        case 223: Bt4V3_Combo(&edit,fighter,4,2,3); break;
+    }
     return edit;
 }
 
 static void *sBalanceText[250];
 static void *sBalanceTables[250];
-static void *sBalanceGoldenBeam;
 static void Bt4Balance_FreeMoves(void);
+static u8 sV3Costs[250][2];
+s32 Bt4V3_GetSkillCost(u32 id, u32 slot) {
+    return id < 250 && slot < 2 ? sV3Costs[id][slot] : 0;
+}
 
 static u8 *Bt4Balance_Parameters(s32 chara) {
     return Bt4_PackEntry(Bt4_CharaPackById(chara, 0), 2);
@@ -97,15 +218,20 @@ static void Bt4Balance_CopySlot(u8 *dst, s32 slot, const u8 *src, s32 sourceSlot
     }
 }
 
-static void Bt4Balance_Skill(u8 *dst, s32 chara, s32 donor) {
+#include "qa7_cell.inc"
+static void Bt4Balance_Skill(u8 *dst, s32 chara, s32 donor, const Bt4BalanceMoveEdits *edit) {
     static const Bt4BalanceColumn columns[] = {
         {0, 0x10, 4}, {0x10, 0x18, 2}, {0x18, 0x38, 4}, {0x38, 0x74, 1},
         {0x74, 0x94, 4}, {0x94, 0xA0, 1}, {0xA0, 0xC8, 4}
     };
+    if (chara==107 && donor<0) {
+        Bt4Balance_CopySlot(dst,0,(u8 *)qa7CellSkill,0,2,columns,sizeof(columns)/sizeof(columns[0]));
+        return;
+    }
     u8 *src = Bt4Balance_Parameters(donor);
     u32 flags;
     if (src == NULL) return;
-    Bt4Balance_CopySlot(dst, 0, src + 0x2C50, 0, 2, columns, sizeof(columns) / sizeof(columns[0]));
+    Bt4Balance_CopySlot(dst, edit->skillSlot, src + 0x2C50, edit->sourceSkill, 2, columns, sizeof(columns) / sizeof(columns[0]));
     if (chara == 73) {
         memcpy(&flags, dst + 8, sizeof(flags));
         flags |= 0x200;
@@ -113,14 +239,21 @@ static void Bt4Balance_Skill(u8 *dst, s32 chara, s32 donor) {
     }
 }
 
-static void Bt4Balance_Super(u8 *dst, s32 slot, const u8 *src) {
+static void Bt4Balance_SuperFrom(u8 *dst, s32 slot, const u8 *src, s32 from) {
     static const Bt4BalanceColumn columns[] = {
         {0, 0x18, 4}, {0x18, 0x24, 2}, {0x24, 0x90, 4}, {0x90, 0x16B, 1},
-        {0x16C, 0x208, 4}, {0x208, 0x220, 2}, {0x220, 0x22C, 1}, {0x22C, 0x244, 4}
+        {0x16C, 0x208, 4}, {0x208, 0x220, 4}, {0x220, 0x22C, 1}, {0x22C, 0x244, 4}
     };
-    Bt4Balance_CopySlot(dst, slot, src, slot, 3, columns, sizeof(columns) / sizeof(columns[0]));
+    Bt4Balance_CopySlot(dst, slot, src, from, 3, columns, sizeof(columns) / sizeof(columns[0]));
 }
 
+#include "bt4_qa05_data.inc"
+static void Qa05_Move(BObjMdl *mdl, s32 slot, u32 *raw, const u32 *off) {
+    u8 *base = (u8 *)raw;
+    ((void **)mdl->unk98)[slot] = base + off[0];
+    mdl->unk84[slot + 2] = base + off[1];
+    for (s32 i=0; i<34; ++i) mdl->anims[261+34*slot+i] = base + off[2+i];
+}
 static void Bt4Balance_Animation(BObjMdl *mdl, s32 donor, s32 first, s32 count) {
     s32 i;
     void *pack = Bt4_CharaPackById(donor, 3);
@@ -165,13 +298,10 @@ static void Bt4Balance_Movement(f32 *dst, s32 points) {
 
 static void Bt4Balance_FreeMoves(void) {
     s32 i;
-    if (sBalanceGoldenBeam != NULL) {
-        Heap_Free(sBalanceGoldenBeam);
-        sBalanceGoldenBeam = NULL;
-    }
     for (i = 0; i < 250; i++) {
         if (sBalanceTables[i] != NULL) Heap_Free(sBalanceTables[i]);
         if (sBalanceText[i] != NULL) Heap_Free(sBalanceText[i]);
+        sV3Costs[i][0] = sV3Costs[i][1] = 0;
         sBalanceTables[i] = NULL;
         sBalanceText[i] = NULL;
     }
@@ -199,7 +329,7 @@ static const u16 *Bt4Balance_ListRow(s32 chara, s32 row) {
 }
 
 static const u16 *Bt4Balance_ReplacementRow(s32 chara, const Bt4BalanceMoveEdits *edit, s32 row) {
-    if (row == 0 && edit->skillDonor) return Bt4Balance_ListRow(edit->skillDonor - 1, 0);
+    if (row == edit->skillSlot && edit->skillDonor) return Bt4Balance_ListRow(edit->skillDonor - 1, edit->sourceSkill);
     if (row == 2 + edit->superSlot && edit->superDonor) {
         return Bt4Balance_ListRow(edit->superDonor - 1, row);
     }
@@ -228,13 +358,14 @@ static s32 Bt4Balance_TitleMatches(const u16 *line, const u16 *title) {
     return line == end && *title == 0;
 }
 
-static u16 *Bt4Balance_AppendControl(u16 *out, s32 donor, const u16 *es, const u16 *en, s32 down) {
+static u16 *Bt4Balance_AppendControl(u16 *out, u16 *limit, s32 donor, const u16 *es, const u16 *en, s32 down) {
     const u16 *line = Bt4_CharaPackById(donor, 1);
     if (line == NULL || *line != 0xFEFF) return out;
     for (++line; *line; line = Bt4Balance_NextLine(line)) {
         if (!Bt4Balance_TitleMatches(line, es) && !Bt4Balance_TitleMatches(line, en)) continue;
         do {
             const u16 *end = Bt4Balance_LineEnd(line);
+            if (end - line + 1 > limit - out) return out;
             while (line < end) {
                 const u16 ch = *line++;
                 *out++ = down && ch == 0x2191 ? 0x2193 : ch;
@@ -266,7 +397,7 @@ static u16 *Bt4Balance_ListText(s32 chara, u16 *text) {
     if (sBalanceText[chara] != NULL) return sBalanceText[chara];
     while (chars < 32768 && text[chars] != 0) chars++;
     if (chars == 32768) return text;
-    data = (void *)Port_GameBigAlloc((chars + 1024) * sizeof(u16));
+    data = (void *)Port_GameBigAlloc((chars + 2048) * sizeof(u16));
     if (data == NULL) return text;
     out = data;
     *out++ = 0xFEFF;
@@ -283,10 +414,40 @@ static u16 *Bt4Balance_ListText(s32 chara, u16 *text) {
             out[3] = label[3];
             out[4] = label[4];
             out[5] = label[5];
+            if (row == edit->skillSlot && edit->skillCost) override = edit->skillCost;
             if (override) out[row < 2 ? 5 : 4] = '0' + override;
             out += 6;
+            if (online && chara == 107 && row == 0) {
+                extern int Port_GameProfileEnglish(void);
+                const char *name = getenv("BT4_PTBR_ROOT") ? "Barreira perfeita" :
+                    Port_GameProfileEnglish() ? "Perfect Barrier" : "Barrera perfecta";
+                while (*name) *out++ = *name++;
+                *out++ = 10; held = 1; continue;
+            }
+            if (online && chara == 70 && row == 0 && donor &&
+                (Bt4V3_Label(label, "barrera") || Bt4V3_Label(label, "barrier"))) {
+                const char *shortName = Bt4V3_Label(label, "barrera") ? "Barrera" : "Barrier";
+                while (*shortName) *out++ = *shortName++;
+                *out++ = 10;
+                held = 1;
+                continue;
+            }
+            if (online && ((chara == 102 && row == 2) || (chara == 70 && row == 2))) {
+                extern int Port_GameProfileEnglish(void);
+                const int en = Port_GameProfileEnglish();
+                const int pt = getenv("BT4_PTBR_ROOT") != NULL;
+                const char *name;
+                if (chara == 102) name = pt ? "Disco Destruidor" : en ? "Destructo Disc" : "Discos destructores";
+                else if (chara == 70) name = pt ? "Disparo Armadilha" : en ? "Trap Shooter" : "Disparador de trampa";
+                else if (row == 3) name = pt ? "Super Onda Explosiva" : en ? "Super Explosive Wave" : "Super onda explosiva";
+                else { name = "Big Bang Kamehameha x100"; out[-3]='1'; out[-2]='5'; out[-1]='0'; }
+                while (*name) *out++ = *name++;
+                *out++=10; held=1; continue;
+            }
             label += 6;
-            while (*label != 0 && *label != '\n' && *label != '\r') *out++ = *label++;
+            const u16 *labelStart = label;
+            while (*label != 0 && *label != '\n' && *label != '\r' &&
+                   (donor == NULL || label - labelStart < 96)) *out++ = *label++;
             *out++ = '\n';
             held = donor != NULL || (chara == 150 && row == 2); /* Hakai is now blockable. */
             if (!Bt4Balance_UsesOnlineRules() && row >= 2 && row <= 3 && rule->damage[row - 2]) {
@@ -312,12 +473,12 @@ static u16 *Bt4Balance_ListText(s32 chara, u16 *text) {
     if (groundThrow) {
         static const u16 es[] = {'L','a','n','z','a','m','i','e','n','t','o',' ','G','i','g','a','n','t','e',0};
         static const u16 en[] = {'G','i','a','n','t',' ','T','h','r','o','w',0};
-        out = Bt4Balance_AppendControl(out, 3, es, en, 1);
+        out = Bt4Balance_AppendControl(out, data + chars + 2047, 3, es, en, 1);
     }
     if (expulsion) {
         static const u16 es[] = {'A','t','a','q','u','e',' ','d','e',' ','E','x','p','u','l','s','i',0xF3,'n',0};
         static const u16 en[] = {'V','a','n','i','s','h','i','n','g',' ','A','t','t','a','c','k',0};
-        out = Bt4Balance_AppendControl(out, 108, es, en, 0);
+        out = Bt4Balance_AppendControl(out, data + chars + 2047, 108, es, en, 0);
     }
     *out = 0;
     sBalanceText[chara] = data;
@@ -336,123 +497,6 @@ void *Bt4Balance_TechCamera(s32 chara, s32 slot) {
     return Bt4_PackEntry(pack, slot + 1);
 }
 
-/* Final Form Frieza's first super is the attack used by Golden Frieza online.
- * Tint a separate copy of its indexed effect textures so the donor keeps his original colors. */
-static void Bt4Balance_RedBeamColor(u8 *rgba) {
-    u8 high = (rgba[0] > rgba[1] ? rgba[0] : rgba[1]);
-    u8 low = (rgba[0] < rgba[1] ? rgba[0] : rgba[1]);
-    if (rgba[2] > high) high = rgba[2];
-    if (rgba[2] < low) low = rgba[2];
-    if (high - low < 4) return;
-    rgba[0] = high;
-    rgba[1] = rgba[2] = low;
-}
-
-static void Bt4Balance_RedBeamClut(u8 *texture, u32 length) {
-    const u32 *header = (const u32 *)texture;
-    u32 count, i;
-    if (length < 8 || header[1] > length / 4) return;
-    count = header[0];
-    if (count > (length - header[1] * 4) / 0x40) return;
-
-    for (i = 0; i < count; ++i) {
-        const u32 *entry = header + header[1] + i * 16;
-        u32 offset, j;
-        u8 *rgba;
-        /* The 256-color RGBA CLUTs have a 0x60-byte GIF transfer header and a 0x20-byte footer. */
-        if (entry[1] == 0 || entry[1] > length / 4 || entry[3] != 0x480) continue;
-        offset = entry[1] * 4;
-        if (entry[3] > length - offset) continue;
-        rgba = texture + offset + 0x60;
-        for (j = 0; j < 256; ++j, rgba += 4) Bt4Balance_RedBeamColor(rgba);
-    }
-}
-
-/* Type 14 sprites multiply the palette by a separate RGBA animation track. */
-static void Bt4Balance_RedBeamSprite(u8 *sprite, u32 length) {
-    const u32 *header = (const u32 *)sprite;
-    u32 i, keys = 0, offset;
-    if (length < 0x20 || header[0] != 0x30303056u ||
-        sprite[4] > (length - 0x20) / 0x20) return;
-    offset = header[2];
-    if (offset > length) return;
-    for (i = 0; i < sprite[4]; ++i) keys += sprite[0x24 + 0x20 * i];
-    if (keys > (length - offset) / 0x40) return;
-    for (i = 0; i < keys; ++i) Bt4Balance_RedBeamColor(sprite + offset + 0x40 * i + 0x30);
-}
-
-static void Bt4Balance_RedBeamTracks(f32 *fields, u32 count) {
-    u32 i;
-    for (i = 0; i < count; ++i) {
-        f32 *rgb = fields + i * 4;
-        f32 high = (rgb[0] > rgb[1] ? rgb[0] : rgb[1]);
-        f32 low = (rgb[0] < rgb[1] ? rgb[0] : rgb[1]);
-        if (rgb[2] > high) high = rgb[2];
-        if (rgb[2] < low) low = rgb[2];
-        rgb[0] = high;
-        rgb[1] = rgb[2] = low;
-    }
-}
-
-/* Type 5 emitters have separate float RGB tracks for start/end, ranges and pulse. */
-static void Bt4Balance_RedBeamParticles(u8 *data, u32 length) {
-    f32 *fields = (f32 *)data;
-    u32 i;
-    if (length < 0x114) return;
-    Bt4Balance_RedBeamTracks(fields, 12);
-    for (i = 0; i < 6; ++i) {
-        f32 *pulse = fields + 0xC0 / 4 + i;
-        f32 high = (pulse[0] > pulse[6] ? pulse[0] : pulse[6]);
-        f32 low = (pulse[0] < pulse[6] ? pulse[0] : pulse[6]);
-        if (pulse[12] > high) high = pulse[12];
-        if (pulse[12] < low) low = pulse[12];
-        pulse[0] = high;
-        pulse[6] = pulse[12] = low;
-    }
-}
-
-static void *Bt4Balance_GoldenBeam(void *source, u32 size) {
-    static const u8 textures[] = {5, 6, 7, 8, 25, 26, 27, 32, 39};
-    static const u8 haloAndTrail[] = {34, 36, 38, 41};
-    const u32 *entries = source;
-    u8 *copy;
-    u32 i;
-    if (sBalanceGoldenBeam != NULL) return sBalanceGoldenBeam;
-    if (source == NULL || size < 43 * 4 || entries[0] < 41 ||
-        (entries[1] & ~3u) < 43 * 4 ||
-        (entries[4] & ~3u) > size - 4 ||
-        *(const u32 *)((const u8 *)source + (entries[4] & ~3u)) != 0x00034021u) return source;
-
-    copy = (u8 *)Port_GameBigAlloc(size);
-    if (copy == NULL) return source;
-    memcpy(copy, source, size);
-    for (i = 0; i < sizeof(textures); ++i) {
-        u32 first = entries[textures[i]] & ~3u;
-        u32 end = entries[textures[i] + 1] & ~3u;
-        if (first < end && end <= size) Bt4Balance_RedBeamClut(copy + first, end - first);
-    }
-    for (i = 10; i <= 24; i += 2) {
-        u32 first = entries[i] & ~3u;
-        u32 end = entries[i + 1] & ~3u;
-        if (first < end && end <= size) Bt4Balance_RedBeamParticles(copy + first, end - first);
-    }
-    for (i = 28; i <= 31; ++i) {
-        u32 first = entries[i] & ~3u;
-        u32 end = entries[i + 1] & ~3u;
-        if (first < end && end <= size) Bt4Balance_RedBeamSprite(copy + first, end - first);
-    }
-    /* Kind 16 billboards make the rings. Kind 17 supplies the ribbon trail. */
-    for (i = 0; i < sizeof(haloAndTrail); ++i) {
-        u32 first = entries[haloAndTrail[i]] & ~3u;
-        u32 end = entries[haloAndTrail[i] + 1] & ~3u;
-        if (first <= end && end <= size && end - first >= 0x30) {
-            Bt4Balance_RedBeamTracks((f32 *)(copy + first), 3);
-        }
-    }
-    sBalanceGoldenBeam = copy;
-    return copy;
-}
-
 static void Bt4Balance_BindMoves(BObjMdl *mdl, s32 chara, u8 *tables) {
 
     Bt4BalanceMoveEdits editData;
@@ -460,7 +504,7 @@ static void Bt4Balance_BindMoves(BObjMdl *mdl, s32 chara, u8 *tables) {
     const Bt4BalanceRule *rule;
     u8 *dst, *src, *pack;
     s32 i, donation, slot;
-    if (chara < 0 || chara >= 250) return;
+    if (chara < 0 || chara >= 250 || !tables) return;
     editData = Bt4Balance_MoveEdits(chara);
     rule = Bt4Balance_Rule(chara);
     mdl->unkA4 = Bt4Balance_ListText(chara, mdl->unkA4);
@@ -468,7 +512,7 @@ static void Bt4Balance_BindMoves(BObjMdl *mdl, s32 chara, u8 *tables) {
     s32 activeCharge;
     memcpy(&activeCharge, tables + 0x30, sizeof(activeCharge));
     const s32 gohanGroundThrow = online && (chara == 18 || chara == 19);
-    if ((online && activeCharge > 0) || gohanGroundThrow || edit->skillDonor || edit->superDonor || edit->throwDonor || edit->step || rule->speed ||
+    if (online || gohanGroundThrow || edit->skillDonor || edit->superDonor || edit->throwDonor || edit->step || rule->speed ||
         edit->combo[0] || edit->combo[1] || edit->combo[2] || edit->combo[3] ||
         chara == 4 || chara == 25 || chara == 167 || chara == 1) {
         dst = sBalanceTables[chara];
@@ -486,7 +530,41 @@ static void Bt4Balance_BindMoves(BObjMdl *mdl, s32 chara, u8 *tables) {
             if (edit->step == 1) dst[0x8A] &= ~1;
             else if (edit->step > 1) dst[0x8A] = edit->step - 2;
             for (i = 0; i < 4; i++) if (edit->combo[i]) dst[0x84+i] = edit->combo[i]-1;
-            if (edit->skillDonor) Bt4Balance_Skill(dst + 0x2C50, chara, edit->skillDonor - 1);
+            if (edit->skillDonor) Bt4Balance_Skill(dst + 0x2C50, chara, edit->skillDonor - 1, edit);
+            if (online) {
+                src = Bt4Balance_Parameters(0);
+                if (src) memcpy(dst + 0x4C, src + 0x4C, sizeof(s32));
+                if (chara == 96) memset(dst + 0x30, 0, 8);
+                if ((chara == 137 || chara == 201 || chara == 204 || chara == 124 || chara == 202 || chara == 216) && src) {
+                    /* On an already staggered target, reuse a standard heavy finish reaction. */
+                    for (i = 0xB; i <= 0xD; ++i) {
+                        u8 react = src[0x100 + 0x30 * i + 0x1B];
+                        if (react) dst[0x100 + 0x30 * i + 0x22] = react;
+                    }
+                }
+                if (chara == 107) Bt4Balance_Skill(dst+0x2C50,107,-1,edit);
+                if (chara == 56 && (src=Bt4Balance_Parameters(93))) {
+                    for (i=1;i<=11;i++) if (i%4)
+                        memcpy(dst+0x25D0+0x34*i,src+0x25D0+0x34*i,4);
+                }
+                if (chara == 220 && (src=Bt4Balance_Parameters(158))) {
+                    u8 *sk=dst+0x2C50, *ref=src+0x2C50;
+                    u32 flags, other;
+                    memcpy(&flags,sk+12,4);memcpy(&other,ref+12,4);
+                    flags=(flags & ~0xD00u)|(other & 0xD00u);
+                    memcpy(sk+12,&flags,4);
+                    sk[0x67]=ref[0x67];
+                    for(i=0x97;i<=0x9D;i+=2) sk[i]=ref[i];
+                    memcpy(sk+0xA4,ref+0xA4,4);
+                }
+                if (chara == 220 || chara == 97) {
+                    u32 flags;
+                    memcpy(&flags, dst + 0x2C5C, 4);
+                    flags = chara == 220 ? flags & ~0x200u : flags | 0x200u;
+                    memcpy(dst + 0x2C5C, &flags, 4);
+                }
+                if (chara == 146 || chara == 220) dst[0x8D] = edit->step - 2;
+            }
             if (chara == 167) {
                 u32 flags;
                 memcpy(&flags, dst + 0x2C5C, sizeof(flags));
@@ -496,7 +574,27 @@ static void Bt4Balance_BindMoves(BObjMdl *mdl, s32 chara, u8 *tables) {
             if (chara == 1) dst[0x29DC + 8] |= 1;
             if (edit->superDonor) {
                 src = Bt4Balance_Parameters(edit->superDonor - 1);
-                if (src != NULL) Bt4Balance_Super(dst + 0x29D0, edit->superSlot, src + 0x29D0);
+                if (src != NULL) Bt4Balance_SuperFrom(dst + 0x29D0, edit->superSlot, src + 0x29D0, edit->superSlot);
+            }
+            if (online) {
+                u8 *sup = dst + 0x29D0;
+                /* #57: B14 Bardock SSJ P2 starts action 0x122 (standing rush,
+                   type 10). P1 is a projectile. Only transfer the landing data. */
+                if (chara == 220 || chara == 74) {
+                    u8 *frost = Bt4Balance_Parameters(230);
+                    u8 type = sup[0x13F];
+                    if (frost && frost[0x29D0+0x13F] == 4 &&
+                        ((chara == 74 && type == 10) ||
+                         (chara == 220 && type >= 4 && type <= 6))) {
+                        frost += 0x29D0;
+                        sup[0x14E] = frost[0x14E];
+                        memcpy(sup+0x1E8, frost+0x1E8, 4);
+                        memcpy(sup+0x1F4, frost+0x1F4, 4);
+                    }
+                }
+                if (chara == 102) Bt4Balance_SuperFrom(sup,0,(u8 *)qDisc,0);
+                if (chara == 70 && (src=Bt4Balance_Parameters(189)) != NULL)
+                    Bt4Balance_SuperFrom(sup,0,src+0x29D0,1);
             }
             if (gohanGroundThrow) {
                 src = Bt4Balance_Parameters(3);
@@ -528,16 +626,20 @@ static void Bt4Balance_BindMoves(BObjMdl *mdl, s32 chara, u8 *tables) {
             }
             sBalanceTables[chara] = dst;
         }
+        sV3Costs[chara][edit->skillSlot] = edit->skillCost;
         mdl->unk904 = (s8 *)dst;
         mdl->unk908 = dst + 0x100;
         mdl->unk910 = dst + 0x2500;
+        if (online && chara == 56) mdl->unk924 = dst + 0x25C0;
         mdl->unk914 = dst + 0x29D0;
         mdl->unk918 = dst + 0x2C50;
     }
     if (edit->skillDonor) {
         donation = edit->skillDonor - 1;
-        Bt4Balance_Animation(mdl, donation, 0x103, 1);
-        mdl->unk84[0] = Bt4_PackEntry(Bt4_CharaPackById(donation, 4), 1);
+        void *anim = Bt4_PackEntry(Bt4_CharaPackById(donation, 3), 0x104 + edit->sourceSkill);
+        if (anim) mdl->anims[0x103 + edit->skillSlot] = anim;
+        void *effect = Bt4_PackEntry(Bt4_CharaPackById(donation, 4), 1 + edit->sourceSkill);
+        if (effect) mdl->unk84[edit->skillSlot] = effect;
     }
     if (edit->blastAnimDonor) {
         Bt4Balance_Animation(mdl, edit->blastAnimDonor - 1, 0x71, chara == 87 ? 0x1F : 6);
@@ -558,31 +660,37 @@ static void Bt4Balance_BindMoves(BObjMdl *mdl, s32 chara, u8 *tables) {
         if (chara == 3) Bt4Balance_Animation(mdl, 31, 0x90, 3);
         if (chara == 203) Bt4Balance_Animation(mdl, 69, 0x90, 3);
         if (chara == 184) Bt4Balance_Animation(mdl, 44, 0x71, 6); /* Saibaman: Kid Trunks ki blasts. */
-        if (chara == 35) Bt4Balance_Animation(mdl, 142, 0x37, 10);
+        /* Vegeta Blue keeps the native B13 Rev 5 rush bank. */
         if (chara == 73) Bt4Balance_Animation(mdl, 59, 0x93, 1);
         if (chara == 77 || chara == 151) Bt4Balance_Animation(mdl, 29, 0x93, 1);
         if (chara == 126 || chara == 230) Bt4Balance_Animation(mdl, 94, 0x93, 1);
-        if (chara == 124 || chara == 201 || chara == 202 || chara == 204 || chara == 216) {
-            Bt4Balance_Animation(mdl, 108, 0x47, 3);
-        }
+        /* Retain the five giants' own height tracks in place of Cell Max's. */
+        if (chara == 17) Bt4Balance_Animation(mdl, 205, 0x56, 3);
+        if (chara == 131) Bt4Balance_Animation(mdl, 29, 0x93, 1);
+        if (chara == 31) Bt4Balance_Animation(mdl, 32, 0x93, 1);
+        if (chara == 51 || chara == 67 || chara == 95 || chara == 100 || chara == 121 || chara == 223)
+            Bt4Balance_Animation(mdl, 33, 0x90, 3);
+        if (chara == 217) Bt4Balance_Animation(mdl, 31, 0x90, 3);
+        if (chara == 51) for (i = 0; i < 3; ++i)
+            if (mdl->anims[0x4A+i]) mdl->anims[0x47+i] = mdl->anims[0x4A+i];
     }
     if (chara == 68) Bt4Balance_Animation(mdl, 36, 0x56, 6);
     if (chara == 134) Bt4Balance_Animation(mdl, 15, 0x93, 1);
     if (chara == 158) Bt4Balance_Animation(mdl, 54, 0x93, 1);
+    if (online) {
+        if (chara == 107) {mdl->anims[0x103]=qa7CellAnim;mdl->unk84[0]=qa7CellFx;}
+        if (chara == 102) Qa05_Move(mdl,0,qDisc,qDiscOff);
+        if (chara == 34) mdl->unk84[3] = qRose; /* Missing second type-18 color track in B14. */
+        if (chara == 96) mdl->unk84[0] = qBarrier;
+        if (chara == 68) { mdl->unk40 = qKi; mdl->unk84[0] = qRedWave; }
+    }
     donation = edit->superDonor - 1;
     slot = edit->superSlot;
     if (donation >= 0) {
         Bt4Balance_Animation(mdl, donation, 0x105 + 0x22 * slot, 0x22);
         pack = Bt4_CharaPackById(donation, 4);
         mdl->unk84[slot + 2] = Bt4_PackEntry(pack, slot + 3);
-        if (chara == 70 && pack != NULL && Bt4Balance_UsesOnlineRules()) {
-            const u32 *entries = (const u32 *)pack;
-            u32 first = entries[slot + 3] & ~3u;
-            u32 end = entries[slot + 4] & ~3u;
-            if (end > first) {
-                mdl->unk84[slot + 2] = Bt4Balance_GoldenBeam(mdl->unk84[slot + 2], end - first);
-            }
-        }
+        if (chara == 70 && online) mdl->unk84[slot + 2] = qTrap;
         pack = Bt4_CharaPackById(donation, 0);
         ((void **)mdl->unk98)[slot] = Bt4_PackEntry(Bt4_PackEntry(pack, 3), slot + 1);
     }

@@ -46,12 +46,14 @@ void Port_DiosViewerEnd(void) {
     PortSpectator_EndBattle();
 }
 void Port_DiosViewerToggleCamera(void) { sDiosFreeCamera=!sDiosFreeCamera;__atomic_add_fetch(&sReset,1,__ATOMIC_RELAXED); }
+#include "photo.inc"
 int PortSpectator_Mode(void) {
+    if(photoBlocked())return 0;
     if(sDiosViewer)return sDiosFreeCamera;
     return (int)spec_clamp(Port_Setting("spectator_mode",Port_Setting("spectator_camera",0)?1:0),0,3);
 }
 void PortSpectator_SetMode(int mode) {
-    mode=(int)spec_clamp(mode,0,3);Port_SettingSave("spectator_mode",mode);
+    photoEnd();mode=(int)spec_clamp(mode,0,3);Port_SettingSave("spectator_mode",mode);
     Port_SettingSave("spectator_camera",mode!=0);Port_SettingsWrite();
     __atomic_add_fetch(&sReset,1,__ATOMIC_RELAXED);
 }
@@ -63,9 +65,9 @@ void PortSpectator_SetSpeed(int speed) { Port_SettingSave("spectator_speed",(int
 int PortSpectator_Zoom(void) { return (int)spec_clamp(Port_Setting("spectator_zoom",100),100,300); }
 void PortSpectator_SetZoom(int zoom) { Port_SettingSave("spectator_zoom",(int)spec_clamp(zoom,100,300));Port_SettingsWrite(); }
 void PortSpectator_ResetCamera(void) { PortSpectator_SetZoom(100);__atomic_add_fetch(&sReset,1,__ATOMIC_RELAXED); }
-void PortSpectator_EndBattle(void) { sCamera.live=0;sLastTick=0;__atomic_store_n(&sInputActive,0,__ATOMIC_RELAXED); }
-void PortSpectator_SetInputActive(int active) { __atomic_store_n(&sInputActive,active!=0,__ATOMIC_RELAXED); }
-int PortSpectator_ConsumesInput(void) { return __atomic_load_n(&sInputActive,__ATOMIC_RELAXED) && PortSpectator_Mode()!=0; }
+void PortSpectator_EndBattle(void) { photoEnd();sCamera.live=0;sLastTick=0;__atomic_store_n(&sInputActive,0,__ATOMIC_RELAXED); }
+void PortSpectator_SetInputActive(int active) { if(!active)photoFlush(); __atomic_store_n(&sInputActive,active!=0,__ATOMIC_RELAXED); }
+int PortSpectator_ConsumesInput(void) { return (!Photo_Play() || sDiosViewer || !Photo_Local()) && __atomic_load_n(&sInputActive,__ATOMIC_RELAXED) && PortSpectator_Mode()!=0; }
 unsigned PortSpectator_FilterButtons(unsigned buttons) {
     return PortSpectator_ConsumesInput()?buttons&(sDiosViewer?0x21009u:0x0009u):buttons;
 }
@@ -79,16 +81,18 @@ int PortSpectator_Camera(const float *native_eye,const float *native_rot,const f
     __atomic_store_n(&sCount,count,__ATOMIC_RELAXED);
     generation=__atomic_load_n(&sReset,__ATOMIC_RELAXED);
     if(generation!=sSeenReset){sSeenReset=generation;sCamera.live=0;}
-    if(!gPortOverlayOpen && __atomic_load_n(&sInputActive,__ATOMIC_RELAXED))PortInput_Spectator((float *)&input);
+    int take=!gPortOverlayOpen && PortSpectator_ConsumesInput();
+    if(take)PortInput_Spectator((float *)&input);else photoFlush();
     if(getenv("BT4_RENDER_TEST") && getenv("BT4_FREE_CAMERA_AUDIT")){input.yaw=.5f;dt=1.f/60;}
     config_zoom=(float)(sDiosViewer?sDiosZoom:PortSpectator_Zoom());
     if(!sCamera.live || (int)config_zoom!=sLastZoom)sCamera.zoom=config_zoom;
+    if(take&&!sDiosViewer)photoApply(&sCamera.zoom,mode,native_rot);
     result=spec_step(&sCamera,mode,PortSpectator_Target(),PortSpectator_Speed(),sCamera.zoom,dt,native_eye,native_rot,targets,count,input,projection[0],projection[1]);
     if(!result)return 0;
     sLastZoom=(int)(sCamera.zoom+.5f);
     if(sDiosViewer)sDiosZoom=sLastZoom;
     else if(sLastZoom!=(int)config_zoom)Port_SettingSave("spectator_zoom",sLastZoom);
-    if(!sDiosViewer&&sZoomHeld&&input.zoom==0)Port_SettingsWrite();
+    if(!sDiosViewer&&(sZoomHeld||sLastZoom!=(int)config_zoom)&&input.zoom==0)Port_SettingsWrite();
     sZoomHeld=input.zoom!=0;
     memcpy(eye,sCamera.eye,16);memcpy(rotation,sCamera.rotation,16);*zoom=sCamera.zoom/100;
     return 1;

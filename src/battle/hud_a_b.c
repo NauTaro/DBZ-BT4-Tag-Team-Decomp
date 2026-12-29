@@ -290,7 +290,10 @@ static void HudTeam_DrawReservePortrait(HudSprite *spr, HudRes *res) {
     const s32 tex = 0;
     res->tex[tex].mark = 0;
     HudSprite_InitTex(spr, res, tex, 0);
-    HudSprite_SetRect(spr, -10, 10, -10, 10);
+    /* Member art includes padding. Keep its native extent: the face lies
+       inside a 64x32 canvas, not at the origin of a 20x20 icon. Both
+       sides have their own sheet. The parent already mirrors its coordinates. */
+    HudSprite_Move(spr, -10, -11);
     HudSprite_SetMirror(spr, screen != 0);
     HudSprite_DrawAt(spr, res, 0, 0x2C00, 0x2CD0);
     res->tex[tex].mark = 0;

@@ -22,9 +22,12 @@ static bool cloudStoreSession(const Sj &reply,Identity &i=identities[2]){
     auto u=reply.find("user");
     auto access=str(reply,"access_token"),refresh=str(reply,"refresh_token");
     if(!str(reply,"error").empty()||u==reply.end()||!u->is_object()||str(*u,"id").size()!=36||access.empty()||access.size()>8192||refresh.empty()||refresh.size()>1024)return false;
-    i.access=std::move(access);i.refresh=std::move(refresh);i.user=str(*u,"id");i.renewAt=SDL_GetTicks()+840000;saveIdentityFor(i);return true;
+    auto previous=i;
+    i.access=std::move(access);i.refresh=std::move(refresh);i.user=str(*u,"id");i.renewAt=SDL_GetTicks()+840000;
+    if(!saveIdentityFor(i)){i=std::move(previous);return false;}
+    return true;
 }
-static bool cloudAuthenticate(long *status=nullptr,bool allowNew=true,Sj *failure=nullptr){
+static bool cloudAuthenticate(long *status=nullptr,bool allowNew=false,Sj *failure=nullptr){
     long httpStatus=0;
     long *requestStatus=status?status:&httpStatus;
     *requestStatus=0;

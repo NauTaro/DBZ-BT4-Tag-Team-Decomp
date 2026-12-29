@@ -293,7 +293,7 @@ typedef struct ViewProgress {
 #define CHRGRID_ID_CUSTOM 0xA3   /* the saved custom characters: selectable like a character */
 #ifdef PORT
 #define CHRGRID_ID_ZW 0x100      /* PC-only cell, past BT4's character IDs */
-#define CHRGRID_MARK_OK(id) ((id) == CHRGRID_ID_CUSTOM || (id) == CHRGRID_ID_ZW)
+#define CHRGRID_MARK_OK(id) ((id) == CHRGRID_ID_CUSTOM || (id) == CHRGRID_ID_ZW || (id)==0x101)
 #else
 #define CHRGRID_MARK_OK(id) ((id) == CHRGRID_ID_CUSTOM)
 #endif

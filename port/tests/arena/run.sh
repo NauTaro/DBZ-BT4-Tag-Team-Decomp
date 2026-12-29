@@ -9,3 +9,5 @@ g++ -std=c++17 -I"$i" -Iport/src/gs "$here/check.cpp" "$i"/imgui{,_draw,_tables,
 gcc -std=gnu11 -O1 -DPORT -Iinclude -Iport/include -Iport/src -w -ffunction-sections -fdata-sections \
     -Wno-error=implicit-function-declaration "$here/selector.c" -Wl,--gc-sections -o "$tmp/selector"
 "$tmp/selector"
+gcc -std=gnu11 -O1 -Wall -Wextra "$here/stage_list.c" -o "$tmp/stage_list"
+"$tmp/stage_list"

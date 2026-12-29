@@ -241,6 +241,9 @@ s32 Battle_Restart(void) {
     BtlAiMgr_FinishAdaptive(BattleResult_GetFlags());
 #endif
     Battle_ResetWork();
+#ifdef PORT
+    {extern void DaimaCutReset(void); DaimaCutReset();}
+#endif
     BtlScene_Reset(0);
     StgFx_Reset();
     BtlGame_Reset();
@@ -270,9 +273,6 @@ s32 Battle_Init(void) {
     StgModel_InitStage();
     BtlChar_AllocAll(TagBattle_Count());
     BtlAiMgr_Init();
-#ifdef PORT
-    BtlAiMgr_StartAdaptive();
-#endif
     BtlCam_Init();
     StgNav_Init();
     BtlGame_Init();
@@ -280,6 +280,8 @@ s32 Battle_Init(void) {
     BtlScene_Init(0);
     Battle_Restart();
 #ifdef PORT
+    /* Battle_Restart and Battle_ResetWork both finish the old round. */
+    BtlAiMgr_StartAdaptive();
     if (getenv("BT4_RENDER_TEST") && getenv("BT4_ZW_TEST_FIGHT")) {
         extern s32 BattleSide_GetStartCostume(s32 side);
         if (BattleSide_GetStartCostume(0) >= 8 || BattleSide_GetStartCostume(1) >= 8) {
@@ -499,6 +501,9 @@ void Battle_Loop(void) {
             Duel_EnterRound(0);
 #endif
             Battle_Restart();
+#ifdef PORT
+            { extern void Elite_ResumeRound(void); Elite_ResumeRound(); }
+#endif
             Battle_GetWork()->flags &= ~BATTLE_FLAG_RESTART;
         }
         if(!TagBattle_Network())Job_Run();

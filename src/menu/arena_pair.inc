@@ -39,14 +39,48 @@ static int Arena_ReadSide(int side,ArenaSideFrame *out) {
     cell=&gCharSel->cells[side][idx];
     int ids[MCHR_CELL_MAX];
     for(i=0;i<count;i++)ids[i]=gCharSel->cells[side][i].id;
+    int expanded=expStart[side]>=0 && expStart[side]+7==count && ids[expStart[side]]==EXP_A21;
+    if(expanded){
+        /* Keep the final seven cells on their own row even when stock rows compact. */
+        int visible=0;
+        for(i=0;i<expStart[side];i++)
+            if(ids[i]>=0 && ids[i]!=MCHR_EMPTY && ids[i]!=MCHR_LOCKED)visible++;
+        for(i=expStart[side]-1;visible%7 && i>=0;i--)
+            if(ids[i]==MCHR_EMPTY||ids[i]==MCHR_LOCKED||ids[i]<0){ids[i]=259;visible++;}
+        for(i=expStart[side]+1;i<count;i++)ids[i]=EXP_WAIT;
+    }
     ArenaVisibleCells(a,ids,count,idx);
+    if(expanded)for(i=0;i<35;i++){
+        if(a[18+i]==259)a[18+i]=MCHR_EMPTY;
+        if(a[18+i]==EXP_A21){a[18+i]=1024+exp21;Arena_Art(exp21,out->art[i]);}
+    }
     a[7]=s->customPlate;out->sets=gCharSel->customRows[side];
     if(s->state==CHARSEL_ST_GRID && cell->id>=MCHR_RANDOM && cell->id<=MCHR_CUSTOM){
         out->tile=2+cell->id-MCHR_RANDOM;return 0;
     }
     if(s->state==CHARSEL_ST_GRID && cell->id==MCHR_ZW){out->tile=1;return 0;}
     if(s->state==CHARSEL_ST_COLOR || s->state==CHARSEL_ST_DONE)color=PORT_COSTUME(s->colorPlate);
-    if(s->state==PORT_ST_ZW || s->state==PORT_ST_ZWFORM || sZwSel[side]>=0 ||
+    int guest=expanded && idx==expStart[side]?exp21:-1;
+    if(s->state==CHARSEL_ST_COLOR && ExpPick(side)>=0)guest=ExpPick(side);
+    if(s->state==CHARSEL_ST_DONE && gPortSelSkin[side]>=8 && TrajeDaima_Es((gPortSelSkin[side]-8)/4))guest=(gPortSelSkin[side]-8)/4;
+    if(guest>=0){
+        PortModInfo info;
+        if(guest>=Port_SkinCount())return 0;
+        skin=guest;mod=Port_SkinMod(skin);
+        if(mod<0||mod>=Port_ModCount())return 0;
+        model=Port_SkinChara(skin);
+        if(TrajeDaima_Es(guest))color=0;
+        if(color<0||color>=Port_SkinCostumes(skin))return 0;
+        a[9]=Port_SkinCostumes(skin);
+        n=1;a[11]=1024+skin;Arena_Art(skin,out->art[35]);
+        if(TrajeDaima_Mostrado(side) && TrajeDaima_Es(skin)){
+            u64 models=TrajeDaima_Modelos(side,(u32)a,(u8*)out,skin);n=(u32)models;form=models>>32;
+        }
+        Port_ModGetInfo(mod,&info);
+        memcpy(out->name,info.white[0]?info.white:info.name,info.white[0]?sizeof info.white:sizeof info.name);
+        memcpy(out->title,info.yellow,sizeof info.yellow);
+        out->name[sizeof out->name-1]=0;out->title[sizeof out->title-1]=0;
+    }else if(s->state==PORT_ST_ZW || s->state==PORT_ST_ZWFORM || sZwSel[side]>=0 ||
        (s->state==CHARSEL_ST_DONE && gPortSelSkin[side]>=8)){
         PortModInfo m;
         if(zcount<1 || zcount>PORT_ZW_MAX)return 0;
@@ -96,6 +130,7 @@ static int Arena_ReadSide(int side,ArenaSideFrame *out) {
         model=s->state==CHARSEL_ST_DONE?s->picked:s->chara;
         if(model<0 || model>=250 || (model>=MCHR_RANDOM && model<=MCHR_EMPTY))return 0;
         a[9]=ChrTbl_WrapCostume(model,NULL);
+        if(s->state==CHARSEL_ST_COLOR && expPlate[side]>=0)a[9]=gCharSel->colorCount[side];
         if(color==-2 && Bt4_DamageSlot(model)==-2)++a[9];
         else if(color<0 || color>=8 || color>=a[9])return 0;
         n=cell->formCount;if(n>7)n=7;

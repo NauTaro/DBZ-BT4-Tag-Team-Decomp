@@ -11,7 +11,7 @@
  *   BT3_NET_JOIN=<address>:<port>   connect to a host, be player 2
  *   BT3_NET_DELAY=<n>               a player's input takes effect n blanks after it was made (default 2): the time
  *                                   the other side has to receive it without the game having to wait
- *   BT3_NET_SCRIPT=<file>           testing: the local player's input comes from a table (36 bytes per blank: pad
+ *   BT3_NET_SCRIPT=<file>           offline lab builds only: the local player's input comes from a table (36 bytes per blank: pad
  *                                   1, pad 2; written by BT3_PAD_TABLE=<file> during an ordinary run), not from
  *                                   the keyboard or a controller
  *   BT3_NET_LOSS=<percent>, BT3_NET_LAG=<ms>   testing: drop that share of the packets sent / hold each one back
@@ -41,6 +41,7 @@ typedef int socklen_t;
 #define closesocket close
 #endif
 #include "gs_internal.h"
+#include "arena_stage_list.h"
 #include "zw_sync.h"
 #include "zw_modnet.h"
 
@@ -314,6 +315,34 @@ int Port_NetRankedSelectTimer(void) { return (sRules & RULE_RANKED_SELECT_TIMER)
 #define CAP_ZW_OWNER_ROSTER 512u
 #define CAP_ZW_FAST_TRANSFER 1024u
 #define CAP_EXCLUSIVE_COSTUMES 2048u
+/* Shared pads must mean the same thing on both sides. Agree once before
+   character select. The existing rules word also reaches late spectators. */
+#define CAP_STAGE_LIST 4096u
+#define RULE_STAGE_LIST (1u << 14)
+/* New grouping and vertical repeat both affect shared navigation. */
+#define CAP_STAGE_LIST_V2 8192u
+#define CAP_MUSIC_GROUPS 32768u
+#include "plat_songs.h"
+#define CAP_KISEKI 16384u
+/* Negotiate the extra row independently. TEST 18 still gets its original 23. */
+static int sOst, sKiseki;
+static uint32_t local_music_caps(void) {
+    const int n=Port_OstReady();
+    return (n>=PORT_UT_COUNT ? CAP_MUSIC_GROUPS : 0) | (n==PORT_OST_COUNT ? CAP_KISEKI : 0);
+}
+static void agree_music(uint32_t peer) {
+    const uint32_t common=peer & local_music_caps();
+    sOst=(common & CAP_MUSIC_GROUPS)!=0;
+    sKiseki=sOst && (common & CAP_KISEKI)!=0;
+}
+static uint32_t shared_music_caps(void) {
+    return (sOst ? CAP_MUSIC_GROUPS : 0u) | (sKiseki ? CAP_KISEKI : 0u);
+}
+#define RULE_STAGE_LIST_V2 (1u << 15)
+static int stage_list_offer(void) {
+    extern int Port_Setting(const char *, int);
+    return Port_Setting("arena_select", 0) != 0;
+}
 static int sExclusiveCostumes;
 extern int Port_ExclusiveCostumeAssetsReady(void);
 #define CAP_WHEELO_THROW_FIX 32u
@@ -402,6 +431,8 @@ static int relay_delay_floor(int rttMs, int speed, int rollback) {
     return delay < 1 ? 1 : delay > 30 ? 30 : delay;
 }
 
+#include "fair_input.h"
+#include "fair_windows.h"
 static int sMode = -1; /* 0 off, 1 host, 2 join */
 static int sSock = -1, sMe, sDelay = 2, sConnected, sLoss, sLagMs;
 
@@ -1198,10 +1229,13 @@ static uint32_t spec_check(const uint8_t *pkt, int n) {
     if (v[2] != FP_MARK && fp_required()) {
         return SPEC_NO_DATA; /* (says no data: a copy of 0.1.37, see FP_PEER_REQUIRED) */
     }
-    if (sSpecOpen && sWheeloThrowFix) {
+    if (sSpecOpen && (sOst || sWheeloThrowFix || (sRules & RULE_STAGE_LIST))) {
+        uint32_t required = shared_music_caps() | (sWheeloThrowFix ? CAP_WHEELO_THROW_FIX : 0) |
+                            ((sRules & RULE_STAGE_LIST) ? CAP_STAGE_LIST : 0) |
+                            ((sRules & RULE_STAGE_LIST_V2) ? CAP_STAGE_LIST_V2 : 0);
         uint32_t cap = 0;
         if (n >= 36 + NAME_LEN) memcpy(&cap, pkt + 32 + NAME_LEN, sizeof(cap));
-        if ((cap & (0xFFFF0000u | CAP_WHEELO_THROW_FIX)) != (CAP_MARK | CAP_WHEELO_THROW_FIX))
+        if ((cap & (0xFFFF0000u | required)) != (CAP_MARK | required))
             return SPEC_NO_VERSION;
     }
     return spec_allowed() ? 0 : SPEC_NO_OFF;
@@ -1211,8 +1245,8 @@ static void spec_setup_send(const struct sockaddr_in *to) {
     uint32_t s[12 + 2 * NAME_LEN / 4] = {MAGIC, T_SPEC_SETUP, SPEC_VERSION, NET_VERSION, (uint32_t)sDelay, sRules, sSeed, sOpts[0], sOpts[1], 1, sLogN};
     memcpy(&s[11], sNames[0], NAME_LEN);
     memcpy(&s[11 + NAME_LEN / 4], sNames[1], NAME_LEN);
-    s[11 + 2 * NAME_LEN / 4] = CAP_MARK | CAP_WHEELO_THROW_FIX;
-    net_send(s, (int)(sizeof(s) - (sWheeloThrowFix ? 0 : sizeof(s[0]))), to);
+    s[11 + 2 * NAME_LEN / 4] = CAP_MARK | shared_music_caps() | (sWheeloThrowFix ? CAP_WHEELO_THROW_FIX : 0);
+    net_send(s, (int)(sizeof(s) - ((sOst || sWheeloThrowFix) ? 0 : sizeof(s[0]))), to);
 }
 
 /* The host: a spectator's greeting. */
@@ -1683,6 +1717,7 @@ static int spec_packet(const uint8_t *pkt, int n, const struct sockaddr_in *from
             if (n >= 48 + 2 * NAME_LEN) {
                 uint32_t cap;
                 memcpy(&cap, pkt + 44 + 2 * NAME_LEN, sizeof(cap));
+                agree_music(cap);
                 sWheeloThrowFix = (cap & (0xFFFF0000u | CAP_WHEELO_THROW_FIX)) == (CAP_MARK | CAP_WHEELO_THROW_FIX);
             }
             memcpy(sNames[0], pkt + 44, NAME_LEN);
@@ -1775,7 +1810,7 @@ static void spec_hello_send(const struct sockaddr_in *to, int asking) {
     }
     memcpy(&hello[7], sMyName, NAME_LEN);
     hello[7 + NAME_LEN / 4] = (uint32_t)asking;
-    hello[8 + NAME_LEN / 4] = CAP_MARK | CAP_WHEELO_THROW_FIX;
+    hello[8 + NAME_LEN / 4] = CAP_MARK | CAP_WHEELO_THROW_FIX | CAP_STAGE_LIST | CAP_STAGE_LIST_V2 | local_music_caps();
     net_send(hello, sizeof(hello), to);
 }
 
@@ -1967,8 +2002,14 @@ static int receive(void) {
                     sZwFastTransfer = sZwDirectWanted && (offer & cap & CAP_ZW_FAST_TRANSFER);
                     sExclusiveCostumes = (cap & CAP_EXCLUSIVE_COSTUMES) && Port_ExclusiveCostumeAssetsReady();
                     sWheeloThrowFix = !Port_RankedActive() && (cap & CAP_WHEELO_THROW_FIX) != 0;
+                    agree_music(cap);
                     sAdaptive = sAdaptiveOffer && sOptRoll == -2 && sAutoDelay && (cap & CAP_ADAPTIVE_TIMING);
                     sRankedRequeueSupported = Port_RankedActive() && (cap & CAP_RANKED_REQUEUE);
+                    sRules &= ~(RULE_STAGE_LIST | RULE_STAGE_LIST_V2);
+                    if ((cap & CAP_STAGE_LIST) && stage_list_offer()) {
+                        sRules |= RULE_STAGE_LIST;
+                        if (cap & CAP_STAGE_LIST_V2) sRules |= RULE_STAGE_LIST_V2;
+                    }
                     sRules &= ~RULE_RANKED_SELECT_TIMER;
                     if (Port_RankedActive() && (cap & CAP_RANKED_SELECT_TIMER)) sRules |= RULE_RANKED_SELECT_TIMER;
                 }
@@ -1983,7 +2024,7 @@ static int receive(void) {
             memcpy(sNames[0], sMyName, NAME_LEN);
             sPeer = from; /* the host learns the other side's address from its greeting */
             sConnected = 1;
-            ack[TIMING_CONFIG_WORD] = CAP_MARK | (sAdaptive ? CAP_ADAPTIVE_TIMING : 0) |
+            ack[TIMING_CONFIG_WORD] = CAP_MARK | shared_music_caps() | (sAdaptive ? CAP_ADAPTIVE_TIMING : 0) |
                 (sRankedRequeueSupported ? CAP_RANKED_REQUEUE : 0) |
                 (sZwDirectWanted ? CAP_Z_WARRIORS : 0) |
                 (sZwDirectFallback ? CAP_ZW_STOCK_RESTART : 0) |
@@ -2020,6 +2061,7 @@ static int receive(void) {
                     uint32_t cap;
                     memcpy(&cap, pkt + TIMING_CONFIG_WORD * 4, 4);
                     if ((cap & 0xFFFF0000u) == CAP_MARK) {
+                        agree_music(cap);
                         sAdaptive = sAdaptiveOffer && (cap & CAP_ADAPTIVE_TIMING);
                         sRankedRequeueSupported = Port_RankedActive() && (cap & CAP_RANKED_REQUEUE);
                         sZwDirectWanted = (cap & CAP_Z_WARRIORS) && zw_quick_offer();
@@ -2056,6 +2098,9 @@ static int receive(void) {
             }
         } else if (type == T_INPUT && n >= IN_HEAD && (sConnected || sMode == 1)) { /* (the joining side: not before the host's answer) */
             uint32_t base, count, i, other = (uint32_t)!sMe;
+            memcpy(&base, pkt + 8, 4);
+            memcpy(&count, pkt + 12, 4);
+            if (!fair_packet(pkt,n,base,count,sHave[other],sTick,sIn[other])) continue;
             {
                 uint64_t at = SDL_GetTicksNS();
                 if (sInLastNs != 0 && at - sInLastNs > sInGapNs) {
@@ -2064,8 +2109,6 @@ static int receive(void) {
                 sInLastNs = at;
                 sInPkts++;
             }
-            memcpy(&base, pkt + 8, 4);
-            memcpy(&count, pkt + 12, 4);
             memcpy(&sTheirAhead, pkt + 16, 4);
             if (sMode == 1 && !sConnected) {
                 sPeer = from;
@@ -2172,6 +2215,7 @@ static void net_start(int role, const char *host, const char *join) {
     fp_wait();
     sMode = role;
     sConnected = 0;
+    sOst = sKiseki = 0;
     sWheeloThrowFix = 0;
     sTick = 0;
     memset(sIn, 0, sizeof(sIn));
@@ -2316,9 +2360,13 @@ static void net_start(int role, const char *host, const char *join) {
     sTheirAhead = 0;
     sBalance = 0;
     sRollbacks = sRollTicks = sStalls = 0;
-    if (getenv("BT3_NET_SCRIPT") != NULL) {
+    if (sScript) { fclose(sScript); sScript=NULL; }
+    if (sSession) fair_online_process();
+#ifdef BT4_OFFLINE_NET_LAB
+    if (!sSession && getenv("BT3_NET_SCRIPT") != NULL) {
         sScript = fopen(getenv("BT3_NET_SCRIPT"), "rb");
     }
+#endif
     memset(&local, 0, sizeof(local));
     local.sin_family = AF_INET;
     local.sin_addr.s_addr = htonl(getenv("BT4_RENDER_TEST") && getenv("BT4_NET_TEST_LOOPBACK") ? INADDR_LOOPBACK : INADDR_ANY);
@@ -2419,7 +2467,8 @@ static void net_start(int role, const char *host, const char *join) {
             uint32_t hello[5 + NAME_LEN / 4] = {MAGIC, T_HELLO, NET_VERSION};
             memcpy(&hello[3], sMyName, NAME_LEN);
             hello[3 + NAME_LEN / 4] = sOpts[1];
-            hello[4 + NAME_LEN / 4] = CAP_MARK | 3 | zw_quick_offer() | (sAdaptiveOffer ? CAP_ADAPTIVE_TIMING : 0) |
+            hello[4 + NAME_LEN / 4] = CAP_MARK | 3 | local_music_caps() | zw_quick_offer() | (sAdaptiveOffer ? CAP_ADAPTIVE_TIMING : 0) |
+                (stage_list_offer() ? (CAP_STAGE_LIST | CAP_STAGE_LIST_V2) : 0) |
                 (Port_ExclusiveCostumeAssetsReady() ? CAP_EXCLUSIVE_COSTUMES : 0) |
                 (Port_RankedActive() ? CAP_RANKED_REQUEUE | CAP_RANKED_SELECT_TIMER : CAP_WHEELO_THROW_FIX);
             fprint_send(&sPeer);
@@ -2595,6 +2644,8 @@ static void net_start(int role, const char *host, const char *join) {
         memcpy(sIn[1][i], kIdle, PAD);
     }
     sHave[0] = sHave[1] = (uint32_t)sDelay + 1;
+    if (getenv("BT4_RENDER_TEST") && getenv("BT4_MAP_BROWSE_TEST"))
+        fprintf(stderr, "bt4: stage controls=%s mode=%d\n", (sRules & RULE_STAGE_LIST_V2) ? "list-v2" : (sRules & RULE_STAGE_LIST) ? "list" : "grid", sMode);
     if (getenv("BT4_RENDER_TEST") && getenv("BT4_BALANCE_WIRE_AUDIT"))
         fprintf(stderr, "bt4: negotiated Wheelo throw rule=%d\n", sWheeloThrowFix);
     if (sMode == 3) {
@@ -2727,14 +2778,18 @@ static void sample_local(unsigned tick) {
         if (fseek(sScript, (long)tick * 2 * PAD, SEEK_SET) == 0 && fread(both, 1, sizeof(both), sScript) == sizeof(both)) {
             memcpy(mine, both + sMe * PAD, PAD);
         }
-    } else {
-        /* Sample after the pacing wait. The render thread owns event pumping
-           in threaded builds (PortInput_Fresh respects this). Keep existing
-           input deadlines and never rewrite an already queued input. */
-        extern int GsGpu_Enabled(void);
-        extern void PortInput_Fresh(void);
-        if (GsGpu_Enabled()) PortInput_Fresh();
-        if (!Port_PadRead(0, mine)) memcpy(mine, kIdle, PAD);
+    } else if (!Port_PadRead(0, mine)) {
+        memcpy(mine, kIdle, PAD);
+    }
+    /* Stage selection uses pad 0 in both ranked and quick matches.
+       Store only filtered input, so even an older peer reads the same taps. */
+    {
+        extern int ModernMapPadActive(void);
+        static ArenaStageInput stagePad;
+        if(sSession && sMe==0 && ModernMapPadActive())
+            mine[0]=ArenaStageSample(&stagePad,mine[0]);
+        else
+            memset(&stagePad,0,sizeof stagePad);
     }
     {extern void Port_DevRulesEncode(unsigned char *);Port_DevRulesEncode(mine+8);}
     memcpy(sIn[sMe][at % RING], mine, PAD);
@@ -3255,6 +3310,17 @@ void Port_NetBeginTick(unsigned tick) {
         if(result==1)Port_UiRankedSettlement(rating,delta);
         return;
     }
+#ifdef _WIN32
+    if(sMode!=3 && !sResim && !Port_NetWarp()){
+        extern int Bt4FairBlocked(void);
+        int blocked=Bt4FairBlocked();
+        if(blocked){
+            Port_UiNotice(blocked==1?"Sistema de combate automatizado detectado en tu instalación":"AC03: no se pudo iniciar la verificación.");
+            Port_NetLeave();
+            return;
+        }
+    }
+#endif
     sTick = tick;
     if (sMode == 3) {
         spec_tick(tick);
@@ -3541,6 +3607,17 @@ int Port_NetSession(void) {
     return Port_NetActive() && sSession;
 }
 
+int Port_NetOst(void) {
+    return Port_NetSession() ? (sOst ? PORT_UT_COUNT+sKiseki : 0) : Port_OstReady();
+}
+int Port_NetStageList(void) {
+    return Port_NetSession() && (sRules & RULE_STAGE_LIST) != 0;
+}
+
+int Port_NetLegacyStageList(void) {
+    return Port_NetStageList() && !(sRules & RULE_STAGE_LIST_V2);
+}
+
 int Port_NetExclusiveCostumes(void) {
     return Port_NetSession() && sConnected && !sFromLobby && sMode != 3 && sExclusiveCostumes;
 }
@@ -3689,12 +3766,23 @@ int Port_NetPrepareWarriors(void) {
         }
         Port_UiBanner(NULL, 0);
         if (Zws_State(sZwDirect) != 1 || sGone || sDataBad) {
-            Port_UiNotice(Zws_Error(sZwDirect));
+            /* The outer connection deadline and disconnects can interrupt a
+               healthy transfer, leaving the character layer with no error. */
+            const char *why = Zws_Error(sZwDirect);
+            if (sDataBad) why = kDataDiffer;
+            else if (!why || !why[0])
+                why = sGone ? "Connection closed while sharing Z Warriors."
+                            : PortZw_Localize("Sharing characters timed out. No match was started.");
+            fprintf(stderr,"bt3: warriors net: exit at %u%% after %llu ms (gone=%d data=%d stock=%d): %s\n",
+                    Zws_Progress(sZwDirect), (unsigned long long)((SDL_GetTicksNS()-began)/1000000u),
+                    sGone, sDataBad, sZwDirectStock, why);
+            Port_UiNotice(why);
             zw_direct_release();
             Port_NetLeave();
             return 0;
         }
         if (!PortZw_NetActive()) {
+            fprintf(stderr, "bt3: warriors net: catalog committed but inactive (stock=%d)\n", sZwDirectStock);
             Port_UiNotice("The shared Z Warriors roster did not finish loading.");
             zw_direct_release();
             Port_NetLeave();
@@ -4577,22 +4665,24 @@ int Port_LobbyOther(void) {
 }
 
 /* ---- Tenkaichi Budokai Online (menu/port_tbo.c), the game's own screens for the room-code lobby ----
-   The player's name is kept in online_name.txt beside the program. "Train While Waiting": the screens are left with
+   The player's name is kept in BT4 Online Profile/online_name.txt. "Train While Waiting": the screens are left with
    the room still open; from then on Port_LobbyAuto (each blank) polls it, and when the other player comes the
    session begins wherever the game is (it starts from the game's first moment anyway). */
 static int sLobbyBg;
 
 /* The player's name: the setting net_name (the settings file's, which Dragon Net Battle's window and Tenkaichi
-   Budokai Online's Profile both write), else online_name.txt beside the program (where Profile alone wrote it
+   Budokai Online's Profile both write), else BT4 Online Profile/online_name.txt (where Profile alone wrote it
    before: a game started with its own settings file, BT3_SETTINGS, kept the shared file's name). */
 extern void Port_SettingText(const char *name, const char *def, char *out, int size);
 extern void Port_SettingTextSave(const char *name, const char *value);
 extern void Port_SettingsWrite(void);
+extern void Bt4ProfileName(char *,size_t,const char *);
 const char *Port_NetNameGet(void) {
     static int loaded;
     if (!loaded) {
         char set[64];
-        FILE *f;
+        char line[64] = "";
+        Bt4ProfileName(line,sizeof(line),NULL);
         loaded = 1;
         if (strcmp(sMyName, "Player") != 0) {
             return sMyName; /* (a name given before it was first asked for: BT3_NET_NAME, tests) */
@@ -4602,31 +4692,18 @@ const char *Port_NetNameGet(void) {
             Port_NetNameSet(set);
             return sMyName;
         }
-        f = fopen("online_name.txt", "rb");
-        if (f != NULL) {
-            char line[64] = "";
-            size_t n = fread(line, 1, sizeof(line) - 1, f);
-            fclose(f);
-            line[n] = 0;
-            line[strcspn(line, "\r\n")] = 0;
-            if (line[0] != 0) {
-                Port_NetNameSet(line);
-            }
-        }
+        line[strcspn(line, "\r\n")] = 0;
+        if(line[0])Port_NetNameSet(line);
     }
     return sMyName;
 }
 
 void Port_NetNameSave(const char *name) {
-    FILE *f;
     Port_NetNameSet(name);
     Port_SettingTextSave("net_name", sMyName);
     Port_SettingsWrite();
-    f = fopen("online_name.txt", "wb");
-    if (f != NULL) {
-        fputs(sMyName, f);
-        fclose(f);
-    }
+    Bt4ProfileName(NULL,0,sMyName);
+
 }
 
 void Port_LobbyBackground(int on) {

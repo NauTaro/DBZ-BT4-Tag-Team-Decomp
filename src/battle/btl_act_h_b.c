@@ -2,6 +2,8 @@
 #include "battle/bt4_private_balance.h"
 extern s32 TagBattle_IsActorLoading(s32 actor);
 extern void Bt4_SpendTransformKi(void *chr, s32 amount);
+extern s32 Bt4Balance_UsesOnlineRules(void);
+extern void Bt4V3_TransformPayment(void *chr, s32 target, s32 amount);
 extern s32 Bt4_HasRecoveryVariant(void *chr);
 #include "battle/btl_act_h.h"
 #include "battle/bt4_balance.h"
@@ -712,7 +714,7 @@ void BtlActChange_Finish(BtlActHChr *chr) {
  * 0xEC: transformation. Lead-in 0x177 (camera cut 4), loop 0x178 until the model is in memory, closing 0x179
  * (camera cut 6, voice 0x22). Pushes back with BtlActChange_PushBack during the lead-in and the loop.
  */
-s32 BtlAct_TransformA(BtlActHChr *chr, s32 phase) {
+s32 Bt4NormalTransformA(BtlActHChr *chr, s32 phase) {
     BtlActHPose *pose;
     s32 waiting;
 #ifdef BT4_TAG_TEAM_EXPANDED
@@ -765,7 +767,7 @@ s32 BtlAct_TransformA(BtlActHChr *chr, s32 phase) {
             BtlActChange_PushBack(chr);
             if (BtlChange_IsLoadedFor(chr->player)) {
                 BtlAnim_Request(chr, 0x179, 0.0f);
-                Bt4_SpendTransformKi(chr, chr->form.cost);
+                Bt4V3_TransformPayment(chr, chr->form.chara, chr->form.cost);
                 BtlChange_SetReady(chr->player);
             }
             break;
@@ -858,6 +860,8 @@ s32 BtlAct_TransformB(BtlActHChr *chr, s32 phase) {
             if (BtlChange_IsLoadedFor(chr->player)) {
                 BtlAnim_Request(chr, 0x191, 0.0f);
                 /* Removed by BT4 at 0x1FE4CC. */
+                if (Bt4Balance_UsesOnlineRules())
+                    Bt4V3_TransformPayment(chr, BtlChar_TestFlag(chr, 0xBE) ? -2 : -1, 60000);
                 BtlChange_SetReady(chr->player);
             }
             break;
@@ -922,7 +926,7 @@ s32 BtlAct_TransformC(BtlActHChr *chr, s32 phase) {
             if (BtlAnim_Advance(chr, 0)) {
                 if (BtlChange_IsLoadedFor(chr->player)) {
                     BtlAnim_Request(chr, 0x179, 0.0f);
-                    Bt4_SpendTransformKi(chr, chr->form.cost);
+                    Bt4V3_TransformPayment(chr, chr->form.chara, chr->form.cost);
                     BtlChange_SetReady(chr->player);
                 }
             }
@@ -1033,7 +1037,7 @@ s32 BtlAct_TransformD(BtlActHChr *chr, s32 phase) {
             }
             if (BtlAnim_Advance(chr, 0) && BtlChange_IsLoadedFor(chr->player)) {
                 BtlAnim_Request(chr, 0x179, 0.0f);
-                Bt4_SpendTransformKi(chr, chr->form.cost);
+                Bt4V3_TransformPayment(chr, chr->form.chara, chr->form.cost);
                 BtlChange_SetReady(chr->player);
             }
             BtlPartner_StepAnim(chr);
@@ -1134,7 +1138,7 @@ s32 BtlAct_TransformE(BtlActHChr *chr, s32 phase) {
             waiting = 1;
             if (BtlChange_IsLoadedFor(chr->player)) {
                 BtlAnim_Request(chr, 0x179, 0.0f);
-                Bt4_SpendTransformKi(chr, chr->form.cost);
+                Bt4V3_TransformPayment(chr, chr->form.chara, chr->form.cost);
                 BtlChange_SetReady(chr->player);
             }
             break;
@@ -1915,6 +1919,15 @@ void BtlSkill_Apply(BtlActIChr *chr, s32 slot) {
         break;
     }
 
+    if (slot == 1 && Bt4Balance_UsesOnlineRules()) {
+        extern s32 BtlCharApi_GetChara(s32 objId), BattleSide_GetObjId(s32 side);
+        s32 fighter = BtlCharApi_GetChara(BattleSide_GetObjId(chr->player));
+        if (fighter == 220) {
+            attr &= ~0x200;
+            ki = BtlMember_GetActiveGauge(chr)->kiMax;
+        }
+        if (fighter == 97) attr |= 0x200;
+    }
     if (attr & 0x200) {
         ki = BtlMember_GetActiveGauge(chr)->kiMax;
         BtlMember_AddMaxPower(chr, 30000);
@@ -2059,6 +2072,9 @@ s32 BtlChar_WarriorKaioken(s32 objId) {
  * 0xFD / 0xFE: skill of slot 0 / 1, the plain kind: plays the skill animation and applies the skill at the start
  * (or at the end with attribute 0x80), then returns to action 0xB.
  */
+static s32 Bt4V3_AnchorWave(s32 fighter, s32 cls) {
+    return cls == 0 && (fighter == 154 || fighter == 199 || fighter == 77 || fighter == 70);
+}
 s32 BtlAct_SkillBasic(BtlActIChr *chr, s32 phase) {
     s32 cls = BtlAct_GetCurrentClass(chr);
     s32 attr = BtlSkill_GetFlags(chr, cls);
@@ -2087,6 +2103,15 @@ s32 BtlAct_SkillBasic(BtlActIChr *chr, s32 phase) {
         if (!BtlChar_TestFlag(chr, 0xE) && !BtlChar_TestFlag(chr, 0xF)) {
             BtlChar_SetHeldFlag(chr, 0xE);
         }
+        s32 anchor = 0;
+        if (Bt4Balance_UsesOnlineRules()) {
+            extern void BtlAnim_SetDuration(BtlActIChr *, f32);
+            extern s32 BtlCharApi_GetChara(s32), BattleSide_GetObjId(s32);
+            s32 fighter = BtlCharApi_GetChara(BattleSide_GetObjId(chr->player));
+            anchor = Bt4V3_AnchorWave(fighter, cls);
+            if (cls == 1 && fighter == 220) BtlAnim_SetDuration(chr, 1.00f);
+            if (cls == 1 && fighter == 97) BtlAnim_SetDuration(chr, 1.25f);
+        }
         if (BtlAnim_Advance(chr, 0)) {
             BtlAct_Request(chr, 0xB);
             if (attr & 0x80) {
@@ -2094,8 +2119,12 @@ s32 BtlAct_SkillBasic(BtlActIChr *chr, s32 phase) {
             }
             BtlChar_SetFlag(chr, 0x9A);
         }
+        if (anchor) {
+            BtlActIPose *pose = BtlChar_GetPos(chr);
+            pose->unk98 = pose->unk9C = 0.0f;
+        }
         BtlMove_Step(chr, 6, 6, 7, 0.0f, BTL_KMH(100.0f));
-        BtlMove_ApplyGravity(chr);
+        if (!anchor) BtlMove_ApplyGravity(chr);
         if (BtlSkill_GetFlags(chr, cls) & 0x1000000) {
             BtlChar_SetFlag(chr, 0x42);
             BtlChar_SetFlag(chr, 0x43);

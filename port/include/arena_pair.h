@@ -1,5 +1,8 @@
 #ifndef BT4_ARENA_PAIR_H
 #define BT4_ARENA_PAIR_H
+#include "arena_stage_list.h"
+enum { ARENA_STAGE_PULSE_TICKS = 90 };
+enum { ARENA_LIST = 1, ARENA_LIST_GRID_INPUT = 2 };
 /* No game pointers cross this boundary. The first 56 words retain the r3 layout.
    Grid entries >= 1024 are Z roster positions. Never look them up as base IDs. */
 typedef struct {
@@ -11,6 +14,8 @@ typedef struct {
 } ArenaSideFrame;
 typedef struct {
     int visible,stage,col,row,rows,focus,cursor,count,grid[6],tracks[5],age,ready,preview,exitTick,clock,focusAge,moveAge,dir;
+    int local,pos,total,start,ids[ARENA_LINES],variants[ARENA_LINES],committed,committedId;
+    int grouped,opened,heading,groupSize,ordinal[ARENA_LINES];
 } ArenaMapFrame;
 typedef struct { ArenaSideFrame p[2]; ArenaMapFrame map; } ArenaPairFrame;
 /* Only compact the presentation snapshot. Never reorder the game or the network selection. */
@@ -31,5 +36,18 @@ static inline void ArenaVisibleCells(int *a,const int *ids,int count,int cursor)
     a[5]=first;a[6]=rows;
     for(i=0;i<35;i++)a[18+i]=first*7+i<n?visible[first*7+i]:164;
 }
+int Port_NetStageList(void);
+int Port_NetLegacyStageList(void);
+int ModernMapDirection(int selecting);
+int ModernMapLocal(void);
+int ModernMapControls(void);
+int ModernMapTrack(const int *,int);
+int ModernMapMusic(void);
+int ModernMapStep(int*,int,int,int);
+int ModernMapCommit(int);
+void ModernMusicOpen(int*,int);
+int ModernMusicStep(int*,int,int*);
+void Port_ClassicSSJ2(unsigned);
+void Port_ClassicSSJ2Chip(unsigned);
 int ModernStageTick(int,int,int,int,int,int,int,int*,int,int*,int,int);
 #endif

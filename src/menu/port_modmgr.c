@@ -1654,24 +1654,114 @@ void Mm_ViewPair(s32 key0, s32 chara0, s32 costume0, s32 mod0, s32 key1, s32 cha
     }
 }
 
+/* Pan around each stage at a fixed radius, starting on its landmark.
+   The menu covers the left of the frame. Move the aim along camera right
+   to keep the centre of the orbit in the visible part of the preview. */
 void Mm_MapDraw(int tick){
     extern s32 ChrView_PortStageReady(void);
+    f32 phase,angle,dist,tilt,focus,offset,x=0.f,z=0.f;
     if(!gArenaViewer || !gChrView || !gBtlStage || !ChrView_PortStageReady() || gArenaStage<0)return;
     gArenaHide=1;
-    OrbitCam_SetDistRange(1.f,130.f);
-    int islands=gArenaStage==46 || gArenaStage==11, rock=gArenaStage==57;
-    if(islands||rock){
-        /* The islands' water and cliff mesh lie well above the world origin.
-           Keep the entire arc above the island, away from the cliff walls. */
-        OrbitCam_SetDist(25.f);
-        OrbitCam_SetTarget(0.f,islands?-74.f:-20.f,0.f);
-        OrbitCam_SetAngles(-.2f,(islands?1.57f:3.14f)+.12f*sinf(tick*.0034906585f),0.f);
-    }else{
-        if(tick==0)arenaGround=ModernFloor(0.f,.45f);
-        OrbitCam_SetDist(19.f+(tick<24?(24-tick)*.21f:0.f));
-        OrbitCam_SetTarget(0.f,arenaGround-2.8f,0.f);
-        OrbitCam_SetAngles(-.24f,3.14159265f+tick*.00174532925f,0.f);
+    /* Map_Draw wraps from tick 7199 to 3600. One lap takes 3600 ticks. */
+    phase=tick*.00174532925f;
+    angle=phase+3.14159265f;
+    if(tick==0)arenaGround=ModernFloor(0.f,.45f);
+    dist=490.f;
+    tilt=.405f;
+    focus=arenaGround-40.f;
+    switch(gArenaStage){
+    case 23: case 58: /* Wasteland */
+        angle=phase+1.20f;
+        break;
+    case 5: case 40: /* Lookout */
+        dist=515.f; tilt=.44f; focus=-22.f; z=176.f;
+        angle=phase-.42f;
+        break;
+    case 34: case 48: /* Landing pads */
+        dist=560.f; tilt=.40f; focus=arenaGround-12.f;
+        angle=phase+3.50f;
+        break;
+    case 1: case 60: case 26: /* Rocky Land */
+        dist=580.f; angle=phase+.78f;
+        break;
+    case 2: case 72: case 73: /* Namek */
+        angle=phase-.28f;
+        break;
+    case 10: case 45: case 68: case 22: /* Ridge and mountain road */
+        dist=505.f; tilt=.67f; focus=arenaGround-68.f; angle=phase+1.84f;
+        break;
+    case 80: case 50: /* High cliffs */
+        dist=1580.f; tilt=.68f; focus=arenaGround-538.f; angle=phase+.29f;
+        break;
+    case 9: case 29: case 65: case 30: /* Ruined city */
+        dist=560.f; tilt=.655f; focus=arenaGround-82.f; angle=phase+.53f;
+        break;
+    case 39: case 4: case 27: /* Tournaments with stands */
+        dist=915.f; tilt=.665f; focus=arenaGround+41.f; angle=phase+2.69f;
+        break;
+    case 32: /* Champa */
+        dist=820.f; tilt=.365f; focus=arenaGround-128.f; angle=phase+1.05f;
+        break;
+    case 17: /* Tournament of Power, second layout */
+        dist=2450.f; tilt=.49f; focus=arenaGround-320.f; x=-1130.f;
+        /* Keep the pillar visible and avoid passing through the ruined rim. */
+        angle=.43f+.415f*sinf(phase*2.f);
+        break;
+    case 31: /* Tournament of Power */
+        dist=2050.f; tilt=.56f; focus=arenaGround-188.f; x=945.f;
+        angle=phase+1.16f;
+        break;
+    case 3: /* Final */
+        dist=1140.f; tilt=.58f; focus=arenaGround-42.f; x=471.f; z=173.f;
+        angle=phase+.98f;
+        break;
+    case 61: case 25: /* Baba */
+        dist=1020.f; tilt=.445f; focus=arenaGround-85.f; z=628.f;
+        angle=phase-.38f;
+        break;
+    case 16: case 51: /* Travel along the planet's limb instead of facing empty space. */
+        dist=300.f; tilt=.725f;
+        angle=.64f*sinf(phase*2.f);
+        break;
+    case 8: /* Time Chamber */
+        dist=578.f; tilt=.50f; focus=-6.f;
+        angle=phase+.37f;
+        break;
+    case 46: case 11: /* Archipelago */
+        dist=490.f; tilt=.425f; focus=-109.f;
+        angle=phase-.75f;
+        break;
+    case 12: case 47: /* Kame House */
+        dist=424.f; tilt=.46f; focus=-4.f; x=-125.f;
+        angle=phase+4.48f;
+        break;
+    case 57: /* Tuffle */
+        dist=490.f; tilt=.52f; focus=-64.f; angle=phase+.7f;
+        break;
+    case 19: case 66: case 67: /* Desert */
+        dist=425.f; tilt=.495f; angle=phase+.6f;
+        break;
+    case 28: case 41: case 6: /* Cell Games */
+        dist=640.f; tilt=.55f; focus=arenaGround+69.f; angle=phase+.5f;
+        break;
+    case 24: /* South City */
+        dist=1750.f; tilt=.43f; focus=arenaGround-245.f; angle=phase-.5f;
+        break;
+    case 44: /* West City */
+        dist=1120.f; tilt=.67f; focus=arenaGround-188.f; angle=phase+.1f;
+        break;
+    case 20: /* Central City */
+        dist=552.f; tilt=.725f; focus=arenaGround-87.f; angle=phase-.38f;
+        break;
+    case 56: case 75: case 76: case 79:
+        dist=598.f; angle=phase-.24f;
+        break;
     }
+    offset=-.300f*dist;
+    OrbitCam_SetDistRange(1.f,2500.f);
+    OrbitCam_SetDist(dist);
+    OrbitCam_SetTarget(x+offset*cosf(angle),focus,z-offset*sinf(angle));
+    OrbitCam_SetAngles(-tilt,angle,0.f);
     Mm_Scene(NULL);
     Mm_TexReset();
 }

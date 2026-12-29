@@ -842,6 +842,16 @@ static void tag_character_report(void){
     }}
 }
 void Port_TagPoll(void){
+#ifdef _WIN32
+    if(Port_TagNetwork() && state.phase!=TT_ABORTED){
+        extern int Bt4FairBlocked(void);
+        int blocked=Bt4FairBlocked();
+        if(blocked){
+            fail(blocked==1?"Sistema de combate automatizado detectado en tu instalación":"AC03: no se pudo iniciar la verificación.");
+            return;
+        }
+    }
+#endif
     tag_character_report();
 
     int n=0,work=0,direct=0;Uint64 arrived=0;if(ws_mode?!ws_started:client.sock==TT_INVALID)return;

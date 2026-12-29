@@ -410,7 +410,9 @@ void Bt4Costume_AttachCaption(Flash *flash, FlashRef *ref, s32 chara, s32 number
     if(!caption)caption=&sCostumeCaptions[pick];
     caption->player=player;caption->damage=damage;caption->key=storage;caption->stamp=++sCostumeCaptionStamp;
     caption->number=number<0?total:number;caption->total=total;
-    if (Bt4_DamageBase(chara,number-1)>=0 || (number<0 && Bt4_DamageSlot(chara)==-2)) {
+    if (chara == -9) {
+        strcpy(caption->name,"Daima");
+    } else if (Bt4_DamageBase(chara,number-1)>=0 || (number<0 && Bt4_DamageSlot(chara)==-2)) {
         strcpy(caption->name,"Da\303\261ado");
     } else if (chara == BT4_VIDEL && number - 1 == BT4_VIDEL_EXCLUSIVE_SLOT) {
         strcpy(caption->name,"Gran Saiyamana");

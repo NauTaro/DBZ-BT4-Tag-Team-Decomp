@@ -32,13 +32,17 @@ typedef struct {
     uint32_t stored, crc;
 } BankEntry;
 
-static struct {
+typedef struct {
     char path[2048];
     FILE *file;
     BankEntry *entries;
     uint32_t count;
     uint64_t next;
-} cache;
+} Bt4BankCache;
+static Bt4BankCache primary, extension;
+/* Only accessed under bankLock. The secondary index never replaces the player's bank. */
+static Bt4BankCache *selected = &primary;
+#define cache (*selected)
 /* This lock can span disk I/O. Sleep blocked readers instead of burning a
    CPU core while the bank index or an asset is being read. */
 #ifdef _WIN32
@@ -135,7 +139,17 @@ static const BankEntry *lookup(const char *path) {
     uint32_t key, first = 0, last;
     char bank[2048];
 
-    if (!locate(path, bank, sizeof(bank), &key) || !load_index(bank)) return NULL;
+    if (!locate(path, bank, sizeof(bank), &key)) return NULL;
+    selected = &primary;
+    if (key >= 0x01000D48u && key < 0x01000D60u) {
+        char extra[2048];
+        selected = &extension;
+        int n = snprintf(extra, sizeof(extra), "%s.qa07", bank);
+        if (n < 0 || (size_t)n >= sizeof(extra) || !load_index(extra) ||
+            cache.count != 24 || cache.entries[0].key != 0x01000D48u ||
+            cache.entries[23].key != 0x01000D5Fu) selected = &primary;
+    }
+    if (selected == &primary && !load_index(bank)) return NULL;
     last = cache.count;
     while (first < last) {
         uint32_t i = first + (last - first) / 2;
@@ -204,6 +218,7 @@ uint8_t *Port_BankLoad(const char *path, long *size) {
     return out;
 }
 
+#undef cache
 /* For the few legacy APIs that require a real FILE rather than a buffer. */
 FILE *Port_BankFopen(const char *path, const char *mode) {
     FILE *file = fopen(path, mode);

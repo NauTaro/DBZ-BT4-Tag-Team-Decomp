@@ -17,8 +17,18 @@ void Port_ArenaArtPath(int m,char *dst){snprintf(dst,700,"mod-%d",m);}
 int Port_SkinCount(void){return 2;}
 int Port_ModCount(void){return 5;}
 int Port_SkinMod(int skin){assert(skin==0 || skin==1);return skin+3;}
+#ifdef EXPANSION_TEST
+int Port_SkinChara(int skin){return skin==1?102:3;}
+#else
 int Port_SkinChara(int skin){(void)skin;return 6;}
-int Port_SkinCostumes(int skin){(void)skin;return 4;}
+#endif
+int Port_SkinCostumes(int skin){
+#ifdef EXPANSION_TEST
+    return skin==1?2:1;
+#else
+    (void)skin;return 4;
+#endif
+}
 int ChrTbl_WrapCostume(int model,int *c){(void)model;(void)c;return 8;}
 int ChrTbl_GetCost(int model){(void)model;return 5;}
 void Port_ModGetInfo(int id,PortModInfo *out){

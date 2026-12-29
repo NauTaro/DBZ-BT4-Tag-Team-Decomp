@@ -18,7 +18,7 @@ Identity &currentIdentity(){return identities[activeProject];}
 struct {std::mutex lock;bool quit=false;int accountCommand,accountStatus;unsigned accountRevision;std::string accountName,accountPassword;}state;
 bool identitySlotFor(Identity&,const char*){return true;}
 bool identitySlot(){return true;}
-void saveIdentityFor(Identity&){}
+bool saveIdentityFor(Identity&){return true;}
 void saveIdentity(){}
 void cloudRecordBan(const Sj&){}
 int SDL_GetTicks(){return 1;}

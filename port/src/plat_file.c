@@ -116,7 +116,11 @@ int R5_ModernPath(const char *rel,char *out,int size){
     int id=atoi(rel+8);
     if(id<1819 || id>=2069)return 0;
     if(enabled<0)enabled=!getenv("BT4_SAFE_MODE") && Port_Setting("modern_renders",0);
-    if(!enabled || snprintf(out,size,"modern_renders/%s",rel)>=size)return 0;
+    if (!enabled) return 0;
+    if (Port_Setting("menus_wide",0) && snprintf(out,size,"modern_renders/wide/%05d.bin",id)<size) {
+        FILE *wide=fopen(out,"rb");if(wide){fclose(wide);return 1;}
+    }
+    if(snprintf(out,size,"modern_renders/%s",rel)>=size)return 0;
     FILE *fp=fopen(out,"rb");if(!fp)return 0;
     fclose(fp);return 1;
 }

@@ -211,6 +211,38 @@ extern "C" int Port_ProfileRosterPortrait(int chara,unsigned char *rgba) {
     char path[FP_PATH];
     return Port_ProfilePortraitPath(chara,path,sizeof(path))&&portrait_rgba(path,rgba);
 }
+// Modern Roster art, framed apart from the classic selection. Both are optional: without the file, the usual portrait.
+//   modern_renders/cuadros/NNN.bin  the small tiles (grid and forms), a normal 256 x 512 portrait file
+//   modern_renders/grandes/NNN.png  the large P1/P2 picture, any 1:2 size up to 2048 x 4096 (768 x 1536 here)
+extern "C" int Port_RosterTilePortrait(int chara,unsigned char *rgba) {
+    if(chara>=0&&chara<256&&!getenv("BT4_SAFE_MODE")){
+        char path[64];
+        snprintf(path,sizeof(path),"modern_renders/cuadros/%03d.bin",chara);
+        FILE *fp=fopen(path,"rb");
+        if(fp){fclose(fp);if(portrait_rgba(path,rgba))return 1;}
+    }
+    return Port_ProfileRosterPortrait(chara,rgba);
+}
+// Returns RGBA pixels from malloc (Ui_Texture takes them over), or NULL when there is no such picture.
+extern "C" unsigned char *Port_RosterLargePicture(int chara,int *w,int *h) {
+    if(chara<0||chara>=256||getenv("BT4_SAFE_MODE"))return NULL;
+    char path[64];
+    snprintf(path,sizeof(path),"modern_renders/grandes/%03d.png",chara);
+    SDL_Surface *src=SDL_LoadPNG(path);
+    if(!src)return NULL;
+    if(src->w<=0||src->w>2048||src->h!=2*src->w){SDL_DestroySurface(src);return NULL;}
+    SDL_Surface *rgba=SDL_ConvertSurface(src,SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(src);
+    if(!rgba)return NULL;
+    unsigned char *px=NULL;
+    if(rgba->w>0&&rgba->h>0&&rgba->w<=2048&&rgba->h<=4096)px=(unsigned char *)malloc((size_t)rgba->w*rgba->h*4);
+    if(px){
+        for(int y=0;y<rgba->h;y++)memcpy(px+(size_t)y*rgba->w*4,(unsigned char *)rgba->pixels+(size_t)y*rgba->pitch,(size_t)rgba->w*4);
+        *w=rgba->w;*h=rgba->h;
+    }
+    SDL_DestroySurface(rgba);
+    return px;
+}
 extern "C" int Port_CachedFighterName(int,char *,int);
 extern "C" int Port_GameProfileLanguage(void);
 extern "C" int Port_TrLine(const char *,char *,int);
@@ -494,7 +526,11 @@ static void face_of(const uint8_t *px, Art *a) {
     }
 }
 
-static Art *art_get(const char *path, double now) {
+/* TEST 19. Use a distinct cache entry so custom portraits and profile
+   pictures never inherit the HUD crop. The modern roster shares the pixels. */
+extern "C" void Port_Ssj2RosterPixels(unsigned char *dst);
+static Art *art_get(const char *path, double now, bool ssj2=false) {
+    if(ssj2)path="@BT4-SSJ2-HUD";
     if (path == NULL || path[0] == '\0') {
         return NULL;
     }
@@ -524,7 +560,8 @@ static Art *art_get(const char *path, double now) {
     snprintf(slot->path, sizeof(slot->path), "%s", path);
     slot->used = now;
     uint8_t *pix = (uint8_t *)malloc((size_t)ART_W * ART_H * 4 * 3);
-    if (pix == NULL || !portrait_rgba(path, pix, &slot->signature)) {
+    if(pix && ssj2)Port_Ssj2RosterPixels(pix);
+    if (pix == NULL || (!ssj2 && !portrait_rgba(path, pix, &slot->signature))) {
         free(pix);
         fprintf(stderr, "bt3: fight panels: no portrait in %s\n", path);
         return NULL;
@@ -747,7 +784,9 @@ bool FightPanels_Draw(ImDrawList *dl, float lx, float rx, float y0, float y1, fl
 // panels place (pixels of a band). Shares these panels' cache. false = there is none.
 bool FightPanels_Art(const char *path, int chara, int costume, SDL_GPUTexture **tex, float *hx, float *hy, float *hs, float *fx,
                      float *fy) {
-    Art *a = art_get(path, ImGui::GetTime());
+    const bool ssj2=chara==5 && (unsigned)costume<8 && path &&
+        (strstr(path,"pzs4us1/01824.bin") || strstr(path,"pzs4us1\\01824.bin"));
+    Art *a = art_get(path, ImGui::GetTime(),ssj2);
     if (a == NULL) {
         return false;
     }
@@ -755,6 +794,11 @@ bool FightPanels_Art(const char *path, int chara, int costume, SDL_GPUTexture **
     *hx = a->hx;
     *hy = a->hy;
     *hs = a->hs;
+    if(ssj2){
+        *fx=130.f; *fy=154.f;
+        *hx=85.f; *hy=108.f; *hs=90.f;
+        return true;
+    }
     face_point(a, chara, costume, fx, fy);
     // Reserve crop in 256 x 512 portrait space. Never sample another band.
     static const short crops[256][3]={{141,183,88},{155,174,73},{106,212,74},{120,204,80},{125,183,65},{135,212,65},{173,241,64},{125,231,84},{121,222,79},{129,208,71},{120,164,68},{140,193,75},{77,174,75},{125,222,91},{130,174,98},{125,183,79},{111,193,81},{173,154,97},{128,193,75},{115,193,88},{115,164,73},{67,174,64},{207,222,74},{144,154,74},{130,183,64},{130,164,88},{125,193,72},{152,145,64},{130,183,98},{154,177,74},{96,174,72},{67,193,90},{120,212,90},{130,183,69},{135,183,64},{115,193,64},{130,202,74},{127,174,85},{188,202,91},{132,180,74},{149,202,64},{144,183,74},{125,164,81},{140,174,64},{144,164,80},{140,183,88},{77,202,80},{120,222,75},{96,183,81},{138,202,79},{149,241,71},{142,183,74},{125,193,72},{115,193,85},{128,180,70},{137,154,64},{125,188,79},{134,164,84},{135,202,93},{94,222,93},{135,241,84},{115,193,66},{140,154,64},{87,202,80},{101,174,64},{130,183,95},{120,193,91},{0,0,0},{101,183,84},{144,183,90},{164,125,78},{159,222,85},{140,222,66},{125,183,83},{110,154,90},{154,183,81},{188,171,66},{120,193,90},{72,154,73},{123,193,93},{91,208,91},{101,202,78},{154,164,73},{105,241,72},{140,174,88},{120,174,88},{120,183,104},{115,231,100},{149,174,74},{140,164,64},{120,183,91},{144,169,79},{147,186,64},{91,241,68},{135,174,75},{149,145,75},{125,183,79},{144,154,64},{101,174,80},{120,183,64},{149,145,114},{131,174,142},{117,154,138},{101,212,79},{135,174,73},{140,193,90},{125,193,73},{115,154,83},{135,164,74},{154,183,93},{130,231,71},{140,193,64},{144,145,72},{144,202,64},{91,164,64},{87,166,90},{96,154,74},{129,222,93},{115,164,74},{128,154,95},{106,202,100},{120,193,69},{130,193,73},{140,164,73},{101,212,104},{125,202,90},{140,174,73},{67,154,88},{111,174,65},{95,163,142},{120,174,142},{149,174,78},{135,193,85},{115,154,74},{130,193,84},{0,0,0},{135,174,79},{159,145,72},{123,154,65},{159,193,83},{202,212,91},{106,164,80},{154,154,84},{115,174,114},{88,180,104},{48,135,66},{130,183,83},{115,154,80},{120,183,75},{120,193,73},{63,212,95},{125,135,64},{111,241,88},{125,125,74},{135,164,66},{130,135,68},{154,202,114},{101,183,69},{158,222,79},{144,174,74},{88,135,64},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{125,154,70},{130,164,72},{106,154,68},{142,171,142},{111,212,88},{82,202,88},{101,202,100},{101,193,98},{101,193,97},{135,193,64},{106,164,85},{101,222,100},{125,174,142},{115,202,91},{96,222,72},{140,202,93},{111,164,64},{135,183,128},{188,174,80},{91,202,142},{145,193,90},{82,202,78},{130,183,64},{127,154,72},{135,183,80},{111,193,66},{140,183,98},{77,231,81},{120,154,109},{110,183,85},{135,183,66},{101,193,64},{144,154,72},{87,202,70},{111,174,69},{125,193,66},{125,212,109},{101,164,88},{154,164,65},{125,202,104},{173,183,64},{127,154,64},{135,164,90},{144,186,64},{178,154,80},{140,183,93},{115,241,98},{130,154,122},{142,145,104},{132,174,84},{135,202,95},{77,183,90},{164,171,84},{115,202,90},{115,164,85},{108,169,79},{144,222,78},{168,193,91},{101,214,79},{130,212,78},{115,174,71},{159,193,69},{122,193,72},{135,193,66},{140,222,85},{123,154,72},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0}};

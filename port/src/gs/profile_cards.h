@@ -38,6 +38,8 @@ int Port_ProfileDraftUpload(float x,float y,float zoom);
 void Port_ProfileDraftReset(void);
 int Port_ProfilePortraitPath(int chara,char *out,int capacity);
 int Port_ProfileRosterPortrait(int chara,unsigned char *rgba);
+int Port_RosterTilePortrait(int chara,unsigned char *rgba);
+unsigned char *Port_RosterLargePicture(int chara,int *w,int *h);
 int Port_ProfileRosterName(int chara,char *name,int capacity);
 int Port_ProfileCheckout(int action, char *url, unsigned capacity);
 void Port_UiEncounter(const char *localName, const char *rivalName, const char *region, int latency);

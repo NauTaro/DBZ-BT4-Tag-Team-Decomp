@@ -1004,6 +1004,14 @@ s32 BtlAtk_GetDamage(BtlTechChr *chr) {
         else if (balance->classFlags & BT4_BALANCE_GIANT) melee = 100;
     }
     val = val * (100 + melee) / 100;
+    if (Bt4Balance_UsesOnlineRules() && id != 0x55 && id != 0x56) {
+        switch (obj->chara) {
+            case 11: val = val * 110 / 100; break;
+            case 145: val = val * 90 / 100; break;
+            case 41: case 42: case 43: case 72: case 149:
+            case 225: case 226: case 227: case 228: val = val * 85 / 100; break;
+        }
+    }
     val = BtlAtk_ApplyAbilities(chr, val, id);
     switch (BtlAct_GetCurrent(chr)) {
         case 0x93:
@@ -1384,10 +1392,15 @@ u32 BtlParam_GetFlags(BtlTechChr *chr) {
 }
 
 /* Parameter +0x14: skill bits. */
+s32 Bt4V3_IsGiant(void *raw) {
+    BtlTechObj *obj = BtlChar_GetObj((BtlTechChr *)raw);
+    return obj->param->unk2 == 4 || (Bt4Balance_Rule(obj->chara)->classFlags & BT4_BALANCE_GIANT);
+}
 u32 BtlParam_GetFlags2(BtlTechChr *chr) {
     BtlTechObj *obj = BtlChar_GetObj(chr);
     u32 flags = obj->param->flags2;
-    if (Bt4Balance_Rule(obj->chara)->classFlags & BT4_BALANCE_GIANT) flags |= 0x2000;
+    if (Bt4Balance_UsesOnlineRules() && (Bt4V3_IsGiant(chr) || obj->chara == 120)) flags |= 0x2010;
+    else if (Bt4Balance_Rule(obj->chara)->classFlags & BT4_BALANCE_GIANT) flags |= 0x2000;
     return flags;
 }
 
@@ -1413,6 +1426,10 @@ s32 BtlParam_GetUnk2(BtlTechChr *chr) {
 /* The native transform picker has four slots. At low health, the two God
    shortcuts become Ultra Instinct choices while the two Super Saiyan slots stay. */
 s32 Bt4_ExtraTransformTarget(BtlTechChr *chr, s32 slot) {
+#ifdef PORT
+    extern s32 Bt4DaimaForm(void *);
+    if (Bt4DaimaForm(BtlChar_GetObj(chr)) >= 0) return -1;
+#endif
     if (!Bt4_ExtraFormsAllowed()) return -1;
     s32 fighter = BtlChar_GetObj(chr)->chara;
     if (fighter == BT4_GOKU_END && (slot == 2 || slot == 3)) {
@@ -1459,6 +1476,10 @@ s32 BtlParam_GetSlotCost(BtlTechChr *chr, s32 slot) {
     s32 target = Bt4_ExtraTransformTarget(chr, slot);
     if (target >= 0) return target == BT4_GOKU_END ? 0 : 60000;
 #endif
+    if (Bt4Balance_UsesOnlineRules()) {
+        s32 form = BtlParam_GetSlotId(chr, slot);
+        if (form >= 141 && form <= 143) return 100000;
+    }
     return BtlChar_GetObj(chr)->param->transCost[slot] * 20000;
 }
 
@@ -1694,6 +1715,7 @@ s32 BtlParam_GetCount80(BtlTechChr *chr) {
     BtlParam *param = BtlChar_GetObj(chr)->param;
     const Bt4BalanceRule *rule = Bt4Balance_Rule(BtlChar_GetObj(chr)->chara);
     s32 v = rule->shots ? rule->shots : param->blastLimitA;
+    if (Bt4Balance_UsesOnlineRules() && Bt4V3_IsGiant(chr) && v < 1) v = 1;
     if (Bt4Balance_UsesOnlineRules() && !rule->classFlags && v >= 2 && v <= 5) v = 6;
 
     if (BtlMember_HasAbility(chr, 0x11)) {
@@ -1725,6 +1747,13 @@ s32 BtlParam_GetUnk84(BtlTechChr *chr, u32 n) {
     if (n >= 4) {
         n = 0;
     }
+#ifdef PORT
+    extern s32 Bt4DaimaForm(void *);
+    if (Bt4Balance_UsesOnlineRules() && Bt4DaimaForm(BtlChar_GetObj(chr)) == 4) {
+        static const u8 order[4] = {3,1,5,0};
+        return order[n];
+    }
+#endif
     return param->unk84[n];
 }
 
@@ -1745,6 +1774,11 @@ s32 BtlParam_GetUnk8A(BtlTechChr *chr, u32 n) {
     if (n >= 5) {
         n = 0;
     }
+#ifdef PORT
+    extern s32 Bt4DaimaForm(void *);
+    if (Bt4Balance_UsesOnlineRules() && Bt4DaimaForm(BtlChar_GetObj(chr)) == 4 &&
+        (n == 0 || n == 3) && (param->unk8A[n] & ~1) == 2) return 10;
+#endif
     /* Neutral entry, combo entry and the triangle fallback share the paired animations.
        The aerial and ground specials use the same bit solely for the retreat. */
     return n == 3 || Bt4Balance_UsesOnlineRules() ? param->unk8A[n] & ~1 : param->unk8A[n];
@@ -1792,7 +1826,11 @@ s32 BtlParam_GetKiRegenLimit(BtlTechChr *chr) {
 
 /* Parameter +0x2C: ki level that ends the ki-exhausted state (flag 0xBE). */
 s32 BtlParam_GetGaugeB(BtlTechChr *chr) {
-    return BtlChar_GetObj(chr)->param->kiRecoverGoal;
+    BtlTechObj *obj = BtlChar_GetObj(chr);
+    if (Bt4Balance_UsesOnlineRules())
+        return (Bt4Balance_Rule(obj->chara)->classFlags & BT4_BALANCE_ANDROID) ? 0 : 40000;
+    if (Bt4Balance_RuleFor(obj->chara, 1)->classFlags & BT4_BALANCE_ANDROID) return 0;
+    return obj->param->kiRecoverGoal;
 }
 
 /* Parameter +0x40. */
@@ -1803,6 +1841,7 @@ s32 BtlParam_GetUnk40(BtlTechChr *chr) {
 /* Ki gained per frame of charging: ((parameter +0x30) / 30 + curve row 0 + (fighter +0xE28) / 30) scaled by
    BtlParam_ScaleKiCharge, at least 200. */
 s32 BtlParam_GetRateA(BtlTechChr *chr) {
+    if (Bt4Balance_UsesOnlineRules() && BtlChar_GetObj(chr)->chara == 96) return 0;
     s32 v = BtlChar_GetObj(chr)->param->kiCharge / 30;
 
     v += BtlStat_GetKiChargeBonus(chr);
@@ -1811,6 +1850,7 @@ s32 BtlParam_GetRateA(BtlTechChr *chr) {
 
 /* The same from parameter +0x34: used while the fighter has flag 0x11. */
 s32 BtlParam_GetRateB(BtlTechChr *chr) {
+    if (Bt4Balance_UsesOnlineRules() && BtlChar_GetObj(chr)->chara == 96) return 0;
     s32 v = BtlChar_GetObj(chr)->param->kiChargeWater / 30;
 
     v += BtlStat_GetKiChargeBonus(chr);
@@ -1858,6 +1898,10 @@ s32 BtlParam_GetKiDrain67(BtlTechChr *chr) {
 
 /* Parameter +0x48: ki an air recovery (actions 0x25..0x2A) costs; also tested by action 0xD5 / 0xD6 / 0xDF. */
 s32 BtlParam_GetRecoverKiCost(BtlTechChr *chr) {
+    if (Bt4Balance_UsesOnlineRules()) {
+        extern s32 Bt4V3_HasTwoBarPower(void *);
+        return Bt4V3_HasTwoBarPower(chr) ? 40000 : 20000;
+    }
     return BtlChar_GetObj(chr)->param->recoverKiCost;
 }
 
@@ -1887,12 +1931,21 @@ s32 BtlParam_GetAmountB(BtlTechChr *chr) {
 
 /* Blast gauge gained per frame: (parameter +0x44) / 30 + curve row 3; x1.2 (ability 0x32), halved (0x1A), x0.8
    (0x33); at least 20. */
+/* Distribute rounding deterministically over the whole bar. No state outside rollback. */
+static s32 Bt4V3_BlastTick(s32 amount, s32 frames) {
+    s32 tick = ((amount % 100000) * frames + 99999) / 100000;
+    return (tick+1)*100000/frames - tick*100000/frames;
+}
 s32 BtlParam_GetBlastGainRate(BtlTechChr *chr) {
     BtlTechObj *obj = BtlChar_GetObj(chr);
     s32 seconds = Bt4Balance_Rule(obj->chara)->blastSeconds;
     s32 frames = Bt4Balance_UsesOnlineRules() ? seconds * 30 : 0;
     s32 v = obj->param->blastGain / 30;
-    if (frames) v = (100000 + frames - 1) / frames - (s32)(BtlStat_EvalCurve(0, 3) / 30.0f);
+    if (frames) {
+        s32 blast;
+        __builtin_memcpy(&blast, (const u8 *)BtlMember_GetActiveGauge(chr) + 0x14, sizeof(blast));
+        v = Bt4V3_BlastTick(blast, frames) - (s32)(BtlStat_EvalCurve(0, 3) / 30.0f);
+    }
 
     v += BtlStat_GetBlastGainBonus(chr);
     if (BtlMember_HasAbility(chr, 0x32)) {

@@ -108,7 +108,7 @@ s32 Duel_Main(void) {
         case 39:
             if (CharSel_Run(2)) {
 #ifdef PORT
-                if (!Port_NetSession()) BtlAiMgr_ArmAdaptive();
+                if (!Port_NetSession()) { extern void Elite_ArmSolo(void); Elite_ArmSolo(); }
 #endif
                 Adx_StopAll();
                 bgm = 0;

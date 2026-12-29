@@ -111,12 +111,14 @@ s32 Bt4_RunRulesRegression(void) {
     {
         u8 *op=BtlChar_Get(1);
         BtlChar_ClearFlag(c,0x62);BtlChar_ClearFlag(op,0x62);
+        *(s32 *)(op+0xD88)=1;
         BtlChar_SetFlag(c,0x7C);*(s32 *)(c+0xD88)=2;
         BtlAct_CheckForced(c);
-        check("aerial_clash_requires_third_exchange",!BtlChar_TestFlag(c,0x62),BtlChar_TestFlag(c,0x62));
-        BtlChar_SetFlag(c,0x7C);*(s32 *)(c+0xD88)=3;
+        check("aerial_clash_not_fourth",!BtlChar_TestFlag(c,0x62),BtlChar_TestFlag(c,0x62));
+        *(s32 *)(op+0xD88)=2;
+        BtlChar_SetFlag(c,0x7C);*(s32 *)(c+0xD88)=Bt4Balance_UsesOnlineRules()?2:3;
         BtlAct_CheckForced(c);
-        check("aerial_clash_after_third_exchange",BtlChar_TestFlag(c,0x62),BtlChar_TestFlag(c,0x62));
+        check("aerial_clash_fifth_response",BtlChar_TestFlag(c,0x62),BtlChar_TestFlag(c,0x62));
         check("aerial_clash_both_participants",BtlChar_TestFlag(op,0x62),BtlChar_TestFlag(op,0x62));
     }
     {

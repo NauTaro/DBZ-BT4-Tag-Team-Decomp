@@ -711,8 +711,8 @@ s32 Battle_Load(void) {
     TagBattle_Prepare();
 #ifdef PORT
     extern int Port_NetActive(void), Port_NetSpectating(void), Port_DiosViewerActive(void);
-    sOnlineBalance = Battle_GetMode() == BTL_MODE_TRAINING || Port_NetActive() ||
-                     Port_NetSpectating() || TagBattle_Network() || Port_DiosViewerActive();
+    /* BV3 test build: same competitive rules for local and network battles. */
+    sOnlineBalance = 1;
     {
         extern int Port_NetWheeloThrowFix(void);
         sWheeloThrowFix = Battle_GetMode() == BTL_MODE_TRAINING || Port_NetWheeloThrowFix();

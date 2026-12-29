@@ -56,14 +56,18 @@ export async function passwordAccount(core, storage, secret, body, user) {
             WHERE n.normalized=?`, name.toLocaleLowerCase('en-US'));
         const actual = await digest(password, saved?.salt ?? '0'.repeat(32), saved?.iterations ?? iterations, secret);
         if (!fixedTimeEqual(actual, saved?.digest ?? '0'.repeat(64)) || !saved) throw new Error('AUTH_INVALID_CREDENTIALS');
-        if (core.banReason(saved.user_id) !== null) throw new Error('ACCOUNT_BANNED');
+        const reason=core.banReason(saved.user_id);
+        if(reason!==null)throw Object.assign(new Error('ACCOUNT_BANNED'),{reason});
         return createSession(core, saved.user_id, secret);
     }
     if (!user) throw new Error('AUTH_REQUIRED');
     if (core.banReason(user) !== null) throw new Error('ACCOUNT_BANNED');
+    const epoch=core.authEpoch(user);
     const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
     const hash = await digest(password, salt, iterations, secret);
     storage.transactionSync(() => {
+        if(core.banReason(user)!==null)throw Error('ACCOUNT_BANNED');
+        if(core.authEpoch(user)!==epoch)throw Error('AUTH_REQUIRED');
         if (core.one('SELECT user_id FROM online_passwords WHERE user_id=?', user)) throw new Error('ACCOUNT_ALREADY_REGISTERED');
         const current = core.name(user);
         if (current && current.toLocaleLowerCase('en-US') !== name.toLocaleLowerCase('en-US')) {

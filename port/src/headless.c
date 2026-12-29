@@ -913,6 +913,7 @@ void Port_Trace(unsigned vblanks) {
         extern unsigned char GAME_PTR BtlChar_Get(int side);
         extern int GAME_PTR BtlMember_GetActiveGauge(void *chr);
         extern int BtlAct_GetTechniqueAction(void *chr, int slot);
+        extern int BtlAct_GetSkillAction(void *chr, int slot);
         extern void BtlAct_Request(void *chr, int action);
         static int started;
         static unsigned began;
@@ -1026,6 +1027,7 @@ void Port_Trace(unsigned vblanks) {
                 *(int GAME_PTR)(BtlChar_Get(n)+0x1278)=0;
                 if(!placed)BtlAct_Request(BtlChar_Get(n),0xB);
                 if(n==actor){pos[0]=0.f;pos[2]=getenv("BT4_TEST_BEAM_SCENE")?-800.f:-40.f;}
+                if(n==actor && getenv("BT4_QA05_RANGE"))pos[2]=-(float)atoi(getenv("BT4_QA05_RANGE"));
                 if(n==victim){pos[0]=0.f;pos[2]=0.f;rot[1]=3.14159265f;}
                 if (getenv("BT4_ZW_TEST_GROUND_CONTACT") && (n == actor || n == victim)) {
                     pos[1] = 0.0f;
@@ -1061,12 +1063,14 @@ void Port_Trace(unsigned vblanks) {
         if (!started && tick >= 150) {
             int slot = atoi(getenv("BT4_TEST_TECH"));
             int GAME_PTR gauge = BtlMember_GetActiveGauge(chr);
-            int act = getenv("BT4_RENDER_TEST")&&getenv("BT4_TEST_ACTION")?(int)strtol(getenv("BT4_TEST_ACTION"),NULL,0):BtlAct_GetTechniqueAction(chr, slot);
+            if ((unsigned)slot > 4) exit(4);
+            int act = getenv("BT4_RENDER_TEST")&&getenv("BT4_TEST_ACTION")?(int)strtol(getenv("BT4_TEST_ACTION"),NULL,0):(slot<2?BtlAct_GetSkillAction(chr,slot):BtlAct_GetTechniqueAction(chr,slot));
             if (bodyTest) {
                 gauge[0]=8000;
                 BtlMember_GetActiveGauge(BtlChar_Get(victim))[0]=32000;
             }
             gauge[3] = gauge[4];
+            if (getenv("BT4_QA05_LOG") && slot<2) {gauge[5]=gauge[6];gauge[3]=20000;}
             if (getenv("BT4_RENDER_TEST") && getenv("BT4_TEST_BEAM_DEFENSE")) {
                 int GAME_PTR defense = BtlMember_GetActiveGauge(BtlChar_Get(victim));
                 defense[5] = 100000 * atoi(getenv("BT4_TEST_BEAM_DEFENSE"));
@@ -1090,7 +1094,8 @@ void Port_Trace(unsigned vblanks) {
                 extraGauge[3]=extraGauge[4];
                 TagBattle_ReservePair(0,1);TagBattle_ReservePair(2,3);
                 int otherSlot=getenv("BT4_TEST_SUPPORT_TECH")?atoi(getenv("BT4_TEST_SUPPORT_TECH")):slot;
-                BtlAct_Request(other,BtlAct_GetTechniqueAction(other,otherSlot));
+                if ((unsigned)otherSlot > 4) exit(4);
+                BtlAct_Request(other,otherSlot<2?BtlAct_GetSkillAction(other,otherSlot):BtlAct_GetTechniqueAction(other,otherSlot));
                 fprintf(stderr,"bt4: concurrent tech start actors=%d,%d slot=%d\n",actor,support,slot);
             }
             fprintf(stderr,"bt4: requested tech actor=%d\n",actor);
@@ -1126,7 +1131,16 @@ void Port_Trace(unsigned vblanks) {
                 }
             }
         }
-        if (started && *(int GAME_PTR)(chr+0x948) >= 0x106 && *(int GAME_PTR)(chr+0x948) <= 0x126) entered = 1;
+        if(started && getenv("BT4_QA05_LOG")) {
+            extern int BtlChar_TestFlag(void *,int);
+            float pos[4]; int GAME_PTR gauge=BtlMember_GetActiveGauge(chr);
+            BtlCharApi_GetPos(actor,pos);
+            fprintf(stderr,"qa05 %u %d %x %x %x %d %d %d %d %d %d\n",vblanks,tick,
+                *(int GAME_PTR)(chr+0x948),*(int GAME_PTR)(chr+0x974),*(int GAME_PTR)(BtlChar_Get(victim)+0x948),
+                (int)(pos[1]*10000.0f),gauge[3],gauge[5],BtlCharApi_GetHp(victim),gauge[0],BtlChar_TestFlag(chr,6));
+        }
+        if (started && *(int GAME_PTR)(chr+0x948) >= 0xFD && *(int GAME_PTR)(chr+0x948) <= 0x126) entered = 1;
+        if(started && getenv("BT4_TEST_ACTION") && *(int GAME_PTR)(chr+0x948)==0x60)entered=1;
         if(started&&getenv("BT4_TEST_ACTION")&&*(int GAME_PTR)(chr+0x948)>=0xB4&&*(int GAME_PTR)(chr+0x948)<=0xBF)entered=1;
         if (entered && !Bt4BodyChange_Active(actor) && !Bt4BodyChange_Active(victim) && vblanks-began > 180 && *(int GAME_PTR)(chr+0x948) < 0xFD && *(int GAME_PTR)(other+0x948) < 0xFD && (!getenv("BT4_TEST_ACTION")||*(int GAME_PTR)(chr+0x948)<0xB4||*(int GAME_PTR)(chr+0x948)>0xBF)) {
             if(!recovered){recovered=vblanks;fprintf(stderr,"bt4: tech recovered vb=%u\n",vblanks);}

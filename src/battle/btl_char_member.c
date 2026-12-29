@@ -1023,6 +1023,34 @@ void Bt4_SpendTransformKi(BtlMemberChr *chr, s32 amount) {
     else BtlMember_DrainKi(chr, amount);
 }
 
+/* Preserve the original cost for eligibility. Apply the floor only on successful changes. */
+void Bt4V3_TransformPayment(void *raw, s32 target, s32 cost) {
+    BtlMemberChr *chr = raw;
+    if (!Bt4Balance_UsesOnlineRules()) { Bt4_SpendTransformKi(chr, cost); return; }
+    if (target == -2) {
+        if (Bt4Balance_Rule(BtlMember_GetActive(chr)->chara)->classFlags & BT4_BALANCE_ANDROID) return;
+        /* Exhaustion uses the red gauge. Recovery ticks fill it after reversion. */
+        BtlMember_DrainKi(chr, 100000);
+        extern void BtlChar_SetHeldFlag(BtlMemberChr *, s32);
+        BtlChar_SetHeldFlag(chr, 0xBE);
+        return;
+    }
+    if (target < 0) {
+        if (BtlChar_TestFlag(chr, 6)) BtlMember_SubBlast(chr, 3 * BTL_BLAST_STOCK);
+        else BtlMember_DrainKi(chr, 60000);
+        return;
+    }
+    if (BtlChar_TestFlag(chr, 6)) { Bt4_SpendTransformKi(chr, cost); return; }
+    if (target >= 141 && target <= 143) { Bt4_SpendTransformKi(chr, 100000); return; }
+    if (cost == 80000 || cost == 100000) {
+        BtlMemberGauge *g = BtlMember_GetActiveGauge(chr);
+        s32 floor = cost - 60000;
+        if (g->ki <= floor) return;
+        if (cost > g->ki - floor) cost = g->ki - floor;
+    }
+    Bt4_SpendTransformKi(chr, cost);
+}
+
 /* BT4 helper 0x1E118C: an already damaged model or Sturdy Clothes (0x7A)
    suppresses another clothing-damage model reload. */
 s32 Bt4_HasRecoveryVariant(BtlMemberChr *chr) {

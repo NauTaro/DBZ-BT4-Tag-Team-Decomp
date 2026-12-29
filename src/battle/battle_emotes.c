@@ -47,7 +47,10 @@ int BtlEmote_Input(int object, unsigned buttons, int idle, int selected) {
 int BtlEmote_Pose(int object, float *frame) {
     extern int Port_SpeedMilli(void);
     BtlEmoteState *state;
+    extern int Photo_Motion(void);
     if (object < 0 || (unsigned)object >= sizeof(sEmotes) / sizeof(sEmotes[0])) return 0;
+    int pose=Photo_Motion();
+    if (pose && object==BattleSide_GetObjId(0)) {*frame=24.0f;return pose;}
     state = &sEmotes[object];
     if (!state->selected) return 0;
     float framesPerTick = 2.0f;

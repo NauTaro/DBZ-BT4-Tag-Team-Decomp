@@ -400,6 +400,7 @@ static struct {
     void *obj;
     const u8 *part;
     const u8 *grab;
+    int cue, player, line;
 } sPortWarrior[PORT_WARRIOR_OBJS];
 
 void PortWarrior_ClearBindings(void) {
@@ -424,6 +425,7 @@ static void PortWarrior_Bind(void *obj, const u8 *part, const u8 *grab) {
     if (slot < 0) {
         return;
     }
+    sPortWarrior[slot].cue = 0;
     sPortWarrior[slot].obj = part != NULL ? obj : NULL;
     sPortWarrior[slot].part = part;
     sPortWarrior[slot].grab = part != NULL && grab != NULL && memcmp(grab, "ZWGR", 4) == 0 ? grab + 4 : NULL;
@@ -1580,7 +1582,12 @@ void BtlObjBody_Warp(BobjObj *obj, Vec4 *pos) {
 
 /* Rebuilds the body part boxes and this frame's attack volumes: one sphere or oriented box per attack node of
    the open hit window, plus their bounding box. Clears the top byte of the stage contact word. */
-void BtlObjHit_BuildVolumes(BobjObj *obj) {
+static void Bt4BuildAttacks(BobjObj *obj, f32 dy);
+void BtlObjHit_BuildVolumes(BobjObj *obj) { Bt4BuildAttacks(obj, 0.0f); }
+#ifdef BT4_TAG_TEAM_EXPANDED
+void Bt4GiantAttackVolumes(BobjObj *obj, f32 dy) { Bt4BuildAttacks(obj, dy); }
+#endif
+static void Bt4BuildAttacks(BobjObj *obj, f32 dy) {
     BobjAabb box;
     Vec4 offset;
     Vec4 center;
@@ -1622,6 +1629,7 @@ void BtlObjHit_BuildVolumes(BobjObj *obj) {
                 offset.z = hit->z;
                 offset.w = 1.0f;
                 Mtx_MulVec4(&center, &part->mtx, &offset);
+                center.y += dy;
                 ColSphere_Set(&work->atkSphere[work->atkSphereCount], &center, hit->r0);
                 ColBounds_OfSphere(&box, &work->atkSphere[work->atkSphereCount]);
                 work->atkSphereCount++;
@@ -1633,6 +1641,7 @@ void BtlObjHit_BuildVolumes(BobjObj *obj) {
                 offset.z = hit->z;
                 offset.w = 1.0f;
                 Mtx_MulVec4(&center, &part->mtx, &offset);
+                center.y += dy;
                 Mtx_Copy(&m, &part->mtx);
                 Vec4_Copy((Vec4 *)m.m[3], &center);
                 ColObb_Init(&work->atkObb[work->atkObbCount], &center, hit->r0, hit->r1, hit->r2);
@@ -1827,7 +1836,9 @@ void BtlObjFlash_Reset(BobjObj *obj) {
 /* Starts a 0.2 s colour flash: kind 0 yellow, 1 white, 2 strong white. */
 s32 BtlObjFlash_Start(BobjObj *obj, s32 kind) {
 #ifdef PORT
-    if (PortWarrior_IsBound(obj)) return 0;
+    /* Native smash cue (FX 1E). Keep the other custom-model effects disabled. */
+    extern s32 Bt4DaimaCanFlash(void *);
+    if (PortWarrior_IsBound(obj) && (kind != 1 || !Bt4DaimaCanFlash(obj))) return 0;
 #endif
     BobjFlash *flash = BtlObjFlash_Get(obj);
 
@@ -2353,6 +2364,17 @@ void BObjFace_StepLipData(BObj *obj, BObjFace *face) {
         return;
     }
     time = face->lipTime;
+#ifdef PORT
+    extern int Bt4LipVoice(int,int);
+    int level=Bt4LipVoice(face->lipArg,time>=12.0f);
+    if(level!=2 && time>=0.0f){
+        if(level==3){BtlObj_SetSubState(obj,BOBJ_MOUTH_REST,0);return;}
+        if(!level) BtlObj_SetSubState(obj,BOBJ_MOUTH_CLOSED,0);
+        else if(face->mode!=BOBJ_MOUTH_TALK) BtlObj_SetSubState(obj,BOBJ_MOUTH_TALK,0);
+        face->lipTime+=face->step;
+        return;
+    }
+#endif
     if (0.0f <= time) {
         found = -1;
         for (i = face->lipIndex; i < face->lipCount - 1; i++) {
@@ -2393,12 +2415,107 @@ void BObjFace_UpdateMouth(BObj *obj, BObjFace *face) {
 
 /* Matches only with the body of BtlObjFace_StepBlink (0x24EB70, first part) visible to the compiler (otherwise a
    beqz comes out as beqzl): the reason the two parts are one file. */
+#ifdef PORT
+/* The offline fixture uses the complete original mesh, mouth strips and CLUTs.
+   Keep the default suppression for composed warriors. */
+static s32 DaimaFaceAllowed(BObj *obj) {
+    extern s32 Port_NetSession(void);
+    BObjFile *file;
+    const u32 *p;
+    u32 a,b,t;
+    if (!PortWarrior_IsBound(obj)) return 1;
+    if (!obj || !obj->slot || Port_NetSession()) return 0;
+    file = &obj->slot->file[0];
+    p = file->buf;
+    if (!p || file->size < (s32)((ZW_SCENE_MODEL_PARTS+2)*4) ||
+        p[0] != ZW_SCENE_MODEL_PARTS || file->id < 0x100000 || file->id >= 0x110000) return 0;
+    a = p[53]; b = p[54]; t = p[12];
+    if (a < (ZW_SCENE_MODEL_PARTS+2)*4 || b > (u32)file->size || b < a || b-a < 80 ||
+        t > (u32)file->size-32 || p[13] < t+32 || p[13] > (u32)file->size ||
+        *(const u32 *)((const u8 *)p+t+28) == 0x5A575458u) return 0;
+    return !memcmp((const u8 *)p+a,"BT3WARRI",8) &&
+           !memcmp((const u8 *)p+b-64,"DAIMAFAC",8);
+}
+/* Offline R14. The model marker is validated before accessing the form. */
+s32 Bt4DaimaForm(BObj *obj) {
+    if (!obj || !PortWarrior_IsBound(obj) || !DaimaFaceAllowed(obj)) return -1;
+    const u32 *p = obj->slot->file[0].buf;
+    const u32 a = p[53];
+    if (p[54]-a != 128) return -1;
+    const u8 form = ((const u8 *)p)[a+72];
+    return form <= 4 ? form : -1;
+}
+s32 Bt4DaimaCanFlash(void *obj) { return Bt4DaimaForm((BObj *)obj) >= 0; }
+
+#endif
+
+#ifdef PORT
+/* Bind the two actual change cues to this model instance. Never copy a
+ * mouth from the donor, or carry it through a model replacement. */
+void DaimaCue(BObj *obj,int player,int kind,int line) {
+    if ((unsigned)player>=2 || !PortWarrior_IsBound(obj) || !DaimaFaceAllowed(obj)) return;
+    for (int i=0;i<PORT_WARRIOR_OBJS;i++) if (sPortWarrior[i].obj==obj) {
+        sPortWarrior[i].player=player;
+        sPortWarrior[i].line=line;
+        sPortWarrior[i].cue=kind;
+        break;
+    }
+}
+static int DaimaPose(BObj *obj,int id,int form) {
+    extern int Port_DaimaShout(int,int),Port_DaimaSpeech(int,int,int);
+    for (int i=0;i<PORT_WARRIOR_OBJS;i++) if (sPortWarrior[i].obj==obj) {
+        int p=sPortWarrior[i].player,k=sPortWarrior[i].cue,l=sPortWarrior[i].line;
+        if ((id==377 || id==-1) && k==34) return Port_DaimaSpeech(p,form,l);
+        if ((id==375 || id==376) && k==14) return Port_DaimaShout(p,l);
+    }
+    return 0;
+}
+/* The animation owns the shout. Replay the same mask bits as
+ * BtlFxObj_HandleSubStateEvents in clip order, even after a seek.
+ * The loop may inherit the preceding gesture (no new key on SSJ/SSJ3).
+ * Return only an index; DaimaExpression checks the mesh AND atlas below. */
+static int DaimaNativeGesture(BObj *obj) {
+    BobjAnimPlayer *ap=&((BobjObj *)obj)->anim;
+    BobjAnim *clip=ap->layer[0].data;
+    int id=ap->layer[0].id, pose=0;
+    if ((id!=375 && id!=376) || !clip || clip->eventCount>12 ||
+        !(ap->frame>=0 && ap->frame<=ap->layer[0].length)) return 0;
+    if (id==376) {
+        const u32 *p=obj->slot->file[0].buf;
+        int form=((const u8 *)p)[p[53]+72];
+        /* Only SSJ and SSJ3 inherit key 9 from 375. An old HOLD_OPEN
+         * on a reused SSJ4 slot must never turn into another shout. */
+        if ((form==1 || form==3) && obj->face->mode==BOBJ_MOUTH_HOLD_5 &&
+            obj->face->shape==5) pose=5;
+    }
+    for (int i=0;i<clip->eventCount;i++) {
+        BobjAnimEvent *e=&clip->event[i];
+        if(e->frame>ap->frame+1.0f/60.0f) break;
+        unsigned cmd=e->attrHi>>24;
+        if(cmd&1) pose=5;
+        if(cmd&2) pose=6;
+        if(cmd&4) pose=7;
+        if(cmd&16) pose=0;
+    }
+    return pose;
+}
+static void DaimaClearHeldFace(BObj *obj) {
+    int id=((BobjObj *)obj)->anim.layer[0].id;
+    if (id<375 || id>377 || !PortWarrior_IsBound(obj) ||
+        !obj->face || !DaimaFaceAllowed(obj)) return;
+    int native=DaimaNativeGesture(obj);
+    if(native && obj->face->mode==native+4 && obj->face->shape==native)return;
+    BtlObjFace_Reset(obj->face,0);
+}
+#endif
+
 /* Per-frame face pass: blink, mouth. */
 s32 BtlObj_UpdateFace(BObj *obj) {
     BObjFace *face;
 
 #ifdef PORT
-    if (PortWarrior_IsBound(obj)) return 0;
+    if (!DaimaFaceAllowed(obj)) return 0;
+    DaimaClearHeldFace(obj);
 #endif
     face = obj->face;
     if (face != NULL) {
@@ -2420,7 +2537,7 @@ void BtlObj_CreateFace(BObj *obj) {
 #ifdef PORT
     /* Native expression tracks can swap texture and CLUT slots from the
        donor. Composed faces must keep their own neutral texture tables. */
-    if (PortWarrior_IsBound(obj)) return;
+    if (!DaimaFaceAllowed(obj)) return;
 #endif
     mdl = &obj->mdl;
     flags = 0;
@@ -2578,6 +2695,68 @@ void BtlObj_SetSubState(BObj *obj, s32 mode, s32 arg) {
     }
 }
 
+#ifdef PORT
+/* Both passes (texture upload and mesh dispatch) resolve from the live model.
+ * The slot may already describe the next form while a swap is in flight. */
+static int DaimaOwnsPart(BObj *obj, int n, const void *ptr, u32 minBytes) {
+    BObjFile *f = &obj->slot->file[0];
+    const u32 *p = f->buf;
+    u32 a = p[n], b = p[n+1];
+    return ptr && a >= (ZW_SCENE_MODEL_PARTS+2)*4 && a <= b &&
+           b <= (u32)f->size && b-a >= minBytes && (const u8 *)p+a == ptr;
+}
+static int DaimaExpression(BObj *obj, BObjTexEntry **texture) {
+    BobjAnimPlayer *ap = &((BobjObj *)obj)->anim;
+    const u32 *p;
+    int id = ap->layer[0].id, shape, form;
+    BObjTexTable *set;
+    *texture = NULL;
+    if (!DaimaFaceAllowed(obj)) return -1;
+    p = obj->slot->file[0].buf;
+    if (!DaimaOwnsPart(obj,3,obj->mdl.model,0x70) ||
+        !DaimaOwnsPart(obj,12,obj->mdl.tex,32)) return -1;
+    form = ((const u8 *)p)[p[53]+72];
+    if ((unsigned)form >= 5) return -1;
+    shape = obj->face->shape;
+    /* The reveal can end mid-sentence. Allow its remaining syllables only
+       on the owning fighter's idle action with no newer face command. */
+    if ((id<375 || id>377) && (obj->face->mode==BOBJ_MOUTH_REST ||
+        obj->face->mode==BOBJ_MOUTH_SHAPE_1)) {
+        extern int DaimaIdle(void *,int);
+        for(int i=0;i<PORT_WARRIOR_OBJS;i++) if(sPortWarrior[i].obj==obj && sPortWarrior[i].cue==34) {
+            if(DaimaIdle(obj,sPortWarrior[i].player)) shape=DaimaPose(obj,-1,form);
+            if((unsigned)shape>4)return -1;
+            break;
+        }
+    }
+    if (id>=375 && id<=377) {
+        if (!ap->layer[0].data || !(ap->frame>=0 && ap->frame<=ap->layer[0].length)) return -1;
+        shape=DaimaNativeGesture(obj);
+        if (!shape) {
+            shape=DaimaPose(obj,id,form);
+            if ((unsigned)shape>4) return -1;
+        }
+    }
+    if (shape<1 || shape>8 || !DaimaOwnsPart(obj,3+shape,obj->mdl.mouthA[shape-1],16)) return -1;
+    if (shape<=4) return shape-1;
+    set = obj->mdl.mouthB[shape-1];
+    /* Each Daima shout has exactly one CLUT/pixel pair. Reject stale
+       SSJ3 32K uploads into SSJ4's 16K slot and vice versa. */
+    if (!DaimaOwnsPart(obj,9+shape,set,96) || set->count!=1 ||
+        (u8 *)set->entries!=(u8 *)set+32) return -1;
+    {
+        const u32 *e=(const u32 *)set->entries;
+        u32 bytes=p[10+shape]-p[9+shape];
+        if (e[2]!=(form==3 ? 0x8080u : 0x4080u) || e[3]!=0xc0 ||
+            e[2]>bytes || e[0]>(bytes-e[2])/4 || e[1]>(bytes-e[3])/4 ||
+            !e[0] || !e[1] || *(u8 **)(e+14)!=(u8 *)set+4*e[0] ||
+            *(u8 **)(e+15)!=(u8 *)set+4*e[1]) return -1;
+    }
+    *texture=set->entries;
+    return shape-1;
+}
+#endif
+
 /* Returns the mouth shape in use minus one, or -1 (no face, mouth closed, or the model lacks that set). */
 s32 BtlObj_GetSubState(BObj *obj) {
     BObjFace *face;
@@ -2586,6 +2765,12 @@ s32 BtlObj_GetSubState(BObj *obj) {
     if (face == NULL) {
         return -1;
     }
+#ifdef PORT
+    if (PortWarrior_IsBound(obj)) {
+        BObjTexEntry *texture;
+        return DaimaExpression(obj,&texture);
+    }
+#endif
     if (BtlObjMdl_HasMouthSet(&obj->mdl, face->shape)) {
         return face->shape - 1;
     }
@@ -2602,6 +2787,17 @@ BObjTexEntry *BtlObj_GetFaceTexture(BObj *obj) {
     if (face == NULL) {
         return NULL;
     }
+#ifdef PORT
+    if (PortWarrior_IsBound(obj)) {
+        BObjTexEntry *paired;
+        int id = ((BobjObj *)obj)->anim.layer[0].id;
+        if(face->eye==3 && obj->mdl.eyes && obj->mdl.eyes->entries && obj->mdl.eyes->count>=3)
+            return &obj->mdl.eyes->entries[2];
+        shape = DaimaExpression(obj,&paired);
+        if (paired || (id>=375 && id<=377) || !DaimaFaceAllowed(obj) ||
+            !DaimaOwnsPart(obj,13,obj->mdl.eyes,96)) return paired;
+    } else
+#endif
     shape = BtlObj_GetSubState(obj);
     if (shape >= 4) {
 #ifdef PORT
@@ -2621,6 +2817,11 @@ BObjTexEntry *BtlObj_GetFaceTexture(BObj *obj) {
            (u32)face->eye <= obj->mdl.eyes->count
 #endif
     ) {
+        #ifdef PORT
+        int motion=((BobjObj *)obj)->anim.layer[0].id;
+        if(obj->mdl.eyes->count==4 && motion>=0x127 && motion<0x149 && face->eye<=2)
+            return &obj->mdl.eyes->entries[face->eye+1];
+#endif
         return &obj->mdl.eyes->entries[face->eye] - 1;
     }
     return NULL;
@@ -2866,7 +3067,11 @@ void BtlObj_BindTables(BObj *obj) {
     }
     mdl->unk38 = Bt4_PackEntry(Bt4_CharaPack(slot, 0), 1);
     if (mdl->unk38 != NULL) {
-        Res_RelocateOffsets(&mdl->unk38, mdl->unk38, mdl->unk38);
+        void *hud=mdl->unk38;
+        u32 *custom=(u32*)slot->file[0].buf;
+        if(custom && custom[0]==80 && custom[2]-custom[1]==10944 && custom[1]>=320 &&
+           *(u32*)((u8*)custom+custom[1]+0x1574)==0x015a5748u) hud=(u8*)custom+custom[1];
+        Res_RelocateOffsets(&mdl->unk38, hud, hud);
     }
     tables = Bt4_PackEntry(Bt4_CharaPack(slot, 0), 2);
     if (tables != NULL) {
@@ -3410,3 +3615,16 @@ BObjNode *BtlObj_GetNodeByCode(BObj *obj, u32 code) {
     }
     return NULL;
 }
+
+/* Keep the wind-up crouch, clamp only the upward pelvis excursion.
+   Edit this frame's pose, never the shared motion data. */
+void Bt4WaveAnchor(BobjObj *obj, s32 rising) {
+    BobjAnim *a = obj->anim.layer[0].data;
+    if (!a || !a->track[2]) return;
+    BobjTrack *t = TRACK_AT(a, a->track[2]);
+    if (BOBJ_TRACK_ROT_ONLY(t) || !t->count) return;
+    BobjPart *p = BtlObj_GetNode_a(obj, 2);
+    if (p && (rising ? p->pos.y > t->u.key[0].y : p->pos.y < t->u.key[0].y)) p->pos.y = t->u.key[0].y;
+}
+
+__attribute__((used)) const char Bt4Renders_Marca[]="bt4-renders-hd-v1";

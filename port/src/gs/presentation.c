@@ -8,7 +8,7 @@ int PortHud_Hidden(void){
         if(getenv("BT4_RENDER_TEST") && getenv("BT4_HUD_HIDDEN"))
             sHudHidden=atoi(getenv("BT4_HUD_HIDDEN"))!=0;
     }
-    return sHudHidden;
+    return sHudHidden || Photo_Hide();
 }
 void PortHud_SetHidden(int hidden){
     sHudInitialized=1;sHudHidden=hidden!=0;

@@ -1,5 +1,6 @@
 #include "common.h"
 #include "battle/btl_replay.h"
+#include "battle/bt4_esquive.h"
 #include "battle/battle.h"
 #include "sys/pad.h"
 
@@ -68,7 +69,7 @@ void BtlReplay_Play(BtlReplayChr *chr, u32 *buttons, u8 *stick) {
     }
     stick[0] = trk->stick[trk->pos][0];
     stick[1] = trk->stick[trk->pos][1];
-    *buttons = trk->buttons[trk->pos];
+    *buttons = trk->buttons[trk->pos] & ~BT4_ESQ_REPETICION;
     trk->pos++;
 }
 

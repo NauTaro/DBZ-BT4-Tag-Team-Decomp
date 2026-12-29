@@ -2,6 +2,7 @@
 #include "battle/bt4_balance.h"
 #include "battle/bt4_private_balance.h"
 #include "battle/btl_tech_b.h"
+#include "battle/bt4_switch_times.h"
 
 /*
  * Character data accessors, 0x20F0E8..0x2129C8 (the continuation of btl_tech_a.c; see include/battle/btl_tech_b.h
@@ -108,7 +109,9 @@ s32 BtlParam_GetUnk70(BtlTechBChr *chr) {
 
 /* Parameter +0x72 (s16): copied to fighter +0xD74 every frame. */
 s32 BtlParam_GetUnk72(BtlTechBChr *chr) {
-    return BtlChar_GetObj(chr)->param->unk72;
+    BtlTechBObj *obj = BtlChar_GetObj(chr);
+    if (Bt4Balance_UsesOnlineRules() && obj->chara == 120 && obj->param->unk72 < 1) return 1;
+    return obj->param->unk72;
 }
 
 /* Parameter +0x74: attack charge rate at gauge 0 (BtlAct_GetChargeRate); x1.2 with ability 0x4A. */
@@ -141,12 +144,27 @@ f32 BtlParam_GetChargeRateB(BtlTechBChr *chr) {
 f32 BtlParam_GetDamageTakenScale(BtlTechBChr *chr) {
     BtlTechBObj *obj = BtlChar_GetObj(chr);
     if (obj->chara == 92 || obj->chara == 194) return 0.95f;
-    return obj->param->damageTaken * (100 - Bt4Balance_Rule(obj->chara)->defense) / 100.0f;
+    f32 base = obj->param->damageTaken * (100 - Bt4Balance_Rule(obj->chara)->defense) / 100.0f;
+    if (Bt4Balance_UsesOnlineRules()) {
+        if (obj->chara == 133 || obj->chara == 190 || obj->chara == 209) return base * 1.06f;
+        if (obj->chara == 144) return base * 1.10f;
+    }
+    return base;
 }
 
 /* Seconds the fighter +0x99C gauge takes to fill: parameter +0x64, / 1.2 (ability 0x34), then x2 (0x1B) or / 0.8 (0x35). */
+static s32 Bt4Switch_Assigned(BtlTechBObj *obj) {
+    if ((u32)obj->chara >= 250 || !kSwitchSeconds[obj->chara]) return 0;
+#ifdef PORT
+    extern s32 PortWarrior_IsBound(const void *);
+    if (PortWarrior_IsBound(obj)) return 0;
+#endif
+    return 1;
+}
 f32 BtlParam_GetGauge99CTime(BtlTechBChr *chr) {
-    f32 v = BtlChar_GetObj(chr)->param->gauge99CTime;
+    BtlTechBObj *obj = BtlChar_GetObj(chr);
+    f32 v = obj->param->gauge99CTime;
+    if (Bt4Switch_Assigned(obj)) v = kSwitchSeconds[obj->chara];
 
     if (BtlMember_HasAbility(chr, 0x34)) {
         v /= 1.2f;
@@ -157,6 +175,23 @@ f32 BtlParam_GetGauge99CTime(BtlTechBChr *chr) {
         v /= 0.8f;
     }
     return v;
+}
+
+/* Use the gauge itself as the clock, including after rollback or a tag.
+   Ceil(k*100000/N) maps back to k by integer division. No hidden timer. */
+s32 Bt4Switch_Next(BtlTechBChr *chr, s32 gauge) {
+    BtlTechBObj *obj = BtlChar_GetObj(chr);
+    if (!Bt4Switch_Assigned(obj) || gauge < 0)
+        return gauge + (s32)(100000.0f / (BtlParam_GetGauge99CTime(chr) * 30.0f));
+    if (gauge >= 100000) return 100000;
+    /* Same ability ratios as GetGauge99CTime, round only once. */
+    s32 num = kSwitchSeconds[obj->chara] * 30, den = 1;
+    if (BtlMember_HasAbility(chr, 0x34)) {num *= 5;den *= 6;}
+    if (BtlMember_HasAbility(chr, 0x1B)) num *= 2;
+    else if (BtlMember_HasAbility(chr, 0x35)) {num *= 5;den *= 4;}
+    s32 n = (num + den / 2) / den;
+    s32 step = (gauge * n) / 100000 + 1;
+    return (step * 100000 + n - 1) / n;
 }
 
 /* Parameter +0xC7 as a fraction (percent * 0.01); x0.5 with ability 0x48, x1.5 with ability 0x49. */
@@ -231,6 +266,7 @@ s32 BtlParam_CanFly(BtlTechBChr *chr) {
  */
 
 /* Ki blast damage after abilities and the adjustments for neutral, dash and rising shots. */
+s32 BtlKiBlast_MapReact(BtlTechBChr *chr, s32 react, s32 kind);
 s32 BtlKiBlast_ScaleDamageByAbility(BtlTechBChr *chr, s32 damage, s32 kind) {
     if (BtlMember_HasAbility(chr, 0xA)) {
         damage += damage / 2;
@@ -258,6 +294,14 @@ s32 BtlKiBlast_ScaleDamageByAbility(BtlTechBChr *chr, s32 damage, s32 kind) {
         if (kind == 8) damage = damage * (100 + balance->risingShotDamagePercent) / 100;
     } else if ((kind >= 1 && kind <= 3) || (kind >= 5 && kind <= 7)) {
         damage = damage * (100 + balance->chargedBlastDamagePercent) / 100;
+        if (Bt4Balance_UsesOnlineRules()) {
+            if (obj->chara == 229) damage = damage * 80 / 100;
+            if (kind == 7 && obj->chara != 193 && obj->param->unk0[2] != 4 &&
+                !(balance->classFlags & BT4_BALANCE_GIANT) && obj->kiBlast[kind].type <= 1) {
+                s32 reaction = BtlKiBlast_MapReact(chr, obj->kiBlast[kind].react, kind);
+                if (reaction < 0x17 || reaction > 0x1C) damage = damage * 70 / 100;
+            }
+        }
     }
 #endif
     return damage;
@@ -265,6 +309,11 @@ s32 BtlKiBlast_ScaleDamageByAbility(BtlTechBChr *chr, s32 damage, s32 kind) {
 
 /* Ki blast speed after abilities, uncharged kinds 0, 4, 8 only: x1.6 (0xE), else x1.4 (0xD), else x1.2 (0xC). */
 f32 BtlKiBlast_ScaleSpeedByAbility(BtlTechBChr *chr, s32 kind, f32 speed) {
+    if (Bt4Balance_UsesOnlineRules()) {
+        s32 id = BtlChar_GetObj(chr)->chara;
+        if (id == 123 && kind >= 1 && kind <= 11 && (kind & 3)) speed *= 0.6f;
+        if (id == 56 && kind >= 0 && kind <= 11 && !(kind & 3) && speed < 0.65f) speed = 0.65f;
+    }
     switch (kind) {
     case 0:
     case 4:
@@ -475,6 +524,11 @@ BtlKiBlastData *BtlKiBlast_GetOfHit(BtlTechBHit *hit, BtlTechBChr **outChr, s32 
     return &BtlChar_GetObj(chr)->kiBlast[kind];
 }
 
+s32 Bt4V3_LightShot(void *raw) {
+    s32 k = -1;
+    return BtlKiBlast_GetOfHit((BtlTechBHit *)raw, NULL, &k) && (k == 0 || k == 4 || k == 8 || k == 12);
+}
+
 /* Record of kind `kind` (kind 0 when out of range). */
 BtlKiBlastData *BtlKiBlast_Get(BtlTechBChr *chr, u32 kind) {
     if (kind >= BTL_KIBLAST_COUNT) {
@@ -630,7 +684,8 @@ s32 BtlKiBlast_GetKiCostOf(BtlTechBChr *chr, u32 kind) {
 f32 BtlKiBlast_GetSpeed(BtlTechBChr *chr) {
     s32 kind;
 
-    return BtlKiBlast_ScaleSpeedByAbility(chr, kind, BtlKiBlast_GetCurrent(chr, &kind)->speed * 10.0f * BTL_KMH_PER_FRAME);
+    BtlKiBlastData *shot = BtlKiBlast_GetCurrent(chr, &kind);
+    return BtlKiBlast_ScaleSpeedByAbility(chr, kind, shot->speed * 10.0f * BTL_KMH_PER_FRAME);
 }
 
 /* The same for a hit record. */
@@ -638,7 +693,8 @@ f32 BtlKiBlast_GetSpeedOfHit(BtlTechBHit *hit) {
     BtlTechBChr *chr;
     s32 kind;
 
-    return BtlKiBlast_ScaleSpeedByAbility(chr, kind, BtlKiBlast_GetOfHit(hit, &chr, &kind)->speed * 10.0f * BTL_KMH_PER_FRAME);
+    BtlKiBlastData *shot = BtlKiBlast_GetOfHit(hit, &chr, &kind);
+    return BtlKiBlast_ScaleSpeedByAbility(chr, kind, shot->speed * 10.0f * BTL_KMH_PER_FRAME);
 }
 
 /* The same for a kind. */
@@ -1017,6 +1073,7 @@ f32 BtlMoveParam_GetTurnMax(BtlTechBChr *chr, s32 n) {
  */
 
 /* Number of hits of technique slot 2..4: the product of its three factors, at least 1. */
+static s32 Bt4V3_BaseCost(BtlTechBChr *chr, s32 slot);
 s32 BtlSuper_GetHitCount(BtlTechBChr *chr, s32 slot) {
     s32 n = BtlSuper_GetShots(chr, slot);
 
@@ -1042,6 +1099,8 @@ u32 BtlSuper_GetFlags(BtlTechBChr *chr, s32 slot) {
     BtlSuperData *tbl = obj->super;
 
     slot -= 2;
+    if (slot == 0 && obj->chara == 128 && Bt4Balance_UsesOnlineRules()) return tbl->flags[slot] | 0x80000u;
+    if (slot == 1 && obj->chara == 105 && Bt4Balance_UsesOnlineRules()) return tbl->flags[slot] & ~1u;
     if (slot == 2 && (obj->chara == 1 || (obj->chara == 108 && Bt4Balance_UsesOnlineRules()))) return tbl->flags[slot] | 1u;
 #ifdef BT4_TAG_TEAM_EXPANDED
     if (slot == 0 && ((obj->chara == BT4_YAJIROBE && tbl->id[slot] == 419) ||
@@ -1068,13 +1127,19 @@ f32 BtlSuper_GetShotTime(BtlTechBChr *chr, s32 slot) {
     if (slot == 3 && obj->chara == 150 && obj->super->id[1] == 668) {
         return 0.6f; /* Toppo: six extra battle ticks, still a short rush. */
     }
-    return obj->super->shotTime[slot - 2];
+    f32 duration = obj->super->shotTime[slot - 2];
+    if (slot == 3 && Bt4Balance_UsesOnlineRules()) {
+        if (obj->chara == 134) duration *= 1.2f;
+        if (obj->chara == 204) duration += 2.0f / 30.0f;
+    }
+    return duration;
 }
 
 /* Speed per frame of the technique's projectile (table +0x54 in 10 km/h). */
 f32 BtlSuper_GetShotSpeed(BtlTechBChr *chr, s32 slot) {
     BtlTechBObj *obj = BtlChar_GetObj(chr);
     f32 speed = obj->super->shotSpeed[slot - 2] * 10.0f * BTL_KMH_PER_FRAME;
+    if (slot == 3 && obj->chara == 53 && Bt4Balance_UsesOnlineRules()) speed *= 0.85f;
     if (slot == 2 && obj->chara == 120 && Bt4Balance_UsesOnlineRules()) speed *= 1.15f;
     return speed;
 }
@@ -1091,6 +1156,7 @@ f32 Bt4Balance_SuperStartup(BtlTechBChr *chr, s32 slot) {
 f32 BtlSuper_GetShotTurnRate(BtlTechBChr *chr, s32 slot) {
     BtlTechBObj *obj = BtlChar_GetObj(chr);
     f32 turn = obj->super->shotTurn[slot - 2];
+    if (slot == 3 && obj->chara == 220 && Bt4Balance_UsesOnlineRules()) return 0.0f;
     if (slot == 3 && obj->chara == 198 && Bt4Balance_UsesOnlineRules() && turn < 64.0f) turn = 64.0f;
     return turn * 3.14159265f / 180.0f * (1.0f / 30.0f);
 }
@@ -1107,6 +1173,7 @@ s32 BtlSuper_GetUnk90(BtlTechBChr *chr, s32 slot) {
 
 /* First hit factor (number of shots), at least 1. */
 s32 BtlSuper_GetShots(BtlTechBChr *chr, s32 slot) {
+    if (slot == 3 && BtlChar_GetObj(chr)->chara == 76 && Bt4Balance_UsesOnlineRules()) return 1;
     s32 n = BtlChar_GetObj(chr)->super->shots[slot - 2];
 
     if (n < 1) {
@@ -1117,6 +1184,7 @@ s32 BtlSuper_GetShots(BtlTechBChr *chr, s32 slot) {
 
 /* Second hit factor, at least 1. */
 s32 BtlSuper_GetHitsB(BtlTechBChr *chr, s32 slot) {
+    if (slot == 3 && BtlChar_GetObj(chr)->chara == 76 && Bt4Balance_UsesOnlineRules()) return 1;
     s32 n = BtlChar_GetObj(chr)->super->hitsB[slot - 2];
 
     if (n < 1) {
@@ -1127,6 +1195,7 @@ s32 BtlSuper_GetHitsB(BtlTechBChr *chr, s32 slot) {
 
 /* Third hit factor: table byte + 1. */
 s32 BtlSuper_GetHitsC(BtlTechBChr *chr, s32 slot) {
+    if (slot == 3 && BtlChar_GetObj(chr)->chara == 76 && Bt4Balance_UsesOnlineRules()) return 1;
     return BtlChar_GetObj(chr)->super->hitsC[slot - 2] + 1;
 }
 
@@ -1137,7 +1206,10 @@ s32 BtlSuper_GetHitDirKind(BtlTechBChr *chr, s32 slot) {
 
 /* Table +0x13E: type of the technique; picks its action block (BtlAct_GetTechniqueAction). */
 s32 BtlSuper_GetType(BtlTechBChr *chr, s32 slot) {
-    return BtlChar_GetObj(chr)->super->type[slot - 2];
+    BtlTechBObj *obj = BtlChar_GetObj(chr);
+    s32 k = obj->super->type[slot - 2];
+    if (Bt4Balance_UsesOnlineRules() && obj->chara == 220 && slot == 3 && (k == 4 || k == 5)) return 6;
+    return k;
 }
 
 /* Reaction id of a hit. */
@@ -1228,12 +1300,26 @@ s32 BtlSuper_GetBaseDamage(BtlTechBChr *chr, s32 slot, s32 total) {
         s32 idx = slot - 2;
         if (idx >= 0 && idx < 2 && rule->damage[idx]) {
             damage = rule->damage[idx] * (BtlStat_GetBlast2DamageScale(chr) / BtlStat_EvalCurve(0, 9));
+#ifdef PORT
+            /* The fixed value above supersedes the pak. Scale the effective
+               R13 value once, before splitting the damage among hits. */
+            extern s32 Bt4DaimaForm(void *);
+            if (obj->chara == 4 && slot == 3 && obj->super->id[1] == 483 && Bt4DaimaForm(obj) == 1)
+                damage = (damage * 110 + 50) / 100;
+#endif
         }
         if (rule->superScale[idx] > 0) {
             damage = damage * (100 + rule->superScale[idx]) * 83 / 10000;
         }
         damage = damage * (100 + rule->damagePercent[idx]) / 100;
         if (slot == 3) damage = damage * (100 + rule->feedbackSuper2Percent) / 100;
+        if (Bt4Balance_UsesOnlineRules()) {
+            if (slot == 3 && obj->chara == 209) damage = damage * 109 / 100;
+            if (slot == 3 && obj->chara == 133) damage = damage * 115 / 100;
+            if (slot == 3 && obj->chara == 220) damage = damage * 90 / 100;
+            if (slot == 2 && obj->chara == 95) damage = damage * 110 / 100;
+            if (Bt4V3_BaseCost(chr, slot) == 40000) damage = damage * 85 / 100;
+        }
     }
     if (!total) {
         damage /= BtlSuper_GetHitCount(chr, slot);
@@ -1254,6 +1340,11 @@ s32 BtlSuper_GetBaseGuardDamage(BtlTechBChr *chr, s32 slot, s32 total) {
         damage *= BtlStat_GetUltimateDamageScale(chr);
         break;
     }
+    if (slot == 3 && Bt4Balance_UsesOnlineRules()) {
+        s32 id = BtlChar_GetObj(chr)->chara;
+        if (id == 108) damage = damage * 80 / 100;
+        if (id == 53) damage = damage * 70 / 100;
+    }
     if (!total) {
         damage /= BtlSuper_GetHitCount(chr, slot);
     }
@@ -1264,12 +1355,14 @@ s32 BtlSuper_GetBaseGuardDamage(BtlTechBChr *chr, s32 slot, s32 total) {
 /* A chargeable Blast 2 can hold its firing cue briefly after the release input. */
 s32 BtlSuper_GetReleaseDelayFrames(BtlTechBChr *chr, s32 slot) {
     BtlTechBObj *obj = BtlChar_GetObj(chr);
+    if (Bt4Balance_UsesOnlineRules() && ((slot == 2 && (obj->chara == 207 || obj->chara == 131 || obj->chara == 220)) ||
+        (slot == 3 && obj->chara == 105))) return -2;
     return slot == 2 && obj->chara == BT4_GAMMA_2 && BtlSuper_GetId(chr, slot) == 334 ? 30 : 0;
 }
 #endif
 
 /* Ki the technique costs; halved with ability 0x2B. */
-s32 BtlSuper_GetKiCost(BtlTechBChr *chr, s32 slot) {
+static s32 Bt4V3_BaseCost(BtlTechBChr *chr, s32 slot) {
     BtlTechBObj *obj = BtlChar_GetObj(chr);
     s32 ki = obj->super->ki[slot - 2];
 
@@ -1284,6 +1377,16 @@ s32 BtlSuper_GetKiCost(BtlTechBChr *chr, s32 slot) {
     if (slot < 4 && Bt4Balance_Rule(obj->chara)->ki[slot - 2]) {
         ki = 20000 * Bt4Balance_Rule(obj->chara)->ki[slot - 2];
     }
+    return ki;
+}
+
+s32 Bt4V3_HasTwoBarPower(void *fighter) {
+    BtlTechBChr *chr = fighter;
+    return Bt4V3_BaseCost(chr, 2) == 40000 || Bt4V3_BaseCost(chr, 3) == 40000 || Bt4V3_BaseCost(chr, 4) == 40000;
+}
+
+s32 BtlSuper_GetKiCost(BtlTechBChr *chr, s32 slot) {
+    s32 ki = Bt4V3_BaseCost(chr, slot);
     if (BtlMember_HasAbility(chr, 0x2B)) {
         ki /= 2;
     }
@@ -1713,6 +1816,15 @@ s32 BtlSkill_GetBlastCost(BtlTechBChr *chr, s32 slot) {
     {
         const Bt4BalanceRule *rule = Bt4Balance_Rule(obj->chara);
         if (rule->blast[slot]) n = rule->blast[slot];
+        if (Bt4Balance_UsesOnlineRules()) {
+            extern s32 Bt4V3_GetSkillCost(u32, u32);
+            s32 override = Bt4V3_GetSkillCost(obj->chara, slot);
+            if (override) n = override;
+#ifdef PORT
+            extern s32 Bt4DaimaForm(void *);
+            if (slot == 0 && Bt4DaimaForm(obj) == 4) n = 1;
+#endif
+        }
     }
     if (BtlMember_HasAbility(chr, 0x15)) {
         n--;

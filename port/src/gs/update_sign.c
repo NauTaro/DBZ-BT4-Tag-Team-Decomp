@@ -10,6 +10,8 @@ static int version_parts(const char *text, int out[4], int *revision, int *revis
     for(i=0;i<4;i++)out[i]=0;
     *revision=0;*revision_patch=0;if(!p)return 0;
     if(*p=='v'||*p=='V')p++;
+    /* The private QA string had a leading zero, unlike a real 1.41.0. */
+    if (!strcmp(p,"01.41.0")) p="0.1.41.0";
     for(;;) {
         long v=0;int digits=0;
         while(*p>='0'&&*p<='9'&&digits<9){v=v*10+(*p++-'0');digits++;}
@@ -34,6 +36,10 @@ static int version_parts(const char *text, int out[4], int *revision, int *revis
         break;
     }
     if(n<2)return 0;
+    /* Transport alias v1.41.0-R1.N reaches the already shipped QA comparator. */
+    if(n==3 && out[0]==1 && out[1]==41 && !out[2] && *revision==1) {
+        out[1]=0; out[2]=*revision_patch; *revision=*revision_patch=0;
+    }
     /* Historic fork numbers, before BT4 adopted R revisions. Explicit R tags
      * always refer to the actual upstream base and are never remapped. */
     if(!explicit_revision&&out[0]==0&&out[1]==1&&out[2]==39&&(out[3]==2||out[3]==3)) {
@@ -54,7 +60,9 @@ int UpdateVer_Compare(const char *a,const char *b) {
 void UpdateVer_Display(const char *text,char *out,size_t size) {
     int base[4],revision,revision_patch;
     if(!version_parts(text,base,&revision,&revision_patch)){SDL_snprintf(out,size,"%s",text?text:"");return;}
-    if(base[0]==0 && base[1]==1 && base[2]==39 && base[3]==6 && revision==1 && revision_patch>=1) {
+    if(base[0]==1 && !base[1] && !base[3] && !revision)
+        SDL_snprintf(out,size,"1.0.%d",base[2]);
+    else if(base[0]==0 && base[1]==1 && base[2]==39 && base[3]==6 && revision==1 && revision_patch>=1) {
         /* The public releases skipped internal build 8 and builds 11 through 16. */
         int skipped = revision_patch >= 17 ? 8 : revision_patch >= 9 ? 2 : 1;
         SDL_snprintf(out,size,"0.1.39.6 R1 1.%d",revision_patch - skipped);

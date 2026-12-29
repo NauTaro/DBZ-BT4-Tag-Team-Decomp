@@ -66,6 +66,7 @@ typedef struct Bank {
 } Bank;
 
 typedef struct Voice {
+    int jawLevel;
     int on, bank, id, handle;
     int owner,loopSound;float proximity;
     uint32_t pos, loopPos;     /* next block / loop start, addresses in sSpu */
@@ -242,6 +243,7 @@ static void SDLCALL mix(void *user, SDL_AudioStream *stream, int additional, int
                 if(fabsf(target-v->proximity)<0.0005f)v->proximity=target;
                 if(v->loopSound&&!PortAudio_Alive(v->owner))v->stopping=1;
             }
+            float level=0;
             for (i = 0; i < n; i++) {
                 float s, a, b;
                 int ip;
@@ -260,6 +262,7 @@ static void SDLCALL mix(void *user, SDL_AudioStream *stream, int additional, int
                 a = (float)(ip == 0 ? v->prev : v->buf[ip - 1]);
                 b = (float)v->buf[ip];
                 s = (a + (b - a) * (float)(v->frac - (double)ip)) * v->fade * v->proximity;
+                if (v->bank==4 || v->bank==5) level+=fabsf(s);
                 acc[i * 2] += s * v->gl;
                 acc[i * 2 + 1] += s * v->gr;
                 v->frac += v->step;
@@ -271,6 +274,8 @@ static void SDLCALL mix(void *user, SDL_AudioStream *stream, int additional, int
                     }
                 }
             }
+            if (v->bank==4 || v->bank==5)
+                v->jawLevel=(v->jawLevel*2+(int)(level/n))/3;
         }
         for (i = 0; i < n * 2; i++) {
             float s = acc[i];
@@ -764,4 +769,17 @@ int sceSifCallRpc(void *client, int fno, int mode, void *send, int sendSize, voi
     }
     if (sStream != NULL) { SDL_UnlockAudioStream(sStream); }
     return 0;
+}
+
+/* Read just the playing fighter sample, never the mixed effects or music. */
+int Port_DaimaShout(int side,int line) {
+    int level=0;
+    if ((unsigned)side>=2 || !sStream || !SDL_LockAudioStream(sStream)) return 0;
+    for(int i=0;i<VOICES;i++){
+        Voice *v=sVoices+i;
+        if(v->on && !v->stopping && v->bank==4+side && v->id==line &&
+            !sBanks[v->bank].paused && v->jawLevel>level) level=v->jawLevel;
+    }
+    SDL_UnlockAudioStream(sStream);
+    return (level>110)+(level>400)+(level>900)+(level>1700);
 }

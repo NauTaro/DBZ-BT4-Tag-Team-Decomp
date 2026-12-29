@@ -23,7 +23,6 @@
 #include <algorithm>
 #include <functional>
 #include <stdint.h>
-#include <zlib.h>
 #define MINIZ_NO_ARCHIVE_WRITING_APIS
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
 #define MINIZ_NO_TIME

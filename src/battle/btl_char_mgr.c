@@ -2,6 +2,7 @@ extern int TagBattle_Team(int),TagBattle_TeamIndex(int),TagBattle_TeamCount(int)
 extern int TagBattle_Active(void);
 #include "common.h"
 #include "battle/bt4_private_balance.h"
+#include "battle/bt4_esquive.h"
 #ifdef PORT
 #include "battle/bt4_body_change.h"
 #endif
@@ -459,11 +460,29 @@ void BtlChar_OnModelLoaded(BtlMgrChr *chr) {
             }
             if (BtlParam_GetUnkAD(chr) & 1) g->health += 5000;
             if (BtlParam_GetUnkAD(chr) & 2) g->health += 10000;
+            if (onlineBalance && oldChara != m->chara &&
+                ((m->chara >= 114 && m->chara <= 116) || m->chara == 64 || m->chara == 220) &&
+                !BtlChar_TestFlag(chr, 0xBE) && BtlAct_GetCurrent(chr) != 0xED) {
+                g->health = oldHealth + 5000;
+            }
             if (onlineBalance && ((oldChara == 166 && m->chara == 136) || (oldChara == 197 && m->chara == 147))) {
                 g->health = oldHealth + 10000;
             }
         }
-        if ((BtlParam_GetUnkAD(chr) & 4) || (onlineBalance && oldChara == 197 && m->chara == 147)) {
+        if (onlineBalance && BtlAct_GetCurrent(chr) == 0xED && BtlChar_TestFlag(chr,0xBE)) {
+            /* Leave exactly one bar to recover before control is restored. */
+            extern s32 BtlParam_GetGaugeB(BtlMgrChr *);
+            const s32 goal = BtlParam_GetGaugeB(chr);
+            if (goal > 0) {
+                g->ki = BtlUtil_Max(0, goal - 20000);
+                BtlChar_SetHeldFlag(chr,0xBE);
+            } else {
+                BtlChar_ClearFlag(chr,0xBE);
+            }
+        } else if (onlineBalance && oldChara >= 140 && oldChara <= 142 &&
+            m->chara > oldChara && m->chara <= 143) {
+            g->ki = BtlUtil_Clamp(oldKi,0,40000);
+        } else if ((BtlParam_GetUnkAD(chr) & 4) || (onlineBalance && oldChara == 197 && m->chara == 147)) {
             g->ki = g->kiMax;
         } else if ((m->chara == 70 && (oldChara == 94 || (onlineBalance && oldChara >= 91 && oldChara <= 95))) ||
                    (oldChara == 126 && m->chara == 127) || (oldChara == 199 && m->chara == 200) ||
@@ -1163,12 +1182,13 @@ void BtlChar_SampleInput(BtlMgrChr *chr) {
 /* Phase 3 body: keeps last frame's values, clears the per-frame state and consumes the input record. */
 void BtlChar_BeginFrame(BtlMgrChr *chr) {
     if (BtlChar_IsFrozen(chr)) {
-        BtlInput_Stub(chr);
+        Bt4Esquive_Congelado(chr);
 #ifdef BT4_TAG_TEAM_EXPANDED
         if(TagFusion_Absent(chr->side))BtlInput_Update(chr);
 #endif
         return;
     }
+    Bt4Esquive_Descongelado(chr);
     BtlChar_SetStage(chr, BTL_CHR_STAGE_INPUT);
     chr->prevPose = chr->pose;
     BtlChar_ObjToPose(chr);
@@ -1274,6 +1294,14 @@ void BtlChar_UpdateMotion(BtlMgrChr *chr) {
     BtlChar_PlaceWarp(chr);
     BtlChar_PoseToObj(chr, 1);
     BtlObjAnim_SamplePose(obj);
+#ifdef BT4_TAG_TEAM_EXPANDED
+    if (BtlAct_GetCurrent(chr) == 0xfd && Bt4Balance_UsesOnlineRules()) {
+        extern s32 BtlCharApi_GetChara(s32);
+        extern void Bt4WaveAnchor(BtlMgrObj *, s32);
+        s32 id = BtlCharApi_GetChara(chr->objId);
+        if (id == 154 || id == 199 || id == 77 || id == 70) Bt4WaveAnchor(obj, id == 70);
+    }
+#endif
     BtlObjAnim_UpdateEvents(obj);
     BtlChar_UpdateLean(chr);
     BtlFx_UpdateObjEvents(chr);
@@ -1368,6 +1396,24 @@ void BtlChar_UpdateCamera(BtlMgrChr *chr) {
         Heap_TagCheck(250+chr->index);
         BtlFx_UpdateAll(chr);
         Heap_TagCheck(260+chr->index);
+#ifdef BT4_TAG_TEAM_EXPANDED
+        /* Heavy Finish: move the attacking volume by the original centre
+           correction, keeping the fighter and defensive volumes in place. */
+        f32 dy = 0.0f;
+        if (BtlAct_GetCurrent(chr) == 0x60 && Bt4Balance_UsesOnlineRules()) {
+            extern s32 BtlCharApi_GetChara(s32);
+            extern f32 BtlOpp_GetHalfHeightDiff(BtlMgrChr *);
+            switch (BtlCharApi_GetChara(chr->objId)) {
+            case 201: case 204: case 124: case 202: case 216:
+                dy = BtlOpp_GetHalfHeightDiff(chr);
+                break;
+            }
+        }
+        if (dy > 0.0f) {
+            extern void Bt4GiantAttackVolumes(BtlMgrObj *, f32);
+            Bt4GiantAttackVolumes(obj, dy);
+        } else
+#endif
         BtlObjHit_BuildVolumes(obj);
         Heap_TagCheck(270+chr->index);
     }

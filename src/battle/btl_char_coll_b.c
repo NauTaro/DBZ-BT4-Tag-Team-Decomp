@@ -1,4 +1,10 @@
+#ifdef PORT
+extern int Elite_Contact(int side);
+#else
+#define Elite_Contact(side) 0
+#endif
 #include "common.h"
+#include "battle/bt4_esquive.h"
 #include "battle/bt4_beam_parry.h"
 #ifdef BT4_TAG_TEAM_EXPANDED
 #include <stdio.h>
@@ -414,6 +420,12 @@ void BtlColl_PlayHitSound(BtlCollChr *chr, BtlCollHit *hit, u32 kind) {
 
 /* A blast hits a fighter that is guarding (guard kind 1..4) from the front: chip damage (BtlMember_Damage flag 0xC),
  * flag 0x66 and a push; no reaction. Returns 0 when the guard does not apply and the hit goes through. */
+extern s32 Bt4V3_LightShot(void *raw);
+extern s32 Bt4Balance_UsesOnlineRules(void);
+static s32 Bt4V3_HoldGiant(BtlCollChr *chr, BtlCollHit *hit) {
+    extern s32 Bt4V3_IsGiant(void *);
+    return Bt4Balance_UsesOnlineRules() && Bt4V3_IsGiant(chr) && Bt4V3_LightShot(hit);
+}
 s32 BtlColl_GuardBlast(BtlCollChr *chr, BtlCollHit *hit) {
     Vec4 dir;
     s32 kind;
@@ -455,7 +467,7 @@ s32 BtlColl_GuardBlast(BtlCollChr *chr, BtlCollHit *hit) {
         break;
     }
     time = 0.1f;
-    BtlMove_SetImpulseDir(chr, &dir, BtlKiBlast_GetGuardPushOfHit(hit));
+    if (!Bt4V3_HoldGiant(chr, hit)) BtlMove_SetImpulseDir(chr, &dir, BtlKiBlast_GetGuardPushOfHit(hit));
     ChrCam_AddShake(chr, 3.0f, time);
     BtlChar_Vibrate(chr, 1.0f, time);
     return 1;
@@ -683,6 +695,7 @@ s32 BtlColl_HitByBlast(BtlCollChr *chr, BtlCollHit *hit) {
 #ifdef BT4_TAG_TEAM_EXPANDED
     if(TagBattle_Boss(chr->side))react=BTL_REACT_NOFLINCH;
 #endif
+    if (Bt4V3_HoldGiant(chr, hit)) react = BTL_REACT_NOFLINCH;
     if (react == BTL_REACT_NOFLINCH) {
         BtlCollReact *g = &chr->react;
 
@@ -1240,14 +1253,21 @@ s32 BtlColl_TryDodge(s32 objId, BtlCollHit *hit) {
     if (!BtlChar_IsFree(chr)) {
         return 0;
     }
-    if (!(BtlAnim_GetFlags(BtlAnim_GetId(chr)) & 0xB1) || EftHit_GetHitCount(hit)) {
-        return 0;
-    }
+    u32 animFlags = BtlAnim_GetFlags(BtlAnim_GetId(chr));
+    s32 armado;
+    if (EftHit_GetHitCount(hit)) return 0;
+    armado = Bt4Esquive_ValeAturdido(chr, rush, animFlags);
+    if (!armado && !(animFlags & 0xB1)) return 0;
     if (canDodge) {
     ok = 0;
     free = 0;
     used = 0;
-    if (chr->unk106C > 0) {
+    if (armado || chr->unk106C > 0 || (chr->unk106C >= -30 && Elite_Contact(chr->side))) {
+        if (rush && Bt4Balance_UsesOnlineRules()) {
+            extern s32 BtlMember_HasKi(BtlCollChr *, s32);
+            if (!BtlMember_HasKi(chr, 1)) return 0;
+            chr->unk106C = 0;
+        }
         ok = 1;
         free = 1;
     } else {
@@ -1352,7 +1372,7 @@ s32 BtlColl_TryDeflect(s32 objId, BtlCollHit *hit) {
         return 0;
     }
     if (BtlChar_TestFlag(chr, 0x41)) {
-        if (chr->unk1074 > 0) {
+        if (chr->unk1074 > 0 || Elite_Contact(chr->side)) {
             if (!(BtlParam_GetFlags(chr) & 2)) {
                 perfect = 1;
             }
@@ -1469,7 +1489,7 @@ s32 BtlColl_TryAbsorb(s32 objId, BtlCollHit *hit) {
     }
     if (!BtlChar_TestFlag(chr, 0x54)) {
         if (BtlChar_TestFlag(chr, 0x41)) {
-            if (chr->unk1074 > 0) {
+            if (chr->unk1074 > 0 || Elite_Contact(chr->side)) {
                 if (BtlParam_GetFlags(chr) & 2) {
                     alt = hit->type == BTL_HIT_BLAST;
                 }

@@ -10,7 +10,7 @@ const output = new DataView(k.memory.buffer, k.Kernel_Output(), 512);
 const write = (offset, value) => input.setUint32(offset, value, true);
 function request(command, a = 0, b = 0, seat = -1) {
     new Uint8Array(input.buffer, input.byteOffset, input.byteLength).fill(0);
-    for (const [offset, value] of [[0,0x54540009],[4,command],[8,k.Kernel_Epoch()],
+    for (const [offset, value] of [[0,0x54540011],[4,command],[8,k.Kernel_Epoch()],
         [12,a],[16,b],[20,seat]]) write(offset,value);
 }
 

@@ -55,6 +55,7 @@ static uint8_t *sGameStackTop;
        comparing memory with a console dump does), and Port_Malloc just starts from wherever the region is;
      - the game's stack: if the process's own stack is above 4 GB, main() runs on a stack reserved low. */
 #include <windows.h>
+#include "ac_local.h"
 
 /* Reserves `size` bytes somewhere between 0x30000000 and 2 GB (clear of the program at 0x20000000). */
 static void *low_alloc(size_t size) {
@@ -138,6 +139,8 @@ static void game_main(void) {
 
 int __wrap_main(int argc, char **argv) {
     enum { STACK_SIZE = 0x01000000 };
+    DWORD readStatus=ac_limit_reads();
+    fprintf(stderr,"bt4 local guard: memory status=%lu\n",(unsigned long)readStatus);
     NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
     void **dealloc = (void **)((uint8_t *)tib + 0x1478); /* TEB.DeallocationStack */
     void *base = tib->StackBase, *limit = tib->StackLimit, *old = *dealloc;

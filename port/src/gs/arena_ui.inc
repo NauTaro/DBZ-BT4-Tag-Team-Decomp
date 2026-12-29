@@ -104,6 +104,20 @@ static void arenaClear(){
 }
 static bool arenaFighter(int id){return id>=0&&id<250&&(id<161||id>164);}
 extern "C" void Port_ArenaRatings(int,int *,int *);
+// The side panel samples the top 58% of this sheet. Form icons use the top square.
+// Keep the profile editor, live models and custom skin artwork independent.
+extern "C" void Port_Ssj2RosterPixels(unsigned char *rgba){
+    static const unsigned char ssj2[]={
+#include "ssj2_roster.inc"
+    };
+    static_assert(sizeof ssj2==256*512*4,"Invalid SSJ2 roster image");
+    memcpy(rgba,ssj2,sizeof ssj2);
+}
+static int arenaRosterPortrait(int id,unsigned char *rgba){
+    if(id!=5)return Port_ProfileRosterPortrait(id,rgba);
+    Port_Ssj2RosterPixels(rgba);
+    return 1;
+}
 // Alpha-weighted area filtering from the original 256 x 512 artwork.
 // Avoid selecting a single texel for each tiny roster pixel.
 static SDL_GPUTexture *arenaPortrait(unsigned char *p,float pixels){
@@ -200,7 +214,7 @@ static void arenaDraw(const int *a) {
             if(!ic.tried&&budget>0){
                 --budget;arenaLoaded=ic.tried=true;
                 auto *p=(unsigned char*)malloc(256*512*4);
-                if(p&&Port_ProfileRosterPortrait(id,p)){
+                if(p&&(id==5 ? arenaRosterPortrait(id,p) : Port_RosterTilePortrait(id,p))){
                     ic.tex=arenaPortrait(p,size*u);
                 }else free(p);
             }

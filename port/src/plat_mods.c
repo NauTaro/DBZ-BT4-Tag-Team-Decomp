@@ -361,8 +361,7 @@ static const char *root(void) {
 
 /* The locale selects stock files. User-created warriors belong to the installation. */
 static const char *mods_root(void) {
-    const char *shared = Port_GameSharedData();
-    return shared != NULL ? shared : root();
+    return "gamedata/roster/daima";
 }
 
 /* The asset builder can run during startup, independently of the character viewer.
@@ -1432,7 +1431,7 @@ static long mods_stamp(void) {
 #define WARRIOR_VICTORY_PART (WARRIOR_META_PART + 2)
 #define WARRIOR_GRAB_PART (WARRIOR_META_PART + 3)
 #define WARRIOR_MODEL_PARTS ZW_SCENE_MODEL_PARTS
-#define WARRIOR_VERSION "#warrior 80 zw-bt4-140-3"
+#define WARRIOR_VERSION "#warrior 82 zw-bt4-141-1"
 static int warrior_model_parts(uint32_t n) {
     return n == WARRIOR_PARTS || n == WARRIOR_META_PART + 1 || n == WARRIOR_GRAB_PART ||
            n == WARRIOR_GRAB_PART + 1 || n == WARRIOR_MODEL_PARTS;
@@ -6059,6 +6058,111 @@ done:
     return current && files >= 6; /* main model, animations, effects, portrait and two gauge faces */
 }
 
+typedef struct {uint32_t n,z[512];uint8_t *x[512],*own[512];} OfflinePack;
+static int offline_unpack(OfflinePack *p,uint8_t *b,uint32_t len){
+ if(!b||len<8)return 0;
+ uint32_t n;memcpy(&n,b,4);
+ if(!n||n>512||len<8+4*n)return 0;
+ p->n=n;
+ for(uint32_t i=0;i<n;i++){
+  uint32_t a,e;memcpy(&a,b+4+i*4,4);memcpy(&e,b+8+i*4,4);
+  if(a<8+4*n||e<a||e>len)return 0;
+  p->x[i]=b+a;p->z[i]=e-a;
+ }
+ return 1;
+}
+/* BT4 iterates effect groups by mask but initializes their pointers by
+ * directory. Reconcile only private Daima banks in the mutable read buffer.
+ * Never modify the donor files or discard an emitter. */
+static int daima_fx_bt4(OfflinePack *fx,int form) {
+    if(fx->n!=6) return 0;
+    for(int slot=0;slot<5;slot++){
+        OfflinePack sub={0};
+        if(!offline_unpack(&sub,fx->x[slot],fx->z[slot]) || sub.n<4 || sub.z[3]<64) return 0;
+        uint8_t *h=sub.x[3];
+        unsigned groups=h[4],parts=h[5],seen=0,next=4;
+        uint32_t mask=0;
+        if(groups>19 || parts>40 || 64+32*groups+64*parts>sub.z[3]) return 0;
+        for(unsigned i=0;i<groups;i++){
+            uint8_t *g=h+64+32*i;
+            unsigned type=g[0],count=g[1],res=g[2];
+            if(type>=19 || (mask&(1u<<type)) || seen+count>parts) return 0;
+            mask|=1u<<type;
+            if(type){
+                for(unsigned j=0;j<count;j++)
+                    if(h[64+32*groups+64*(seen+j)+1]>=res) return 0;
+                next+=res+count*((type==2||type==14)?1:2);
+            }
+            seen+=count;
+        }
+        if(seen!=parts) return 0;
+        memcpy(h,&mask,4);
+        /* SSJ2 ultimate. The final type 18 emitter shares its second
+         * record. BT4 consumes a separate pair per emitter. The exact
+         * same primary/secondary pair also occurs in SSJ3 and SSJ4. */
+        if(form==2 && slot==4 && next==83 && sub.n==82 && mask==0x7c225u){
+            uint32_t old=fx->z[slot], len=sub.z[80],n=83, end=old+len;
+            if(old>0x400000 || len!=320 || sub.z[81]!=512 ||
+               sub.x[0]-fx->x[slot]<340 || sub.x[81]+512!=fx->x[slot]+old) return 0;
+            uint8_t *copy=malloc(end);
+            if(!copy) return 0;
+            memcpy(copy,fx->x[slot],old);
+            memcpy(copy+old,sub.x[80],len);
+            memcpy(copy,&n,4); memcpy(copy+336,&end,4);
+            fx->own[slot]=fx->x[slot]=copy;
+            fx->z[slot]=end;
+            sub.z[82]=len;sub.n=n;
+        }
+        if(next>sub.n) return 0;
+        for(unsigned i=4;i<next;i++) if(!sub.z[i]) return 0;
+    }
+    return 1;
+}
+/* Keep the BT4 roster bindings and form graph, but use the matched set of
+   model, animation and effects from the same Daima release. Never mix the
+   rush with the stock character's camera, hit table or enemy animation. */
+static int offline_apply(const char *dir,const char *name,const char *prefix,const char *const *model) {
+    if (strncmp(name,"TestDaima",9) || name[9]<'0' || name[9]>'4' || name[10]) return 1;
+    for (int k=0;k<10;k++) {
+        char path[800], source[800];
+        const char *kind=k==8?"anm":k==9?"eff":"1p";
+        long len=0, n=0;
+        OfflinePack p={0}, donor={0};
+        int ok=0;
+        snprintf(path,sizeof path,"%s/%s_%s.pak",dir,prefix,k<8?model[k]:kind);
+        snprintf(source,sizeof source,"%s/mods/Fuente%s/%s_%s.pak",mods_root(),name,prefix,kind);
+        uint8_t *src=read_all(source,&n),*raw=NULL;
+        if (!src || n<=0 || n>0x900000 || !offline_unpack(&donor,src,n)) goto done;
+        if (k<8) {
+            raw=read_all(path,&len);
+            if(!raw || len<=0 || len>0x900000 || !offline_unpack(&p,raw,len) ||
+               p.n!=80 || donor.n!=52 || p.z[52]<64 || memcmp(p.x[52],"BT3WARRI",8) ||
+               donor.z[23]<604 || donor.z[24]<256 || donor.z[27]<252 || donor.z[44]<2) goto done;
+            for (int j=0;j<52;j++) {
+                if(j<=16 || (j>=18 && j<=24) || j==27 || (j>=40 && j<=44)) {
+                    p.x[j]=donor.x[j];p.z[j]=donor.z[j];
+                }
+            }
+            /* Source skeleton and every motion already share units. */
+            float unit=1.0f;
+            uint8_t meta[128]={0};
+            memcpy(meta,"BT3WARRI",8);memcpy(meta+8,&unit,4);
+            memcpy(meta+64,"DAIMAFAC",8);meta[72]=name[9]-'0';
+            p.x[52]=meta;p.z[52]=sizeof meta;
+            ok=warrior_pak_size(p.z,p.n)<=0x900000 &&
+               warrior_write_pak(path,(const uint8_t *const*)p.x,p.z,p.n);
+        } else {
+            if(k==9 && !daima_fx_bt4(&donor,name[9]-'0')) goto done;
+            if (donor.n!=(k==8?414:6) || warrior_pak_size(donor.z,donor.n)>(k==8?0x160800:0x400000)) goto done;
+            ok=warrior_write_pak(path,(const uint8_t *const*)donor.x,donor.z,donor.n);
+        }
+done:
+        free(donor.own[4]);free(src);free(raw);
+        if (!ok) return 0;
+    }
+    return 1;
+}
+#include "bt4_ajustes.h"
 static void warrior_build(const char *dir, const char *name) {
     static const char *const kModel[8] = {"1p", "2p", "3p", "4p", "1p_dmg", "2p_dmg", "3p_dmg", "4p_dmg"};
     char path[600], built[600], line[256], file[700], made[16][96], identityPrefix[32], effectsTemp[700] = "";
@@ -6484,7 +6588,7 @@ static void warrior_build(const char *dir, const char *name) {
     }
     snprintf(made[count], sizeof(made[0]), "%s_anm.pak", identityPrefix);
     snprintf(file, sizeof(file), "%s/%s", dir, made[count++]);
-    k = warrior_anims(&ws, file);
+    k = (!strncmp(name,"TestDaima",9) && name[9]>='0' && name[9]<='4' && !name[10]) ? 1 : warrior_anims(&ws, file);
     if (k < 0) {
         warrior_fail(dir, "The animations taken from those fighters do not fit in the game's animation buffer together.");
         goto out;
@@ -6564,7 +6668,9 @@ static void warrior_build(const char *dir, const char *name) {
     if (!tmp.tr.fuseSet) {
         tmp.tr.fuseSet = 1;
     }
+    if(!offline_apply(dir,name,identityPrefix,kModel)){warrior_fail(dir,"Offline pack error");goto out;}
     write_settings(&tmp);
+    if(Bt4Ajustes_Aplicar(dir)<0){warrior_fail(dir,"Daima model adjustments failed"); goto out;}
     if ((fp = fopen(built, "w")) != NULL) {
         fprintf(fp, "%s\n", WARRIOR_VERSION);
         fprintf(fp, "#recipe %016llx\n", (unsigned long long)recipeStamp);
@@ -8815,9 +8921,18 @@ void Port_FighterMove(int chara, int slot, char *out, int size) {
     snprintf(out, (size_t)size, "%s", cache[chara][slot]);
 }
 
+#include "roster_build_lock.h"
 void Port_ModRescan(void) {
     extern int PortZw_NetBusy(void);
     if (!Bt4_RosterReady() || PortZw_NetBusy()) return;
+    RosterLock lock;
+    char guardPath[512];
+    snprintf(guardPath,sizeof guardPath,"%s/.build.lock",mods_root());
+    int locked=!getenv("BT4_SAFE_MODE") && is_dir(mods_root());
+    if(locked && !roster_take(&lock,guardPath)){
+        fprintf(stderr,"bt4: cannot lock writable roster, scan deferred\n");
+        return;
+    }
     char path[512], line[512];
     DIR *d;
     struct dirent *e;
@@ -8934,6 +9049,7 @@ void Port_ModRescan(void) {
     }
     sScanned = 1;
     sModsStamp = mods_stamp();
+    if(locked) roster_release(lock);
     rebuild();
 }
 
@@ -8970,6 +9086,24 @@ static int skin_of_mod(int mod) {
         }
     }
     return -1;
+}
+
+/* The generator pads each outfit table to four normal and four damaged
+   models. Only the original source outfits belong in the selector. */
+static const char *const expansionKey[]={"TestDaima0","TestDaima1","TestDaima2","TestDaima3","TestDaima4","Test21"};
+static int expansion_outfits(const Mod *m) {
+    if (m->warrior) {
+        for (int i=0;i<6;i++)
+            if (!strcmp(m->name,expansionKey[i])) return i==5 ? 2 : 1;
+    }
+    return 4;
+}
+
+int Port_ExpansionEntry(int index) {
+    if ((unsigned)index>=5 || Port_NetSession()) return -1;
+    ensure();
+    int m=mod_by_name(expansionKey[index]);
+    return m<0 ? -1 : skin_of_mod(m);
 }
 
 /* A transformation target of a mod, as a mod index (-1: a fighter of the roster or none). */
@@ -10054,6 +10188,11 @@ void Port_TransApplyFile(int modelFile, uint32_t paramAddr) {
     if (p == NULL) {
         return;
     }
+    if (modelFile < 0) {
+        FormSkin *old = form_skin_get(paramAddr);
+        if (old) old->param = 0;
+        return;
+    }
     form_skin_keep(paramAddr, none, NULL);
     if (!trans_for_file(modelFile, &t, &ref, skins, &who)) {
         return;
@@ -10280,6 +10419,9 @@ void Port_SkillRewrite(int modelFile, uint32_t scriptSlot, uint32_t bufAddr, int
     if (!trans_for_file(modelFile, &t, &ref, skins, &who) || (!t.set && !t.fuseSet)) {
         return;
     }
+    /* R14 contains the complete page, including pad glyphs, for each form. */
+    if (who >= REF_MOD && who-REF_MOD < sModCount && expansion_outfits(&sMod[who-REF_MOD]) == 1)
+        return;
     self = Port_CharaOfFile(modelFile);
     src = (const uint16_t *)Port_Ptr(*slot);
     for (n = 1; n < SK_MAX - 3; n++) { /* start after the byte-order mark */
@@ -10448,6 +10590,7 @@ static float reel_inset(float y) {
     return 8.0f + fabsf(y - 32.0f) * 0.6f;
 }
 
+static float Bt4_Min(float a,float b){return a<b?a:b;}
 static int hd_reel(const char *dir) {
     char path[760];
     snprintf(path, sizeof(path), "%s/hd_%d.png", dir, HD_CHIP);
@@ -10471,8 +10614,8 @@ static int hd_reel(const char *dir) {
             const int sy = SDL_clamp((int)((ly - 12.0f) * h / 40.0f), 0, h - 1);
             for (int x = 0; x < w; ++x) {
                 const float lx = (x + 0.5f) * 64.0f / w;
-                const float distance = fminf(lx - inset, 64.0f - inset - lx);
-                const float coverage = fminf(1.0f, 0.5f + distance * w / 64.0f);
+                const float distance = Bt4_Min(lx - inset, 64.0f - inset - lx);
+                const float coverage = Bt4_Min(1.0f, 0.5f + distance * w / 64.0f);
                 if (coverage <= 0.0f) continue;
                 const int sx = SDL_clamp((int)((lx - 8.0f) * w / 48.0f), 0, w - 1);
                 const uint8_t *p = (const uint8_t *)rgba->pixels + (size_t)sy * rgba->pitch + 4 * sx;
@@ -13402,14 +13545,19 @@ int port_mods_mkdir(const char *path) {
 
 /* The fighter a costume code plays as in a fight: whose voice and sounds it has (a new fighter's own choice, else
    the character it is). */
-int Port_SkinVoice(int chara, int code) {
-    Mod *m;
-
-    if (code < 8) {
-        return chara;
-    }
+/* Match the model loader, including linked transformations. Never borrow an
+ * unrelated warrior's effects or voice bank from a reused costume number. */
+static Mod *battle_skin_for(int chara, int code) {
+    if (code < 8) return NULL;
     ensure();
-    m = skin_mod((code - 8) / 4);
+    int skin = skin_as((code - 8) / 4, chara);
+    return skin < 0 ? NULL : skin_mod(skin);
+}
+
+int Port_SkinVoice(int chara, int code) {
+    Mod *m = battle_skin_for(chara, code);
+    /* Local ADX overrides still take precedence. Missing lines use this form. */
+    if (m && expansion_outfits(m)==1) return chara;
     return m != NULL && m->voice >= 0 && m->voice < CHARA_COUNT ? m->voice : chara;
 }
 
@@ -13436,6 +13584,7 @@ int Port_SkinItems(int code, uint32_t outAddr) {
 
 /* The voice that plays for player `voice` (0, 1) when the game asks for `chara`'s: a fighter of the game that a new
    fighter of a fight stands in for speaks with that one's voice (Port_SkinVoiceSet at the fight's load). */
+static int sDaimaAudio[2];
 static int sVoiceAs[2][2] = {{-1, -1}, {-1, -1}}; /* per player: the character asked for, the one heard */
 
 /* Per player: its techniques' sizes in percent (Blast 2 (1), Blast 2 (2), Ultimate: the Fine-tune's size; 0 as the
@@ -13516,7 +13665,8 @@ void Port_SkinVoiceSet(int player, int chara, int code) {
     }
     sVoiceAs[player][0] = chara;
     sVoiceAs[player][1] = Port_SkinVoice(chara, code);
-    m = code >= 8 ? skin_mod((code - 8) / 4) : NULL; /* (and its aura's colour, a warrior's) */
+    m = battle_skin_for(chara, code);
+    sDaimaAudio[player] = m && expansion_outfits(m)==1;
     sWarriorVoiceDir[player][0] = '\0';
     if (m != NULL && m->warrior) {
         snprintf(sWarriorVoiceDir[player], sizeof(sWarriorVoiceDir[player]), "%s/voices", m->dir);
@@ -13534,6 +13684,17 @@ void Port_SkinVoiceSet(int player, int chara, int code) {
     } else {
         memset(sTransAs[player], 0, sizeof(sTransAs[player]));
     }
+}
+
+/* Mod ADX slots 500..599 map to the game's 100 numbered voice lines. */
+int Port_ExpansionVoice(int player, int chara, int line, int volume, int pan) {
+    char path[700];
+    if ((unsigned)player>=2 || (unsigned)line>=100 || !sDaimaAudio[player] ||
+        sVoiceAs[player][0]!=chara || Port_NetSession()) return 0;
+    snprintf(path,sizeof path,"%s/line%02d.adx",sWarriorVoiceDir[player],line);
+    if (file_size(path)<=0) return 0;
+    Voice_PlayLocal(player,path,volume,pan);
+    return 1;
 }
 
 int Port_SkinVoiceOf(int player, int chara) {
@@ -15315,7 +15476,8 @@ int Port_SkinCostumes(int skin) {
     if (m == NULL || (m->warrior && Port_NetSession())) {
         return 1;
     }
-    for (k = 1; k < 4; k++) {
+    int limit = expansion_outfits(m);
+    for (k = 1; k < limit; k++) {
         mod_path(m, k, path, sizeof(path));
         if (path[0] == '\0') {
             break;

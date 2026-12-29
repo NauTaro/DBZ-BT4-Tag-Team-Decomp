@@ -1,4 +1,3 @@
-#include <exception>
 // Verify the production HTTPS downloader and native PT-BR ZIP reader without
 // requiring an ISO, opening a window or starting a game.
 #include "../../setup/native.cpp"

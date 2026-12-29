@@ -1,3 +1,5 @@
+#include "bt4_musica_daima.h"
+#include "bt4_nombres_musica.h"
 #include "common.h"
 #ifdef PORT
 #include <stdio.h>
@@ -11,7 +13,7 @@ extern int Port_Setting(const char*,int);
 extern void *Heap_Alloc(s32,u32,s32,s32);
 static void *ModernTeamAlloc(s32 n,s32 align,s32 dir,s32 heap){
     extern unsigned Port_GameBigAlloc(int);
-    unsigned ptr=Port_Setting("arena_select",0)?Port_GameBigAlloc(n):0;
+    unsigned ptr=(Port_Setting("arena_select",0)||Port_NetStageList())?Port_GameBigAlloc(n):0;
     return ptr?(void*)ptr:Heap_Alloc(n,align,dir,heap);
 }
 #endif
@@ -22,6 +24,8 @@ static void *ModernTeamAlloc(s32 n,s32 align,s32 dir,s32 heap){
 #ifdef PORT
 #include "battle/col_c.h" /* FontStyle / FONT_ALIGN_* / FONT_SHADOW_*, for the names of added songs */
 extern s32 ChrGrid_Random(const void *, s32, s32, s32 (*)(s32, s32), s32 *);
+extern char *Port_OstLabel(int);
+static int sClassicSSJ2;
 #include "plat_songs.h"   /* the songs added from outside the disc (the music select) */
 #include "bt4_goku_costumes.h"
 #include "bt4_damage.h"
@@ -379,7 +383,10 @@ void TeamSel_UpdateFaceLoad(void) {
                 gTeamSel->faceState = TEAMSEL_LOAD_IDLE;
             }
         } else {
-            File_Request(
+#ifdef PORT
+            sClassicSSJ2=(gTeamSel->side[gTeamSel->faceSide]->chara==5 && !(PortZw_TeamCode(gTeamSel->faceSide)) && !Port_NetStageList());
+#endif
+        File_Request(
 #ifdef PORT
                          Port_SkinFile(gTeamSel->side[gTeamSel->faceSide]->chara,PortZw_TeamCode(gTeamSel->faceSide),10,0),
 #else
@@ -397,6 +404,9 @@ void TeamSel_UpdateFaceLoad(void) {
     case TEAMSEL_LOAD_UNPACK:
         Sprite_Unpack(gTeamSel->faceFile[gTeamSel->faceSide], gTeamSel->faceRes[gTeamSel->faceSide], NULL);
         res = gTeamSel->faceRes[gTeamSel->faceSide];
+#ifdef PORT
+        if(sClassicSSJ2)Port_ClassicSSJ2((u32)res);
+#endif
         Res_RelocateOffsets(&res, res, res);
         if (gTeamSel->faceSide == 0) {
             gTeamSel->tex[23] = MTEX(res, 0);
@@ -791,6 +801,9 @@ void TeamSel_Init(s32 section) {
         res = (MTexRes *)MPACK_AT(gTeamSel->chipPack, i + 1);
         Res_RelocateOffsets(&res, res, res);
     }
+#ifdef PORT
+    if (!Port_NetStageList()) Port_ClassicSSJ2Chip((u32)gTeamSel->chipPack);
+#endif
     gTeamSel->stagePack = (u32 *)MPACK_AT(gTeamSel->res, 46);
     for (i = 0; i < 99; i++) {
         res = (MTexRes *)MPACK_AT(gTeamSel->stagePack, i + 1);
@@ -846,21 +859,26 @@ void TeamSel_Init(s32 section) {
     /* the last four entries of the list are not offered; the last one kept becomes "random" */
     gTeamSel->bgmCount -= 4;
     gTeamSel->bgmCount = Bt4_BgmNormalize(gTeamSel->bgmCount,gTeamSel->bgmIds,1);
+    NombresMusica_Abrir(1,(unsigned*)((u8*)gTeamSel+448),(unsigned*)((u8*)gTeamSel+444));
+    { extern int Port_NetSession(void); static int sListaDaima[256];
+      if(!Port_NetSession() && gTeamSel->bgmCount>0 && gTeamSel->bgmCount<=250){
+        gTeamSel->bgmCount=MusicaDaima_Lista(gTeamSel->bgmCount,gTeamSel->bgmIds,sListaDaima,256);
+        gTeamSel->bgmIds=sListaDaima;
+      }
+    }
 #ifdef PORT
     {
-        /* PC build: the tracks added from outside the disc, after the disc's and before the "random" entry, as in
-           the duel's select (menu_c_e.c; this screen's list had been left without them: they were not offered in
-           team and DP battles). After the save's unlocks have been applied to the disc's list; nothing is looked up
-           in the save or written to it. Not in an online session: both players must have the same list. */
+        /* Only share the extra OST when both players have it. Local files
+           stay offline. Keep stable offsets and the final Random slot. */
         extern int Port_NetSession(void); /* port/src/gs/net.c */
         extern void Port_NameFontSheets(int stage, int song, int songLit);
-        s32 added;
+        s32 added, ost=Port_NetOst();
         PortSongs_Refresh(); /* songs converted from MP3 since the start join the list here (port/src/plat_songs.c) */
         added = Port_NetSession() ? 0 : gPortSongCount;
         sPortSongsAdded = 0;
         Port_NameFontSheets((int)(u32)gTeamSel->tex[39], (int)(u32)gTeamSel->tex[19], (int)(u32)gTeamSel->tex[20]);
-        if (added > 0) {
-            static s32 sBgmIds[PORT_SONG_FIRST_OFFSET + PORT_SONG_MAX + 1];
+        if (added > 0 || ost) {
+            static s32 sBgmIds[PORT_SONG_FIRST_OFFSET + PORT_SONG_MAX + PORT_OST_COUNT + 1];
             s32 n = gTeamSel->bgmCount, k, last = gTeamSel->bgmIds[n - 1];
             if (n > PORT_SONG_FIRST_OFFSET) {
                 n = PORT_SONG_FIRST_OFFSET;
@@ -874,7 +892,8 @@ void TeamSel_Init(s32 section) {
             for (k = 0; k < added; k++) {
                 sBgmIds[n - 1 + k] = gPortSongOffsets[k];
             }
-            n = n - 1 + added + 1;
+            for(k=0;k<ost;k++) sBgmIds[n-1+added+k]=PORT_OST_FIRST+k;
+            n += added+ost;
             sBgmIds[n - 1] = last; /* the "random" entry stays last */
             gTeamSel->bgmIds = sBgmIds;
             gTeamSel->bgmCount = n;
@@ -1008,6 +1027,9 @@ void TeamSel_Init(s32 section) {
 #endif
         Sprite_Unpack(gTeamSel->faceFile[i], gTeamSel->faceRes[i], NULL);
         res = gTeamSel->faceRes[i];
+#ifdef PORT
+        if(gTeamSel->side[i]->chara==5 && !Port_NetStageList() && !sTeamSkin[i]) Port_ClassicSSJ2((u32)res);
+#endif
         Res_RelocateOffsets(&res, res, res);
         gTeamSel->tex[i ? 22 : 23] = MTEX(res, 0);
         gTeamSel->side[i]->flags |= TEAMSEL_SIDE_FACE_READY;
@@ -1031,7 +1053,7 @@ void TeamSel_Init(s32 section) {
     gTeamSel->bgAlpha[1] = 0;
     gTeamSel->stageBuf = 1;
 #ifdef PORT
-    s32 track = PortSongs_SelectorTrack(gTeamSel->bgmIds, gTeamSel->bgmCount - 1);
+    s32 track = ModernMapTrack(gTeamSel->bgmIds, gTeamSel->bgmCount - 1);
     for (i = 0; i < gTeamSel->bgmCount; ++i) {
         if (gTeamSel->bgmIds[i] == track) {
             gTeamSel->stage->bgm = gTeamSel->stage->bgmCursor = i;
@@ -1129,7 +1151,7 @@ static int ModernTeamFrame(void){
             gTeamSel->faceState!=TEAMSEL_LOAD_READ && gTeamSel->stageState==TEAMSEL_LOAD_IDLE,!!(gTeamSel->flags&TEAMSEL_LEAVING));
         if(mode)return mode;
     }
-    if(!Port_Setting("arena_select",0))show=0;
+    if(!Port_Setting("arena_select",0) && !Port_NetStageList())show=0;
     memset(&frame,0,sizeof frame);
     for(int i=0;i<2;i++){
         TeamSelSide *side=gTeamSel->side[i];
@@ -1358,7 +1380,8 @@ void TeamSel_Draw(void) {
         extern void Flash_ClipGetPos(MFlash *flash, MFlashRef *ref, s32 *x, s32 *y);
         s32 bgm = gTeamSel->bgmIds[gTeamSel->stage->bgmCursor];
 
-        if (bgm >= PORT_SONG_FIRST_OFFSET) {
+        int cuadro=NombresMusica_Cuadro(1, bgm);
+        if (cuadro<0 && (bgm >= PORT_OST_FIRST || MusicaDaima_Indice(bgm)>=0)) {
             s32 idx = bgm - PORT_SONG_FIRST_OFFSET;
             s32 cx = 0, cy = 0, px, py, have = 0, shown = 0;
             Flash_FindLabel(flash, "mc_bgm_now", "mc_bgm_now_text_off", &ref);
@@ -1379,14 +1402,16 @@ void TeamSel_Draw(void) {
             Flash_ClipGetPos(flash, &ref, &px, &py);
             if (!shown) {
                 /* (no music line on this screen of the menu) */
-            } else if (gUiSongReady) {
+            } else if (gUiSongReady && bgm>=PORT_SONG_FIRST_OFFSET) {
                 gUiSongX = px + cx;
                 gUiSongY = py + cy;
                 gUiSongW = 0x200;
                 gUiSongH = 0x20;
                 gUiSongLit = !have;
                 gUiSongIdx = idx;
-            } else if (idx >= 0 && idx < gPortSongCount) {
+            } else if (bgm<=PORT_OST_LAST && ModernMapLocal()) {
+                /* The 3D overlay owns the full UTF-8 title. Keep the old font off the preview. */
+            } else if (bgm<=PORT_OST_LAST || (idx >= 0 && idx < gPortSongCount)) {
                 extern void Font_PrintAsciiAt(s32 x, s32 y, char *str);
                 extern s32 Font_GetGlyphHeight(void);
                 extern FontStyle gFontStyle;
@@ -1395,10 +1420,11 @@ void TeamSel_Draw(void) {
                 gFontStyle.color = 0xFFFFFFFF;
                 gFontStyle.shadowMode = FONT_SHADOW_DROP;
                 gFontStyle.shadowColor = 0xC0000000;
-                Font_PrintAsciiAt(px + cx, py + cy + (0x20 - Font_GetGlyphHeight()) / 2, gPortSongNames[idx]);
+                Font_PrintAsciiAt(px + cx, py + cy + (0x20 - Font_GetGlyphHeight()) / 2, bgm<=0xFF ? Port_OstLabel(bgm) : gPortSongNames[idx]);
                 gFontStyle = saved;
             }
         } else {
+            if(cuadro>=0)bgm=cuadro;
             uv.y0 = (bgm % 8) * 0x20;
             uv.y1 = uv.y0 + 0x20;
             uv.unk10 = bgm / 8;
@@ -1839,9 +1865,28 @@ f32 TeamSel_Input(s32 *result) {
 #endif
 
     if (gTeamSel->flags & TEAMSEL_STAGE) {
+#ifdef PORT
+        int mapDir = ModernMapDirection(gTeamSel->stage->state == TEAMSEL_STAGE_GRID);
+#else
+        int mapDir = gPad[0].gameRepeat;
+#endif
         switch (gTeamSel->stage->state) {
         case TEAMSEL_STAGE_GRID:
-            if (gPad[0].gameRepeat & 1) {
+#ifdef PORT
+            if (ModernMapControls() && (mapDir & 15)) {
+                int cell = gTeamSel->stage->row * 6 + gTeamSel->stage->col;
+                int next = ModernMapStep(gTeamSel->stageIds, gTeamSel->stageCount, cell, mapDir);
+                if (next >= 0 && next != cell) {
+                    gTeamSel->stage->row = next / 6;
+                    gTeamSel->stage->col = next % 6;
+                    gTeamSel->stage->stage = gTeamSel->stageIds[next];
+                    TeamSel_SetStageChips();
+                    TeamSel_RequestStage();
+                    Snd_PlaySe(2, (mapDir & 8) ? 2 : (mapDir & 4) ? 1 : 0);
+                }
+            } else
+#endif
+            if (mapDir & 1) {
                 TeamSel_ClipGoto(0, 0, TEAMSEL_CLIP_STAGE_CHIP, "fl_off_start");
                 StgGrid_MoveLeft(gTeamSel->stageIds, &gTeamSel->stage->col, gTeamSel->stage->row);
                 TeamSel_ClipGoto(0, 0, TEAMSEL_CLIP_STAGE_CHIP, "fl_on_start");
@@ -1851,7 +1896,7 @@ f32 TeamSel_Input(s32 *result) {
                     TeamSel_RequestStage();
                 }
                 Snd_PlaySe(2, 0);
-            } else if (gPad[0].gameRepeat & 2) {
+            } else if (mapDir & 2) {
                 TeamSel_ClipGoto(0, 0, TEAMSEL_CLIP_STAGE_CHIP, "fl_off_start");
                 StgGrid_MoveRight(gTeamSel->stageIds, &gTeamSel->stage->col, gTeamSel->stage->row);
                 TeamSel_ClipGoto(0, 0, TEAMSEL_CLIP_STAGE_CHIP, "fl_on_start");
@@ -1861,7 +1906,7 @@ f32 TeamSel_Input(s32 *result) {
                     TeamSel_RequestStage();
                 }
                 Snd_PlaySe(2, 0);
-            } else if ((gPad[0].gameRepeat & 8) && gTeamSel->stage->col != TS_STAGE_COLS) {
+            } else if ((mapDir & 8) && gTeamSel->stage->col != TS_STAGE_COLS) {
                 Flash_GotoLabel(&gTeamSel->flash[0], "fl_reel_down", 1);
                 gTeamSel->stage->mask = 1;
                 TeamSel_ClipGoto(0, 0, TEAMSEL_CLIP_STAGE_CHIP, "fl_off_start");
@@ -1875,7 +1920,7 @@ f32 TeamSel_Input(s32 *result) {
                 gTeamSel->stage->stage = gTeamSel->stageIds[gTeamSel->stage->row * TS_STAGE_COLS + gTeamSel->stage->col];
                 TeamSel_RequestStage();
                 Snd_PlaySe(2, 2);
-            } else if ((gPad[0].gameRepeat & 4) && gTeamSel->stage->col != TS_STAGE_COLS) {
+            } else if ((mapDir & 4) && gTeamSel->stage->col != TS_STAGE_COLS) {
                 Flash_GotoLabel(&gTeamSel->flash[0], "fl_reel_up", 1);
                 gTeamSel->stage->mask = 1;
                 TeamSel_ClipGoto(0, 0, TEAMSEL_CLIP_STAGE_CHIP, "fl_off_start");
@@ -1892,13 +1937,20 @@ f32 TeamSel_Input(s32 *result) {
             } else if (gPad[0].gamePressed & 0x200) {
                 gTeamSel->stage->mask = 0;
                 TeamSel_ClipGoto(0, 0, TEAMSEL_CLIP_STAGE_CHIP, "fl_ok");
-                if (gTeamSel->stage->col == TS_STAGE_COLS) {
+                if (gTeamSel->stage->col == TS_STAGE_COLS
+#ifdef PORT
+                    || ModernMapMusic()
+#endif
+                ) {
                     /* the music chip: open the music list */
                     Flash_GotoLabel(&gTeamSel->flash[0], "fl_bgm", 1);
                     IconWin_SetIcon(1);
                     TeamSel_ClipGoto(0, 0, TEAMSEL_CLIP_BGM, "fl_on_start");
                     gTeamSel->stage->bgmCursor = gTeamSel->stage->bgm;
                     gTeamSel->stage->state = TEAMSEL_STAGE_BGM;
+#ifdef PORT
+                    ModernMusicOpen(gTeamSel->bgmIds,gTeamSel->bgmCount);
+#endif
                 } else {
                     /* the stage is chosen: the battle starts after 60 frames */
                     Flash_GotoLabel(&gTeamSel->flash[0], "fl_vs", 1);
@@ -1932,6 +1984,9 @@ f32 TeamSel_Input(s32 *result) {
             }
             break;
         case TEAMSEL_STAGE_BGM:
+#ifdef PORT
+            if(ModernMusicStep(gTeamSel->bgmIds,gTeamSel->bgmCount,&gTeamSel->stage->bgmCursor))break;
+#endif
             if (gPad[0].gameRepeat & 8) {
                 gTeamSel->stage->bgmCursor--;
                 if (gTeamSel->stage->bgmCursor < 0) {
@@ -1951,7 +2006,11 @@ f32 TeamSel_Input(s32 *result) {
                     TeamSel_ClipGoto(0, 0, TEAMSEL_CLIP_BGM, "fl_off_start");
                     TeamSel_ClipGoto(0, 0, TEAMSEL_CLIP_STAGE_CHIP, "fl_on_start");
                     gTeamSel->stage->bgm = gTeamSel->stage->bgmCursor;
-                    if (gTeamSel->bgmIds[gTeamSel->stage->bgm] != TS_BGM_RANDOM) {
+                    if (
+#ifdef PORT
+                        !ModernMapCommit(gTeamSel->stage->bgm) &&
+#endif
+                        gTeamSel->bgmIds[gTeamSel->stage->bgm] != TS_BGM_RANDOM) {
 #ifdef PORT /* (a song added from outside the disc has a file id of its own) */
                         Bgm_Play(PORT_BGM_FILE(gTeamSel->bgmIds[gTeamSel->stage->bgm]));
 #else

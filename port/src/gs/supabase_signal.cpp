@@ -4,6 +4,7 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <wincrypt.h>
 #else
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -25,6 +26,7 @@
 #include <algorithm>
 #ifndef _WIN32
 #include <sys/file.h>
+#include <cerrno>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -74,40 +76,42 @@ static void unlockIdentities(){for(auto &i:identities){
     if(i.lock>=0)close(i.lock);i.lock=-1;
 #endif
 }}
-static std::string sessionFolder(){
-    const char *override=SDL_getenv("BT4_SIGNAL_SESSION_DIR");if(override&&*override)return override;
-    char *pref=SDL_GetPrefPath("NauTaro","BT4decomp");if(!pref)return {};
-    std::string folder=std::string(pref)+"network";SDL_free(pref);return folder;
-}
+#include "online_profile.inc"
 static bool identitySlotFor(Identity &identity,const std::string &projectRef){
     if(!identity.file.empty())return true;
     auto folder=sessionFolder();if(folder.empty()||!SDL_CreateDirectory(folder.c_str()))return false;
     for(int slot=0;slot<16;++slot){std::string file=folder+"/"+projectRef+"-"+std::to_string(slot);
 #ifdef _WIN32
-        auto wide=pathWide(file+".lock");identity.lock=CreateFileW(wide.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+        auto wide=pathWide(file+".lock");identity.lock=CreateFileW(wide.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,FILE_FLAG_DELETE_ON_CLOSE,nullptr);
         if(identity.lock==INVALID_HANDLE_VALUE)continue;
 #else
-        identity.lock=open((file+".lock").c_str(),O_RDWR|O_CREAT,0600);if(identity.lock<0)continue;
+        identity.lock=open((file+".lock").c_str(),O_RDWR|O_CREAT|O_NOFOLLOW,0600);if(identity.lock<0)continue;
         if(flock(identity.lock,LOCK_EX|LOCK_NB)){close(identity.lock);identity.lock=-1;continue;}
 #endif
         static bool registered=false;if(!registered){atexit(unlockIdentities);registered=true;}
-        identity.file=file+".json";
-        if(auto input=SDL_IOFromFile(identity.file.c_str(),"rb")){Sint64 size=SDL_GetIOSize(input);if(size>0&&size<4096){std::string data((size_t)size,0);if(SDL_ReadIO(input,&data[0],data.size())==data.size()){
-            auto saved=Sj::parse(data,nullptr,false);if(saved.is_object()){auto token=str(saved,"refresh_token");if(token.size()<=1024)identity.refresh=token;
-                auto user=str(saved,"user_id");if(user.size()==36)identity.user=user;}}}SDL_CloseIO(input);}
+        const auto path=file+".json";
+        if(!profileMissing(path)){
+            auto data=profileCode(profileRead(path),false);
+            if(!validSession(data)){
+#ifdef _WIN32
+                CloseHandle(identity.lock);identity.lock=INVALID_HANDLE_VALUE;
+#else
+                close(identity.lock);identity.lock=-1;
+#endif
+                return false;
+            }
+            auto saved=Sj::parse(data,nullptr,false);
+            identity.refresh=str(saved,"refresh_token");identity.user=str(saved,"user_id");
+        }
+        identity.file=path;
         return true;
     }return false;
 }
 static bool identitySlot(){std::string ref=endpoint().host;return identitySlotFor(currentIdentity(),ref.substr(0,ref.find('.')));}
-static void saveIdentityFor(Identity &identity){
-    if(identity.file.empty())return;
-    std::string temp=identity.file+".tmp",data=Sj{{"refresh_token",identity.refresh},{"user_id",identity.user}}.dump();
-    auto out=SDL_IOFromFile(temp.c_str(),"wb");if(!out)return;bool good=SDL_WriteIO(out,data.data(),data.size())==data.size();good=SDL_CloseIO(out)&&good;if(!good)return;
-#ifdef _WIN32
-    auto a=pathWide(temp),b=pathWide(identity.file);MoveFileExW(a.c_str(),b.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);
-#else
-    chmod(temp.c_str(),0600);rename(temp.c_str(),identity.file.c_str());
-#endif
+static bool saveIdentityFor(Identity &identity){
+    if(identity.file.empty())return false;
+    auto data=Sj{{"refresh_token",identity.refresh},{"user_id",identity.user}}.dump();
+    return validSession(data)&&profileWrite(identity.file,profileCode(data,true),true);
 }
 static void saveIdentity(){saveIdentityFor(currentIdentity());}
 struct State {
@@ -287,19 +291,12 @@ static int entry(void*){
         if(consumer>=0&&consumer<2)queued[consumer]=false;
     };
     auto readCache=[&](){
-        auto path=sessionFolder()+"/online-route.json";auto f=SDL_IOFromFile(path.c_str(),"rb");if(!f)return std::string();
+        auto dir=sessionFolder();if(dir.empty())return std::string();auto path=dir+"/online-route.json";auto f=SDL_IOFromFile(path.c_str(),"rb");if(!f)return std::string();
         Sint64 size=SDL_GetIOSize(f);std::string data;if(size>0&&size<=8192){data.resize((size_t)size);if(SDL_ReadIO(f,&data[0],data.size())!=data.size())data.clear();}SDL_CloseIO(f);return data;
     };
     auto writeCache=[&](const std::string &data){
         auto folder=sessionFolder();if(folder.empty()||!SDL_CreateDirectory(folder.c_str()))return;
-        auto path=folder+"/online-route.json",temp=path+"."+std::to_string(SDL_GetTicksNS())+".tmp";
-        auto f=SDL_IOFromFile(temp.c_str(),"wb");if(!f)return;bool ok=SDL_WriteIO(f,data.data(),data.size())==data.size();ok=SDL_CloseIO(f)&&ok;
-        if(!ok){remove(temp.c_str());return;}
-#ifdef _WIN32
-        auto a=pathWide(temp),b=pathWide(path);if(!MoveFileExW(a.c_str(),b.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))remove(temp.c_str());
-#else
-        chmod(temp.c_str(),0600);if(rename(temp.c_str(),path.c_str()))remove(temp.c_str());
-#endif
+        profileWrite(folder+"/online-route.json",data,true);
     };
     {bt4route::Policy cached;auto data=readCache();if(bt4route::decode<Sj>(data,(uint64_t)time(nullptr),policy,cached)){
         policy=std::move(cached);Update_SetOnlineRequired(policy.needsUpdate());

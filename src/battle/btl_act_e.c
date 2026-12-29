@@ -450,8 +450,19 @@ s32 BtlAct_StepInHandler(BtlActEChr *chr, s32 phase) {
                     BtlAct_Request(chr, BtlAct_GetQueued(chr));
                 }
                 break;
-            case 0x1F:
-                BtlDecide_Attack(chr, 0x2000030);
+            case 0x1F: {
+                extern s32 Bt4Balance_UsesOnlineRules(void);
+                if (Bt4Balance_UsesOnlineRules() &&
+                    (BtlAct_GetQueued(chr)==0x61 || BtlAct_GetQueued(chr)==0x62)) {
+                    BtlAct_Request(chr,BtlAct_GetQueued(chr));
+                    break;
+                }
+                if (BtlDecide_Attack(chr, 0x2000030) && Bt4Balance_UsesOnlineRules() &&
+                    (BtlAct_GetQueued(chr) == 0x61 || BtlAct_GetQueued(chr) == 0x62)) {
+                    BtlAct_Request(chr, BtlAct_GetQueued(chr));
+                    break;
+                }
+            }
                 BtlDecide_QueueAttack(chr, 0x8F);
                 BtlDecide_QueueAttack(chr, 0x8D);
                 BtlDecide_QueueAttack(chr, 0x8E);

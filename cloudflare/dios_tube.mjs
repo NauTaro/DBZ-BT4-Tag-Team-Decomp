@@ -1,3 +1,4 @@
+import {observe, reviewSchema} from './fairplay.mjs';
 const minute = 60_000;
 const day = 1440 * minute;
 const argentina = new Intl.DateTimeFormat('en-GB', {
@@ -61,11 +62,12 @@ CREATE TABLE IF NOT EXISTS dios_tube_preview_parts(
     match_id TEXT NOT NULL REFERENCES dios_tube_previews(match_id) ON DELETE CASCADE,
     part INTEGER NOT NULL, gif TEXT NOT NULL, PRIMARY KEY(match_id,part)
 );
+${reviewSchema}
 `;
 
 export const diosTubeRecordLimit=152000;
 export const diosTubePreviewLimit=3400000;
-const buildPattern=/^0\.1\.39\.\d+-R\d+(?:\.\d+)?$/;
+const buildPattern=/^0\.1\.(?:39\.\d+-R\d+(?:\.\d+)?|40\.0-R5\.4)$/;
 
 function randomValid(value) {
     if(typeof value!=='string'||value.length!==3344||!/^[A-Za-z0-9+/]+$/.test(value))return false;
@@ -135,7 +137,11 @@ function submitRecord(core,user,args) {
         zCounters:Math.min(firstStats.zCounters,secondStats.zCounters),longestCombo:Math.min(firstStats.longestCombo,secondStats.longestCombo),
         winnerRating:history.find(row=>row.user_id===match.winner)?.before_rating,
         loserRating:history.find(row=>row.user_id!==match.winner)?.before_rating});
-    core.run('INSERT OR IGNORE INTO dios_tube_replays VALUES(?,?)',id,score);
+    if (!core.one('SELECT 1 FROM dios_tube_replays WHERE match_id=?',id)) {
+        core.run('INSERT OR IGNORE INTO dios_tube_replays VALUES(?,?)',id,score);
+        try { observe(core,id,first); }
+        catch { console.warn('fairplay: observation skipped'); }
+    }
     return {state:'ready'};
 }
 

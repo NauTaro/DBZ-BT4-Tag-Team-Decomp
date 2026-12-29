@@ -20,5 +20,7 @@ void Zwt_Tick(ZwTransfer *t,uint64_t now);
 const uint8_t *Zwt_Incoming(const ZwTransfer *t,uint32_t *size);
 int Zwt_Sent(const ZwTransfer *t);
 int Zwt_Failed(const ZwTransfer *t);
+/* Counts unique incoming chunks and newly acknowledged outgoing chunks. */
+unsigned Zwt_ConfirmedChunks(const ZwTransfer *t);
 unsigned Zwt_Progress(const ZwTransfer *t);
 #endif

@@ -27,7 +27,8 @@ struct ZwSync {
     int quick,fast;
     uint32_t epoch,replacing;uint64_t since,last,lastProgress,manifest;
     uint64_t idleTimeout,totalTimeout;
-    unsigned progress;
+    unsigned chunksSeen;
+    int phaseSeen;
     unsigned builtSeen, peerBuild[8];
     unsigned readyMask,commitMask;
     unsigned failure;
@@ -228,11 +229,17 @@ void Zws_Tick(ZwSync *s,uint64_t now){
     if(!s)return;
     if(!s->since)s->since=now;
     if(!s->state){
-        unsigned progress=Zws_Progress(s);
+        /* A slow link can deliver new data for the whole idle window
+           without moving the rounded, averaged UI percentage. Count each
+           chunk once. Phase changes replace the underlying transfers. */
+        unsigned chunks=0;
         unsigned built=(unsigned)SDL_GetAtomicInt(&s->built);
-        if(!s->lastProgress || progress!=s->progress || built!=s->builtSeen){
+        for(i=0;i<8;i++)chunks+=Zwt_ConfirmedChunks(s->link[i].t);
+        if(!s->lastProgress || s->phase!=s->phaseSeen ||
+           chunks!=s->chunksSeen || built!=s->builtSeen){
             s->lastProgress=now;
-            s->progress=progress;
+            s->phaseSeen=s->phase;
+            s->chunksSeen=chunks;
             s->builtSeen=built;
         }
         if(now-s->lastProgress>s->idleTimeout || now-s->since>s->totalTimeout)

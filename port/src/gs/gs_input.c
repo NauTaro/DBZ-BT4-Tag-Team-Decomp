@@ -755,7 +755,11 @@ static unsigned script_buttons(void) {
     int i;
 
     if (count < 0) {
+        #ifdef BT4_QA_INPUT
         const char *p = getenv("BT3_PAD");
+#else
+        const char *p = NULL;
+#endif
         count = 0;
         while (p != NULL && *p != 0 && count < 256) {
             char name[16];
@@ -1042,6 +1046,7 @@ void PortInput_StickView(int player, PortStickView *out) {
 }
 
 /* Physical local input only. Never read a replayed or remote fighter's pad. */
+#include "photo_input.inc"
 void PortInput_Spectator(float *axes) {
     const bool *keys;SDL_Gamepad *pad;SDL_Window *window;int i;
     for(i=0;i<7;i++)axes[i]=0;
@@ -1481,7 +1486,8 @@ int Port_PadRead(int socket, unsigned char *data) {
 #undef HELD
     }
     if (socket == 0) {
-        btn |= script_buttons();
+        extern int Port_NetActive(void), Port_TagBattleRenderActive(void);
+        if (!Port_NetActive() && !Port_TagBattleRenderActive()) btn |= script_buttons();
     }
     SDL_LockSpinlock(&sQuickPressLock);
     if (!gPortOverlayOpen && !gPortChatTyping && !sKeySwallow) btn |= sQuickPress[socket];
@@ -1509,6 +1515,7 @@ int Port_PadRead(int socket, unsigned char *data) {
             fprintf(stderr, "sticks: the game's pad 1 has left %+.4f %+.4f, right %+.4f %+.4f, held %08X\n", f[0], f[1], f[2], f[3], held);
         }
     }
+    if(socket==0 && Photo_Active() && Photo_Play())btn &= ~B_R3;
     const int focused = !gPortOverlayOpen && !gPortInputCapture && !gPortChatTyping && !PortSpectator_ConsumesInput();
     int emote = emote_wheel(socket, &btn, &lx, &ly, focused);
     clash_stick(socket, &btn, lx, ly);

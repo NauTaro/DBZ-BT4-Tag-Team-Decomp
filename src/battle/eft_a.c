@@ -909,6 +909,14 @@ f32 EftHit_GetScale(EftHitRec *rec) {
         scale = rec->src->def->scale;
 #ifdef PORT
         scale *= PortTech_Scale(rec->src);
+        if (rec->src->slot == 2 && rec->src->objId >= 0) {
+            extern s32 Bt4Balance_UsesOnlineRules(void);
+            extern s32 BtlCharApi_GetChara(s32);
+            if (Bt4Balance_UsesOnlineRules()) {
+                s32 id = BtlCharApi_GetChara(rec->src->objId);
+                if (id == 74 || id == 145) scale *= 0.90f;
+            }
+        }
 #endif
     }
     if (rec->atk != NULL) {

@@ -1,6 +1,9 @@
+#include "bt4_musica_daima.h"
+#include "bt4_nombres_musica.h"
 #include "common.h"
 #ifdef PORT
 extern s32 Port_NetSession(void);
+#include "../../port/include/arena_pair.h"
 #endif
 #include "menu/menu_d.h"
 #include "sys/common.h"
@@ -10,6 +13,8 @@ extern s32 Port_NetSession(void);
 #include "battle/col_c.h" /* FontStyle / FONT_ALIGN_* / FONT_SHADOW_*, for the names of added stages */
 #include "plat_stages.h"  /* the manifest of added stages: their ids, names and file aliases */
 extern s32 ChrGrid_Random(const void *, s32, s32, s32 (*)(s32, s32), s32 *);
+extern char *Port_OstLabel(int);
+static int sClassicSSJ2;
 #include "plat_songs.h"   /* the manifest of added songs (the music select) */
 #include "bt4_goku_costumes.h"
 #include "bt4_damage.h"
@@ -105,7 +110,7 @@ extern void ItemHelp_Draw(s32 arg);
 static void *Arena_MenuBuffer(s32 size,s32 alignment,s32 dir,s32 heap){
     extern unsigned Port_GameBigAlloc(int);
     extern int Port_Setting(const char *,int);
-    if(Port_Setting("arena_select",0) || ((gProgress->mode==39 || CSPROG->players!=1) && !Port_NetSession())){
+    if(Port_Setting("arena_select",0) || Port_NetStageList() || ((gProgress->mode==39 || CSPROG->players!=1) && !Port_NetSession())){
         unsigned mem=Port_GameBigAlloc(size);
         if(mem)return (void *)mem;
     }
@@ -158,18 +163,21 @@ static void PortZw_SelFree(void) {
     sZwRoster[0].count = sZwRoster[1].count = 0;
 }
 
+#include "roster_expansion.inc"
 static void PortZw_SelLoad(void) {
     extern int Port_NetZwOwnerRoster(void), PortZw_NetSkinOwned(int skin, int peer);
     s32 listed[PORT_ZW_MAX];
 
     PortZw_SelFree();
-    s32 count = PortZw_ListWarriors(listed, PORT_ZW_MAX);
+    
     const s32 owners = Port_NetZwOwnerRoster();
     for (s32 side = 0; side < 2; side++) {
+        s32 count=PortZw_ListOwned(listed, PORT_ZW_MAX, owners ? side : -1);
         sZwRoster[side].count = 0;
         for (s32 i = 0; i < count; i++) {
             const s32 skin = listed[i];
             if (owners && !PortZw_NetSkinOwned(skin, side)) continue;
+            if (skin==expDaima || skin==exp21) continue;
             s32 at = sZwRoster[side].count++;
             sZwRoster[side].skin[at] = skin;
             sZwRoster[side].form[at][0] = skin;
@@ -338,6 +346,8 @@ void CharSel_SetRowChips(s32 side) {
         MTexRes *res;
 #ifdef PORT
         s32 zw = id == MCHR_ZW;
+        int guest=id==EXP_A21;
+        if(guest)id=102;
 
         if (zw) { /* (the CUSTOM tile: its own chip; the game sees the custom marker's portrait and name) */
             id = MCHR_CUSTOM;
@@ -350,6 +360,12 @@ void CharSel_SetRowChips(s32 side) {
         gCharSel->sideTex[side][18 + i] = gCharSel->sideTex[side][slot[i]];
         gCharSel->sideTex[side][slot[i]] = res->tex;
 #ifdef PORT
+        if(guest){
+            u8 *art=PortZw_ChipTex(exp21);
+            if(art)gCharSel->sideTex[side][slot[i]]=art;
+        }else if(expStart[side]>=0 && gCharSel->side[side]->row*7==expStart[side]){
+            gCharSel->sideTex[side][slot[i]]=((MTexRes*)MPACK_AT(gCharSel->chipPack,MCHR_RANDOM+1))->tex;
+        }
         if (zw && sZwChip[PORT_ZW_MAX] != NULL) {
             gCharSel->sideTex[side][slot[i]] = ((MTexRes *)sZwChip[PORT_ZW_MAX])->tex;
         }
@@ -438,6 +454,7 @@ void CharSel_UpdateFaceLoad(void) {
     case CHARSEL_LOAD_REQUEST:
         File_CancelRequests();
 #ifdef PORT
+        sClassicSSJ2=(gCharSel->side[gCharSel->faceSide]->chara==5 && !(gPortSelSkin[gCharSel->faceSide]) && !Port_NetStageList());
         File_Request(gCharSel->side[gCharSel->faceSide]->state == CHARSEL_ST_GRID && PortZw_OnTile(gCharSel->faceSide) && sZwRoster[gCharSel->faceSide].count > 0
                          ? Port_SkinFile(Port_SkinChara(sZwRoster[gCharSel->faceSide].skin[0]), PORT_SKIN_CODE(sZwRoster[gCharSel->faceSide].skin[0], 0), 10, 0)
                          : Port_SkinFile(gCharSel->side[gCharSel->faceSide]->chara, gPortSelSkin[gCharSel->faceSide], 10, 0),
@@ -455,6 +472,9 @@ void CharSel_UpdateFaceLoad(void) {
     case CHARSEL_LOAD_UNPACK:
         Sprite_Unpack(gCharSel->faceFile[gCharSel->faceSide], gCharSel->faceRes[gCharSel->faceSide], NULL);
         res = gCharSel->faceRes[gCharSel->faceSide];
+#ifdef PORT
+        if(sClassicSSJ2)Port_ClassicSSJ2((u32)res);
+#endif
         Res_RelocateOffsets(&res, res, res);
         if (gCharSel->faceSide == 0) {
             gCharSel->tex[23] = MTEX(res, 0);
@@ -488,6 +508,10 @@ void CharSel_UpdateFaceLoad(void) {
 
 /* A side's character changed: hide its portrait, or abort its load in progress, and ask for the new one. */
 void CharSel_RequestFace(s32 side) {
+#ifdef PORT
+    if(gCharSel->side[side]->state==CHARSEL_ST_GRID && expStart[side]>=0 && !PortZw_OnTile(side))
+        gPortSelSkin[side]=ExpIs21(side)?PORT_SKIN_CODE(exp21,0):0;
+#endif
     if (gCharSel->side[side]->flags & CHARSEL_SIDE_FACE_READY) {
         gCharSel->side[side]->flags ^= CHARSEL_SIDE_FACE_READY;
     } else if (gCharSel->faceSide == side) {
@@ -814,6 +838,9 @@ void CharSel_Init(s32 section) {
     for (i = 0; i < 250; i++) {
         CS_RES(gCharSel->chipPack, i + 1);
     }
+#ifdef PORT
+    if (!Port_NetStageList()) Port_ClassicSSJ2Chip((u32)gCharSel->chipPack);
+#endif
     gCharSel->stagePack = (u32 *)MPACK_AT(gCharSel->res, 46);
     for (i = 0; i < 99; i++) {
         CS_RES(gCharSel->stagePack, i + 1);
@@ -902,20 +929,24 @@ void CharSel_Init(s32 section) {
 #endif
     gCharSel->bgmCount -= 4;
     gCharSel->bgmCount = Bt4_BgmNormalize(gCharSel->bgmCount,gCharSel->bgmIds,1);
+    NombresMusica_Abrir(0,(unsigned*)((u8*)gCharSel+360),(unsigned*)((u8*)gCharSel+356));
+    { extern int Port_NetSession(void); static int sListaDaima[256];
+      if(!Port_NetSession() && gCharSel->bgmCount>0 && gCharSel->bgmCount<=250){
+        gCharSel->bgmCount=MusicaDaima_Lista(gCharSel->bgmCount,gCharSel->bgmIds,sListaDaima,256);
+        gCharSel->bgmIds=sListaDaima;
+      }
+    }
 #ifdef PORT
     {
-        /* PC build: append the tracks added from outside the disc (BT3_SONG manifest), keeping the game's
-           "random" entry last. Their offsets point past the disc's own entries; their files come from the
-           file layer. This runs after the game has applied the save's unlocks to its own list, and the added
-           entries are not looked up in the save: nothing is written to it. In an online session nothing is
-           added: both players must have the same list. */
+        /* Only share the extra OST when both players have it. Local files
+           stay offline. Keep stable offsets and the final Random slot. */
         extern int Port_NetSession(void); /* port/src/gs/net.c */
-        s32 added;
+        s32 added, ost=Port_NetOst();
         PortSongs_Refresh(); /* songs converted from MP3 since the start join the list here (port/src/plat_songs.c) */
         added = Port_NetSession() ? 0 : gPortSongCount;
         sPortSongsAdded = 0;
-        if (added > 0) {
-            static s32 sBgmIds[PORT_SONG_FIRST_OFFSET + PORT_SONG_MAX + 1];
+        if (added > 0 || ost) {
+            static s32 sBgmIds[PORT_SONG_FIRST_OFFSET + PORT_SONG_MAX + PORT_OST_COUNT + 1];
             s32 n = gCharSel->bgmCount, k, last = gCharSel->bgmIds[n - 1];
             if (n > PORT_SONG_FIRST_OFFSET) {
                 n = PORT_SONG_FIRST_OFFSET;
@@ -929,7 +960,8 @@ void CharSel_Init(s32 section) {
             for (k = 0; k < added; k++) {
                 sBgmIds[n - 1 + k] = gPortSongOffsets[k];
             }
-            n = n - 1 + added + 1; /* the disc's songs + the added ones + the "random" entry */
+            for(k=0;k<ost;k++) sBgmIds[n-1+added+k]=PORT_OST_FIRST+k;
+            n += added+ost; /* the disc's songs + the added ones + the "random" entry */
             sBgmIds[n - 1] = last;          /* the "random" entry stays last */
             gCharSel->bgmIds = sBgmIds;
             gCharSel->bgmCount = n;
@@ -965,6 +997,13 @@ void CharSel_Init(s32 section) {
         extern int Port_RankedActive(void), Port_NetTournamentMatch(void), Port_NetTournamentResult(void);
         const s32 customRoster = !Port_TagNetwork() && (gProgress->mode == 0x2D || !Port_NetSession() ||
             (!Port_RankedActive() && !Port_NetTournamentMatch() && !Port_NetTournamentResult() && PortZw_NetActive()));
+        if(i==0){
+            ExpDiscover(customRoster && !Port_NetSession());
+            if(expDaima>=0) TrajeDaima_Iniciar();
+            int count=gCharSel->cellCount[0],freeCell=0;
+            for(int j=0;j<count;j++)if(gCharSel->grid[0][j].id==MCHR_EMPTY)freeCell=1;
+            if(count<=0 || count%7 || count>MCHR_CELL_MAX-(freeCell?7:14))exp21=-1;
+        }
         if (i == 0 && customRoster) {
             PortZw_SelLoad();
         }
@@ -994,6 +1033,8 @@ void CharSel_Init(s32 section) {
                 gCharSel->grid[i][at].formCount = 0;
             }
         }
+        if(customRoster && exp21>=0)
+            gCharSel->masterCount[i]=gCharSel->cellCount[i]=ExpAppend(gCharSel->grid[i],gCharSel->cellCount[i],i);
 #endif
         gCharSel->rows[i] = gCharSel->masterCount[i] / cols;
         if (gCharSel->masterCount[i] % cols != 0) {
@@ -1058,6 +1099,9 @@ void CharSel_Init(s32 section) {
         File_LoadSync(gCharSel->side[i]->chara + CHARSEL_FACE_FILE, gCharSel->faceFile[i], 0x16800);
         Sprite_Unpack(gCharSel->faceFile[i], gCharSel->faceRes[i], NULL);
         res = gCharSel->faceRes[i];
+#ifdef PORT
+        if(gCharSel->side[i]->chara==5 && !Port_NetStageList()) Port_ClassicSSJ2((u32)res);
+#endif
         Res_RelocateOffsets(&res, res, res);
         gCharSel->tex[i != 0 ? 22 : 23] = MTEX(res, 0);
         gCharSel->side[i]->flags |= CHARSEL_SIDE_FACE_READY;
@@ -1078,7 +1122,7 @@ void CharSel_Init(s32 section) {
     gCharSel->stageBuf = 1;
 
 #ifdef PORT
-    s32 track = PortSongs_SelectorTrack(gCharSel->bgmIds, gCharSel->bgmCount - 1);
+    s32 track = ModernMapTrack(gCharSel->bgmIds, gCharSel->bgmCount - 1);
     for (i = 0; i < gCharSel->bgmCount; ++i) {
         if (gCharSel->bgmIds[i] == track) {
             gCharSel->stage->bgm = gCharSel->stage->bgmPlaying = i;
@@ -1162,6 +1206,7 @@ void CharSel_Term(void) {
    clip of the five movies are set from the state, the movies are drawn, then the windows and the side panels. */
 #ifdef PORT
 #include "arena_select.inc"
+#include "bt4_traje_daima.inc"
 #endif
 void CharSel_Draw(void) {
     MFlashRef ref;
@@ -1373,7 +1418,8 @@ void CharSel_Draw(void) {
         extern void Flash_ClipGetPos(MFlash *flash, MFlashRef *ref, s32 *x, s32 *y);
         s32 bgm = gCharSel->bgmIds[gCharSel->stage->bgm];
 
-        if (bgm >= PORT_SONG_FIRST_OFFSET) {
+        int cuadro=NombresMusica_Cuadro(0, bgm);
+        if (cuadro<0 && (bgm >= PORT_OST_FIRST || MusicaDaima_Indice(bgm)>=0)) {
             s32 idx = bgm - PORT_SONG_FIRST_OFFSET;
             s32 cx, cy, px, py;
             /* Use the clip's real position: the game moves "mc_bgm_now" per screen (on the BGM select it is the
@@ -1404,7 +1450,7 @@ void CharSel_Draw(void) {
             Flash_ClipGetPos(f, &ref, &px, &py);
             if (!shown) {
                 /* (a screen of this menu without the music line: nothing to draw, as for the stage's name) */
-            } else if (gUiSongReady) {
+            } else if (gUiSongReady && bgm>=PORT_SONG_FIRST_OFFSET) {
                 /* The port draws the track's name (its own art) over the menu, at the clip's own place. */
                 gUiSongX = px + cx;
                 gUiSongY = py + cy;
@@ -1416,7 +1462,9 @@ void CharSel_Draw(void) {
                     extern void Port_SongDebug(int state, int idx, int px, int py, int cx, int cy); /* headless.c */
                     Port_SongDebug((int)gCharSel->stage->state, (int)idx, (int)px, (int)py, (int)cx, (int)cy);
                 }
-            } else if (idx >= 0 && idx < gPortSongCount) {
+            } else if (bgm<=PORT_OST_LAST && ModernMapLocal()) {
+                /* The 3D overlay owns the full UTF-8 title. Keep the old font off the preview. */
+            } else if (bgm<=PORT_OST_LAST || (idx >= 0 && idx < gPortSongCount)) {
                 /* No overlay (the OpenGL back end has none yet): print the name with the game's own font. */
                 extern void Font_PrintAsciiAt(s32 x, s32 y, char *str);
                 extern s32 Font_GetGlyphHeight(void);
@@ -1426,10 +1474,11 @@ void CharSel_Draw(void) {
                 gFontStyle.color = 0xFFFFFFFF;
                 gFontStyle.shadowMode = FONT_SHADOW_DROP;
                 gFontStyle.shadowColor = 0xC0000000;
-                Font_PrintAsciiAt(px + cx, py + cy + (0x20 - Font_GetGlyphHeight()) / 2, gPortSongNames[idx]);
+                Font_PrintAsciiAt(px + cx, py + cy + (0x20 - Font_GetGlyphHeight()) / 2, bgm<=0xFF ? Port_OstLabel(bgm) : gPortSongNames[idx]);
                 gFontStyle = saved;
             }
         } else {
+            if(cuadro>=0)bgm=cuadro;
             uv.y0 = (bgm % 8) * 0x20;
             uv.y1 = uv.y0 + 0x20;
             uv.unk10 = bgm / 8;
@@ -1507,7 +1556,12 @@ void CharSel_Draw(void) {
             *(void **)((u8 *)&gCharSel->costumeBox[i] + 4) =
                 (u8 *)gCharSel->costumeText + ((u32 *)gCharSel->costumeText)[1 + labelChara];
             Flash_FindLabel(f, NULL, "mc_color_name_text", &ref);
-            if(gCharSel->side[i]->colorPlate==-2 && Bt4_DamageSlot(gCharSel->side[i]->chara)==-2){
+            if(ExpIs21(i)){
+                static u16 label21[]={'2','1',0};
+                Bt4Costume_AttachCaption(f,&ref,102,(gCharSel->side[i]->colorPlate&1)+1,2,label21,&gCharSel->costumeBox[i],i,0);
+            }else if(expPlate[i]>=0 && (ExpPick(i)==expDaima || TrajeDaima_Mostrado(i)) && expDaima>=0){
+                Bt4Costume_AttachCaption(f,&ref,-9,expPlate[i]+1,gCharSel->colorCount[i],NULL,&gCharSel->costumeBox[i],i,0);
+            }else if(gCharSel->side[i]->colorPlate==-2 && Bt4_DamageSlot(gCharSel->side[i]->chara)==-2){
                 Bt4Costume_AttachCaption(f, &ref, gCharSel->side[i]->chara, -1, gCharSel->colorCount[i]+1, NULL, &gCharSel->costumeBox[i],i,outfitDamage[i]);
             }else if(gCharSel->side[i]->colorPlate>=0 && gCharSel->side[i]->colorPlate<gCharSel->colorCount[i]) {
                 u32 *row = *(u32 **)((u8 *)&gCharSel->costumeBox[i] + 4);
@@ -1936,9 +1990,28 @@ void CharSel_Input(s32 *running) {
     }
 
     if (gCharSel->flags & CHARSEL_STAGE_PHASE) {
+#ifdef PORT
+        int mapDir = ModernMapDirection(gCharSel->stage->state == CHARSEL_ST_STAGE);
+#else
+        int mapDir = gPad[0].gameRepeat;
+#endif
         switch (gCharSel->stage->state) {
         case CHARSEL_ST_STAGE:
-            if (gPad[0].gameRepeat & 1) {
+#ifdef PORT
+            if (ModernMapControls() && (mapDir & 15)) {
+                int cell = gCharSel->stage->row * 6 + gCharSel->stage->col;
+                int next = ModernMapStep(gCharSel->stageIds, gCharSel->stageCount, cell, mapDir);
+                if (next >= 0 && next != cell) {
+                    gCharSel->stage->row = next / 6;
+                    gCharSel->stage->col = next % 6;
+                    gCharSel->stage->stage = gCharSel->stageIds[next];
+                    CharSel_SetStageChips();
+                    CharSel_RequestStage();
+                    Snd_PlaySe(2, (mapDir & 8) ? 2 : (mapDir & 4) ? 1 : 0);
+                }
+            } else
+#endif
+            if (mapDir & 1) {
                 CharSel_ClipGoto(0, 0, CHARSEL_CLIP_STAGE_CHIP, "fl_off_start");
                 StgGrid_MoveLeft(gCharSel->stageIds, &gCharSel->stage->col, gCharSel->stage->row);
                 CharSel_ClipGoto(0, 0, CHARSEL_CLIP_STAGE_CHIP, "fl_on_start");
@@ -1947,7 +2020,7 @@ void CharSel_Input(s32 *running) {
                     CharSel_RequestStage();
                 }
                 Snd_PlaySe(2, 0);
-            } else if (gPad[0].gameRepeat & 2) {
+            } else if (mapDir & 2) {
                 CharSel_ClipGoto(0, 0, CHARSEL_CLIP_STAGE_CHIP, "fl_off_start");
                 StgGrid_MoveRight(gCharSel->stageIds, &gCharSel->stage->col, gCharSel->stage->row);
                 CharSel_ClipGoto(0, 0, CHARSEL_CLIP_STAGE_CHIP, "fl_on_start");
@@ -1956,7 +2029,7 @@ void CharSel_Input(s32 *running) {
                     CharSel_RequestStage();
                 }
                 Snd_PlaySe(2, 0);
-            } else if ((gPad[0].gameRepeat & 8) && gCharSel->stage->col != CHARSEL_STAGE_BGM_COL) {
+            } else if ((mapDir & 8) && gCharSel->stage->col != CHARSEL_STAGE_BGM_COL) {
                 if (gCharSel->stageRows < 2) {
                     return;
                 }
@@ -1969,7 +2042,7 @@ void CharSel_Input(s32 *running) {
                 gCharSel->stage->stage = gCharSel->stageIds[gCharSel->stage->col + gCharSel->stage->row * 6];
                 CharSel_RequestStage();
                 Snd_PlaySe(2, 2);
-            } else if ((gPad[0].gameRepeat & 4) && gCharSel->stage->col != CHARSEL_STAGE_BGM_COL) {
+            } else if ((mapDir & 4) && gCharSel->stage->col != CHARSEL_STAGE_BGM_COL) {
                 if (gCharSel->stageRows < 2) {
                     return;
                 }
@@ -1985,12 +2058,19 @@ void CharSel_Input(s32 *running) {
             } else if (gPad[0].gamePressed & 0x200) {
                 gCharSel->stage->mask = 0;
                 CharSel_ClipGoto(0, 0, CHARSEL_CLIP_STAGE_CHIP, "fl_ok");
-                if (gCharSel->stage->col == CHARSEL_STAGE_BGM_COL) {
+                if (gCharSel->stage->col == CHARSEL_STAGE_BGM_COL
+#ifdef PORT
+                    || ModernMapMusic()
+#endif
+                ) {
                     Flash_GotoLabel(&gCharSel->flash[0], "fl_bgm", 1);
                     IconWin_SetIcon(1);
                     CharSel_ClipGoto(0, 0, CHARSEL_CLIP_NONE, "fl_on_start");
                     gCharSel->stage->bgm = gCharSel->stage->bgmPlaying;
                     gCharSel->stage->state = CHARSEL_ST_BGM;
+#ifdef PORT
+                    ModernMusicOpen(gCharSel->bgmIds,gCharSel->bgmCount);
+#endif
                 } else {
                     Flash_GotoLabel(&gCharSel->flash[0], "fl_vs", 1);
                     IconWin_Close();
@@ -2048,6 +2128,9 @@ void CharSel_Input(s32 *running) {
             }
             break;
         case CHARSEL_ST_BGM:
+#ifdef PORT
+            if(ModernMusicStep(gCharSel->bgmIds,gCharSel->bgmCount,&gCharSel->stage->bgm))break;
+#endif
             if (gPad[0].gameRepeat & 8) {
                 gCharSel->stage->bgm--;
                 if (gCharSel->stage->bgm < 0) {
@@ -2067,7 +2150,11 @@ void CharSel_Input(s32 *running) {
                     CharSel_ClipGoto(0, 0, CHARSEL_CLIP_NONE, "fl_off_start");
                     CharSel_ClipGoto(0, 0, CHARSEL_CLIP_STAGE_CHIP, "fl_on_start");
                     gCharSel->stage->bgmPlaying = gCharSel->stage->bgm;
-                    if (gCharSel->bgmIds[gCharSel->stage->bgmPlaying] != CHARSEL_BGM_RANDOM) {
+                    if (
+#ifdef PORT
+                        !ModernMapCommit(gCharSel->stage->bgmPlaying) &&
+#endif
+                        gCharSel->bgmIds[gCharSel->stage->bgmPlaying] != CHARSEL_BGM_RANDOM) {
                         Bgm_Play(CHARSEL_BGM_FILE(gCharSel->bgmIds[gCharSel->stage->bgmPlaying]));
                     }
                     gCharSel->stage->state = CHARSEL_ST_STAGE;
@@ -2123,7 +2210,10 @@ void CharSel_Input(s32 *running) {
         switch (CS_SIDE->state) {
         case CHARSEL_ST_GRID:
 #ifdef PORT
-            if (!PortZw_OnTile(CS_N)) {
+            expPlate[CS_N]=-1;
+            if (ExpIs21(CS_N)) {
+                gPortSelSkin[CS_N]=PORT_SKIN_CODE(exp21,0);
+            } else if (!PortZw_OnTile(CS_N)) {
                 gPortSelSkin[CS_N] = 0;
             }
             /* PC: the CUSTOM tile opens the custom characters' reel, as a fighter opens into its forms */
@@ -2230,6 +2320,13 @@ void CharSel_Input(s32 *running) {
                     CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CHIP, "fl_ok");
                     gCharSel->customRows[CS_N] = 4;
                     gCharSel->colorCount[CS_N] = ChrTbl_WrapCostumeForSide(CS_N, CS_SIDE->chara, &CS_SIDE->colorPlate);
+#ifdef PORT
+                    gCharSel->colorCount[CS_N]=ExpColors(CS_N,CS_SIDE->chara,gCharSel->colorCount[CS_N]);
+                    if(ExpIs21(CS_N)){
+                        CS_SIDE->customPlate=CS_SIDE->colorPlate=0;
+                        gCharSel->customRows[CS_N]=1;
+                    }
+#endif
                     CharSel_ClipGoto(CS_N + 3, CS_N, CHARSEL_CLIP_CUSTOM_PLATE, "fl_on_start");
                     CS_SIDE->state = CHARSEL_ST_ITEMSET;
                     Snd_PlaySe(1, 1);
@@ -2295,6 +2392,13 @@ void CharSel_Input(s32 *running) {
                 }
                 CharSel_ClipGoto(CS_N + 3, CS_N, CHARSEL_CLIP_CUSTOM_PLATE, "fl_on_start");
                 gCharSel->colorCount[CS_N] = ChrTbl_WrapCostumeForSide(CS_N, CS_SIDE->chara, &CS_SIDE->colorPlate);
+#ifdef PORT
+                    gCharSel->colorCount[CS_N]=ExpColors(CS_N,CS_SIDE->chara,gCharSel->colorCount[CS_N]);
+                    if(ExpIs21(CS_N)){
+                        CS_SIDE->customPlate=CS_SIDE->colorPlate=0;
+                        gCharSel->customRows[CS_N]=1;
+                    }
+#endif
                 CS_SIDE->state = CHARSEL_ST_ITEMSET;
                 Snd_PlaySe(1, 1);
             } else if (gPad[i].gamePressed & 0x400) {
@@ -2368,6 +2472,9 @@ extern int Port_NetSession(void);
                     CharSel_ClipGoto(CS_N + 3, CS_N, CHARSEL_CLIP_CUSTOM_PLATE, "fl_ok");
                     CharSel_ClipGoto(CS_N + 3, CS_N, CHARSEL_CLIP_COLOR_PLATE, "fl_on_start");
                     CS_SIDE->state = CHARSEL_ST_COLOR;
+#ifdef PORT
+                    if(ExpIs21(CS_N)||expPlate[CS_N]>=0){ExpPreview(CS_N);CharSel_RequestFace(CS_N);}
+#endif
                     Snd_PlaySe(1, 1);
                 } else if (gPad[i].gamePressed & 0x400) {
                     Flash_GotoLabel(CS_PLATE, "fl_custom_cansel", 1);
@@ -2419,6 +2526,7 @@ extern int Port_NetSession(void);
 
         case CHARSEL_ST_COLOR:
 #ifdef PORT
+            if(TrajeDaima_Tecla(CS_N,i))continue;
             if((gPad[i].gamePressed & 0x800) && (unsigned)CS_N<2 ){
                 outfitDamage[CS_N]^=1; Snd_PlaySe(1,0);break;
             }
@@ -2439,6 +2547,9 @@ extern int Port_NetSession(void);
                 if (sZwSel[CS_N] >= 0) { /* (a custom character's costume: its portrait) */
                     gPortSelSkin[CS_N] = PORT_SKIN_CODE(sZwSel[CS_N], CS_SIDE->colorPlate);
                     CharSel_RequestFace(CS_N);
+                } else if(ExpIs21(CS_N)||expPlate[CS_N]>=0){
+                    ExpPreview(CS_N);
+                    CharSel_RequestFace(CS_N);
                 }
 #endif
                 Snd_PlaySe(1, 0);
@@ -2457,6 +2568,9 @@ extern int Port_NetSession(void);
 #ifdef PORT
                 if (sZwSel[CS_N] >= 0) {
                     gPortSelSkin[CS_N] = PORT_SKIN_CODE(sZwSel[CS_N], CS_SIDE->colorPlate);
+                    CharSel_RequestFace(CS_N);
+                } else if(ExpIs21(CS_N)||expPlate[CS_N]>=0){
+                    ExpPreview(CS_N);
                     CharSel_RequestFace(CS_N);
                 }
 #endif
@@ -2530,7 +2644,12 @@ extern int Port_NetSession(void);
                     CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CHIP, "fl_off_start");
                 }
 #ifdef PORT
-                if (sZwSel[CS_N] >= 0) { /* a custom character: it, in its costume, with the capsules chosen (the tile's sets) */
+                if((CS_SIDE->chara==EXP_END || TrajeDaima_Mostrado(CS_N) || ExpIs21(CS_N)) && ExpPick(CS_N)>=0){
+                    int pick=ExpPick(CS_N);
+                    ExpPreview(CS_N);
+                    CS_SIDE->picked=CS_SIDE->chara=Port_SkinChara(pick);
+                    CS_SIDE->colorPlate=gPortSelSkin[CS_N];
+                } else if (sZwSel[CS_N] >= 0) { /* a custom character: it, in its costume, with the capsules chosen (the tile's sets) */
                     s32 chara = Port_SkinChara(sZwSel[CS_N]);
 
                     CS_SIDE->picked = chara >= 0 && chara < 250 && (chara < MCHR_RANDOM || chara > MCHR_EMPTY) ? chara : 0;
@@ -2782,6 +2901,7 @@ extern int Port_NetSession(void);
 #ifdef PORT
                 CS_SIDE->randomRevealFrames = 0;
 #endif
+                TrajeDaima_Cancelar(CS_N);
                 CS_SIDE->state = CHARSEL_ST_GRID;
                 Snd_PlaySe(1, 2);
             }

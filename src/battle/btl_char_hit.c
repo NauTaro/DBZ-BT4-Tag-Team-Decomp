@@ -1,6 +1,13 @@
+#ifdef PORT
+extern int Elite_Contact(int side);
+#else
+#define Elite_Contact(side) 0
+#endif
+#include "bt4_finish.h"
 extern int TagBattle_Team(int),TagBattle_TeamIndex(int),TagBattle_TeamCount(int);
 extern int TagBattle_Active(void);
 #include "common.h"
+#include "battle/bt4_esquive.h"
 extern s32 TagBattle_CanInteract(s32,s32),BtlChar_IsFrozen(void *);
 #include "battle/btl_char_hit.h"
 extern s32 TagBattle_Count(void);
@@ -95,6 +102,11 @@ extern void BtlMember_AddKi(HitChr *chr, s32 amount);
 extern s32 BtlMember_HasKi(HitChr *chr, s32 amount);
 extern s32 BtlMember_SpendKi(HitChr *chr, s32 amount, s32 force);
 extern s32 BtlMember_IsKiEmpty(HitChr *chr);
+extern s32 BtlParam_GetGaugeB(HitChr *chr);
+/* A zero recovery target means there is no red gauge to refill. */
+static s32 GuardExhausted(HitChr *chr) {
+    return BtlMember_IsKiEmpty(chr) && BtlParam_GetGaugeB(chr) > 0;
+}
 extern void BtlMember_AddBlast(HitChr *chr, s32 amount);
 extern s32 BtlMember_HasAbility(HitChr *chr, s32 ability);
 
@@ -271,7 +283,7 @@ void BtlHit_ApplyGuard(HitChr *atk, HitChr *def, u32 result) {
         BtlChar_SetFxBit(def, 0x20);
         BtlChar_SetFlag(def, 0x6D);
         BtlMember_SpendKi(def, BtlAtk_GetGuardKiCost(atk), 0);
-        if (BtlMember_IsKiEmpty(def)) {
+        if (GuardExhausted(def)) {
             BtlChar_SetHeldFlag(def, 0xBE);
         }
         scale = 0.5f;
@@ -513,6 +525,12 @@ s32 BtlHit_IsVoid(HitChr *atk, HitChr *def) {
  * attack and it is its first hit, or a counter at +0xE00 / +0xE04 is left (one is used up), or flags 0x56 / 0x57 are
  * up. The side step is chosen by held direction, else by BtlChar_FrameMod. A second path (flag 0x4E and parameter
  * bit 0x80, frontal, attack id below 11) answers with flags 0x7D / 0x7E and costs the attacker 2000 ki. */
+extern s32 Bt4Balance_UsesOnlineRules(void);
+static s32 Bt4V3_CounterVanish(HitChr *atk, HitChr *def) {
+    s32 action = BtlAct_GetCurrent(atk);
+    return action >= 0x89 && action <= 0x8C && (def->unk1070 > 0 || Elite_Contact(def->player)) &&
+           BtlChar_GetObj(atk)->hitNo == 0 && BtlChar_IsFree(def) && Bt4Balance_UsesOnlineRules();
+}
 s32 BtlHit_CheckDodge(HitChr *atk, HitChr *def) {
     u32 flags;
     u32 st;
@@ -554,17 +572,23 @@ s32 BtlHit_CheckDodge(HitChr *atk, HitChr *def) {
         free = 0;
         counted = 0;
         paid = 0;
-        lvl = def->unk1068;
+        /* Prefer the Z counter on its first legal hit, then use the step. */
+        if ((st & 0x31) && BtlChar_GetObj(atk)->hitNo == 0 && Elite_Contact(def->player)) return 0;
+        lvl = Elite_Contact(def->player) ? 3 : def->unk1068;
         half = 0;
         if (flags & 0x4000000) {
             half = 1;
         }
         lvl -= half;
         if (lvl > 0 && (flags & 1) && BtlHit_GetHitNo(atk) == 0) {
+            /* Never enter a free dodge when the chain payment fails. */
+            if (Bt4Balance_UsesOnlineRules() && BtlAct_GetCurrent(atk) >= 0x89 &&
+                BtlAct_GetCurrent(atk) <= 0x8C && !BtlMember_HasKi(def,10000)) return 0;
             BtlChar_SetFlag(def, 0x12C);
             done = 1;
             free = 1;
-            if (flags & 0x100000) {
+            if ((flags & 0x100000) || (Bt4Balance_UsesOnlineRules() &&
+                BtlAct_GetCurrent(atk) >= 0x89 && BtlAct_GetCurrent(atk) <= 0x8C)) {
                 paid = BtlMember_HasKi(def, 5000) != 0;
                 if (!paid) {
                     BtlChar_SetFlag(def, 0x76);
@@ -698,7 +722,12 @@ s32 BtlHit_CheckGuard(HitChr *atk, HitChr *def, s32 *full) {
         return 0;
     }
     guard = BtlColl_GetGuardKind(def);
-    if (BtlChar_GetObj(atk)->hitNo == 0 && (BtlAnim_GetFlags(BtlAnim_GetId(def)) & 0x31) && def->unk1070 > 0) {
+    if (Bt4V3_CounterVanish(atk, def) ||
+        (BtlChar_GetObj(atk)->hitNo == 0 && (BtlAnim_GetFlags(BtlAnim_GetId(def)) & 0x31) && (def->unk1070 > 0 || Elite_Contact(def->player)))) {
+        if (Bt4Balance_UsesOnlineRules()) {
+            atk->unkD88 = def->unkD88 = 0;
+            def->unk1070 = 0;
+        }
 #ifdef BT4_TAG_TEAM_EXPANDED
         extern void TagBattle_CounterTarget(s32,s32);
         TagBattle_CounterTarget(def->player,atk->player);
@@ -764,6 +793,10 @@ s32 BtlHit_CheckGuard(HitChr *atk, HitChr *def, s32 *full) {
         res = 0;
         break;
     }
+    if (res == 0 && (u32)(BtlAtk_GetId(atk)-0x84)<=2 && !BtlChar_TestFlag(atk,0x5D)) {
+        BtlMember_SpendKi(def,BtlAtk_GetGuardKiCost(atk),0);
+        if (BtlMember_IsKiEmpty(def)) res=1;
+    }
     if (res == 3) {
         return 0;
     }
@@ -819,7 +852,7 @@ s32 BtlHit_CheckThrowBreak(HitChr *atk, HitChr *def) {
         return 0;
     }
     st = BtlAnim_GetFlags(BtlAnim_GetId(def));
-    if ((st & 0x31) && !(st & 0x800) && !BtlHit_IsFromBehind(atk, def) && def->unk1078 > 0) {
+    if ((st & 0x31) && !(st & 0x800) && !BtlHit_IsFromBehind(atk, def) && (def->unk1078 > 0 || Elite_Contact(def->player))) {
         BtlChar_SetFlag(atk, 0x7A);
         BtlChar_SetFlag(def, 0x79);
         BtlCharSnd_PlayCommon(def, 0x44);
@@ -958,7 +991,7 @@ s32 BtlHit_CheckRush(void) {
             BtlChar_SetFlag(a, 0x129);
             continue;
         }
-        if (BtlChar_IsFree(b) && b->unk107C > 0) {
+        if (BtlChar_IsFree(b) && (b->unk107C > 0 || Elite_Contact(b->player))) {
             if (BtlChar_TestFlag(a, 0xA5)) {
                 if ((st & 0x31) && !BtlHit_IsFromBehind(a, b)) {
                     BtlChar_SetFlag(a, 0x7A);
@@ -1035,7 +1068,7 @@ s32 BtlHit_CheckRush(void) {
             b->react.turnYaw = BtlUtil_WrapAngle(BtlChar_GetPos(a)->yaw + 3.14159265f);
             b->react.turnPitch = 0;
             BtlMember_SpendKi(b, 20000, 0);
-            if (BtlMember_IsKiEmpty(b)) {
+            if (GuardExhausted(b)) {
                 BtlChar_SetHeldFlag(b, 0xBE);
             }
             continue;
@@ -1108,7 +1141,7 @@ void BtlHit_TestHit(HitChr *chr) {
         }
         if (ok) {
             BtlChar_SetHeldFlag(chr, 0x60);
-            if (BtlHit_IsVoid(chr, opp) || BtlHit_CheckDodge(chr, opp) || BtlHit_CheckArmor(chr, opp) ||
+            if (BtlHit_IsVoid(chr, opp) || (!Bt4V3_CounterVanish(chr, opp) && (BtlHit_CheckDodge(chr, opp) || BtlHit_CheckArmor(chr, opp))) ||
                 BtlHit_CheckRepel(chr, opp)) {
                 /* BT4's low-ki vanish exit does not stun the attacking fighter. */
                 if (!BtlChar_TestFlag(opp, 0x76)) {
@@ -1272,6 +1305,18 @@ void BtlHit_ApplyHit(HitChr *atk) {
         BtlChar_SetHeldFlag(atk, 0x5C);
         return;
     }
+#ifdef BT4_TAG_TEAM_EXPANDED
+    /* #72. Janemba: the second Heavy Finish hit against a staggered
+       opponent should renew standing stagger (39) without repeat launch.
+       Preserve armour, dodges, guards and subsequent Tag overrides. */
+    if ((react == 12 || react == 16) && (relayPreviousAction == 0xCB || relayPreviousAction == 0xCC) &&
+        BtlAct_GetCurrent(atk) == 0x60 && Bt4Balance_UsesOnlineRules()) {
+        extern s32 BtlCharApi_GetChara(s32);
+        switch (BtlCharApi_GetChara(atk->objId)) {
+            case 137: case 201: case 204: case 124: case 202: case 216: react = 39; break;
+        }
+    }
+#endif
     if (react == 0x14 || (kind == 0x55 && react == 0x25)) {
         s32 slam = react == 0x25 || (BtlParam_GetFlags(atk) & 0x200) != 0;
 #ifdef PORT
@@ -1305,6 +1350,12 @@ void BtlHit_ApplyHit(HitChr *atk) {
         break;
     }
     def->react.reaction = react;
+    if (Bt4Balance_UsesOnlineRules() && react != 2) {
+        if (Bt4Esquive_GolpeAturde(BtlAct_GetCurrent(atk), react))
+            def->unk106C = -40;
+        else if (def->unk106C < -30)
+            def->unk106C = -1;
+    }
     if (react != 2) {
         def->react.unk4 = BtlAtk_GetReactionSub(atk);
         if (BtlChar_TestMemberUnk70(atk)) {
@@ -1440,7 +1491,7 @@ void BtlHit_ApplyHit(HitChr *atk) {
         case 0x76:
         case 0x77:
         case 0x78:
-            dmg += dmg * BtlUtil_Clamp(atk->unkD88 + def->unkD88 - 1, 0, 16) / 4;
+            dmg += dmg * BtlUtil_Clamp(atk->unkD88 + def->unkD88 - 1, 0, Bt4Balance_UsesOnlineRules() ? 2 : 16) / 4;
             break;
         default:
             if (def->react.back) {

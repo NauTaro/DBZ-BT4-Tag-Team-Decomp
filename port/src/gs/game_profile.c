@@ -84,6 +84,12 @@ static int base_language(const char *root){
 }
 void Port_GameProfileInit(void){
     const char *override=getenv("BT3_DATA"),*base=SDL_GetBasePath();char root[1600],saved[16];int installed,i;
+    extern int ReleaseContent_Install(const char *base);
+    if(base && (!override || !override[0]) && !ReleaseContent_Install(base)){
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "BT4Decomp 1.0.0",
+            "Update incomplete. Close other copies and restart to retry. If this continues, verify the update files.", NULL);
+        exit(2);
+    }
     sExternal=override&&override[0];sSkip=getenv("BT4_PROFILE_SKIP_ONCE")!=NULL;
     /* Language data can live elsewhere. Custom content stays by the program. */
     if(base&&!getenv("BT4_CONTENT_ROOT"))profile_env_set("BT4_CONTENT_ROOT",base);
@@ -139,6 +145,7 @@ void Port_GameProfileInit(void){
 }
 int Port_GameProfileEnglish(void){return sEnglish;}
 static int anime_path(int partition,int file,char *path,int size,int selector){
+    if(partition==1 && file==2272)return 0;
     const char *root=sRoots[0];
     unsigned char mark[2];
     FILE *stream;

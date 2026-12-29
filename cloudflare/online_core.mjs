@@ -17,7 +17,8 @@ const exclusiveCostumes = Object.freeze([
 
 export function clientAtLeast(actual,minimum){
     const parse=v=>typeof v==='string'&&v.match(/^(\d+)\.(\d+)(?:\.(\d+)(?:\.(\d+))?)?(?:-R(\d+)(?:\.(\d+))?)?$/);
-    const a=parse(actual),b=parse(minimum);if(!a||!b)return false;
+    const canonical=v=>typeof v!=='string'?v:v==='01.41.0'?'0.1.41.0':v.replace(/^v?1\.41\.0-R1\.(\d+)$/, '1.0.$1');
+    const a=parse(canonical(actual)),b=parse(canonical(minimum));if(!a||!b)return false;
     for(let i=1;i<=6;i++){const x=Number(a[i]||0),y=Number(b[i]||0);if(!Number.isSafeInteger(x)||!Number.isSafeInteger(y))return false;if(x!==y)return x>y;}
     return true;
 }
@@ -28,6 +29,14 @@ export function seasonAt(now){
     return new Date(start).toISOString().slice(0,10);
 }
 export class OnlineCore {
+    authEpoch(user){
+        return this.one("SELECT value FROM online_meta WHERE key=?", 'revoked:'+user)?.value||'';
+    }
+    revokeSessions(user){
+        this.run('INSERT OR REPLACE INTO online_meta VALUES(?,?)','revoked:'+user,crypto.randomUUID());
+        this.run('DELETE FROM online_sessions WHERE user_id=?',user);
+        this.run('DELETE FROM online_turn WHERE user_id=?',user);
+    }
     banReason(user){
         const sanction=this.one('SELECT reason FROM online_sanctions WHERE user_id=? AND (expires IS NULL OR expires>?)',user,this.now());
         if(sanction)return sanction.reason;
@@ -43,6 +52,8 @@ export class OnlineCore {
         if(expires!==null&&(!Number.isSafeInteger(expires)||expires<=this.now()))error('BAD_EXPIRY');
         this.run('INSERT INTO online_sanctions VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET reason=excluded.reason,expires=excluded.expires,updated=excluded.updated',
             user,reason.trim(),expires,this.now());
+        this.revokeSessions(user);
+        this.events.push({user,event:'bt4.revoked'});
         this.run('DELETE FROM online_queue WHERE user_id=?',user);
         this.run('DELETE FROM online_presence WHERE user_id=?',user);
         const m=this.member(user);

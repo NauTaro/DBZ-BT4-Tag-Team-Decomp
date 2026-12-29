@@ -51,8 +51,10 @@ static void arenaDrawPair(const ArenaPairFrame &pair){
             else dl->AddRect(a,b,col,0,0,2*u);
         }
     };
+    if(!pair.map.visible || !pair.map.local){
     dl->AddRectFilledMultiColor(screen(0,0),screen(1440,155),0xd4100b09,0xd4100b09,0,0);
     dl->AddRectFilledMultiColor(screen(0,406),screen(1440,810),0,0,0xff120e09,0xff120e09);
+    }
     if(pair.map.visible){
         const auto &m=pair.map;
         auto text=[&](float x,float y,float width,float size,ImU32 c,const char *s){
@@ -74,6 +76,9 @@ static void arenaDrawPair(const ArenaPairFrame &pair){
             if(id>=256 && id<256+PortSongs_Count())return PortSongs_Name(id-256);
             return tr("Bloqueado","Locked","Bloqueado");
         };
+        if(m.local){
+#include "arena_stage_ui.inc"
+        }else{
         bool songs=m.focus==2;
         constexpr ImU32 navy=IM_COL32(14,16,38,249),yellow=IM_COL32(255,201,37,255),red=IM_COL32(204,52,13,255);
         auto ease=[](int ticks,int span){float t=ImClamp(ticks/(float)span,0.f,1.f);return (1-t)*(1-t)*(1-t);};
@@ -166,6 +171,7 @@ static void arenaDrawPair(const ArenaPairFrame &pair){
             pen+=(radius+pad)*u;
         };
         hint(tip);button(0);hint(action);button(1);hint(back);
+        }
         if(m.exitTick){
             float t=ImMin(1.f,m.exitTick/18.f);
             dl->AddRectFilled(screen(0,0),screen(1440,810),IM_COL32(0,0,0,int(255*t*t*(3-2*t))));
@@ -225,6 +231,16 @@ static void arenaDrawPair(const ArenaPairFrame &pair){
             if(id==164||id==162||id<0)return;
             auto mid=pt(x+sz*.5f,y+sz*.5f);
             auto corner=[&](float inset){float d=(inset-sz*.5f)*u;return ImVec2(mid.x+d,mid.y+d);};
+            if(id==258){
+                float r=sz*.47f*u;
+                ImVec2 points[6]={{mid.x-r,mid.y},{mid.x-r*.5f,mid.y-r*.866f},
+                    {mid.x+r*.5f,mid.y-r*.866f},{mid.x+r,mid.y},
+                    {mid.x+r*.5f,mid.y+r*.866f},{mid.x-r*.5f,mid.y+r*.866f}};
+                dl->AddConvexPolyFilled(points,6,IM_COL32(24,42,58,220));
+                dl->AddPolyline(points,6,IM_COL32(85,145,164,220),ImDrawFlags_Closed,1.6f*u);
+                label(x+sz*.5f,y+sz*.27f,sz*.42f,IM_COL32(160,206,212,235),"?",1,36);
+                return;
+            }
             dl->AddRectFilled(corner(-1),corner(sz+1),selected?gold:IM_COL32(5,8,16,248),3*u);
             dl->AddRectFilled(corner(1),corner(sz-1),selected?color:IM_COL32(46,54,71,246),2*u);
             if(id==256){arenaBadge(dl,corner(2),corner(sz-2));return;}
@@ -256,7 +272,7 @@ static void arenaDrawPair(const ArenaPairFrame &pair){
                 if(!ic.tried && budget>0){
                     --budget;arenaLoaded=ic.tried=true;
                     auto p=(unsigned char*)malloc(256*512*4);
-                    if(p && Port_ProfileRosterPortrait(id,p))ic.tex=arenaPortrait(p,pixels);
+                    if(p && (id==5 ? arenaRosterPortrait(id,p) : Port_RosterTilePortrait(id,p)))ic.tex=arenaPortrait(p,pixels);
                     else free(p);
                 }
                 if(ic.tex){
@@ -279,10 +295,14 @@ static void arenaDrawPair(const ArenaPairFrame &pair){
             --budget;arenaLoaded=true;
             if(h.tex)Ui_TextureFree(h.tex);
             h={};h.key=a[2]+1;snprintf(h.path,sizeof h.path,"%s",art);
-            auto px=(unsigned char*)malloc(256*512*4);
-            if(px && (*art?Port_PortraitRGBA(art,px):Port_ProfileRosterPortrait(a[2],px)))
-                h.tex=Ui_Texture(px,256,512);
-            else free(px);
+            int pw=0,ph=0;
+            if(auto hd=*art?nullptr:Port_RosterLargePicture(a[2],&pw,&ph))h.tex=Ui_Texture(hd,pw,ph);
+            if(!h.tex){
+                auto px=(unsigned char*)malloc(256*512*4);
+                if(px && (*art?Port_PortraitRGBA(art,px):arenaRosterPortrait(a[2],px)))
+                    h.tex=Ui_Texture(px,256,512);
+                else free(px);
+            }
         }
         // Side illustration, outside the two live models' silhouette.
         float edge=side?1440:0,d=side?-1:1;

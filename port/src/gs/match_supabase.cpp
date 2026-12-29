@@ -34,6 +34,9 @@ using Dj=nlohmann::json;
 #include "../../include/bt4_goku_costumes.h"
 #include "../../include/bt4_dios_tube.h"
 #include "dios_preview.inc"
+#ifdef _WIN32
+#include "fair_module.h"
+#endif
 namespace {
 std::mutex lock;unsigned serial=20000;
 std::string text(const Dj &j,const char *key){auto p=j.find(key);return p!=j.end()&&p->is_string()?p->get<std::string>():std::string();}
@@ -250,6 +253,12 @@ void watchStep(Uint64 now){
         if(now>=item.until||now<item.next||item.project!=Bt4Signal_Project())continue;
         const bool sendingReplay=!item.replay.is_null();
         if(!sendingReplay&&item.clip.is_null()){item.until=0;continue;}
+#ifdef _WIN32
+        if(sendingReplay && !item.request){
+            auto hit=fairKnownModule();
+            if(!hit.empty())item.replay["moduleMatch"]=hit;
+        }
+#endif
         const auto payload=(sendingReplay?item.replay:item.clip).dump();
         const unsigned request=++watchSerial;
         if(Bt4Signal_Command(5,request,sendingReplay?"dios_tube_submit":"dios_tube_preview_save",payload.c_str())){
@@ -261,9 +270,26 @@ void watchStep(Uint64 now){
     characterStep(now);
     rankedWatches.erase(std::remove_if(rankedWatches.begin(),rankedWatches.end(),[&](const RankedWatch &w){return w.until&&now>=w.until;}),rankedWatches.end());
 }
+#ifdef _WIN32
+static std::atomic<Uint64> fairUntil{0};
+static std::atomic<bool> fairHit{false}, fairRunning{false};
+static void fairScan(){
+    if(fairHit.load()||SDL_GetTicks()>=fairUntil.load())return;
+    if(!fairKnownModule(true).empty() || fairLocalImage()){
+        fprintf(stderr,"BT4 AC04-QA: known automation detected, local block active\n");
+        fairHit.store(true);
+    }
+}
+#endif
 int SDLCALL watchThread(void*){
     SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
-    while(!watchQuit){SDL_Delay(250);std::lock_guard<std::mutex> guard(lock);watchStep(SDL_GetTicks());}
+    while(!watchQuit){
+        SDL_Delay(250);
+#ifdef _WIN32
+        fairScan();
+#endif
+        std::lock_guard<std::mutex> guard(lock);watchStep(SDL_GetTicks());
+    }
     return 0;
 }
 void watchFight(){
@@ -307,6 +333,10 @@ void error(const std::string &code){
     const char *message=code=="ROOM_FULL"?"Someone has already joined that room.":code=="ROOM_NOT_FOUND"?"No room with that code.":
         code=="INCOMPATIBLE_DATA"?"The host's game uses incompatible battle data.":code=="RATE_LIMITED"?"Too many requests. Wait a moment, then try again.":
         code=="ROOM_BUSY"?"That room has started and is no longer accepting players.":code=="ALREADY_IN_ROOM"?"Leave the current online room before joining another.":
+#ifdef _WIN32
+        code=="FAIRPLAY_BLOCKED"?"Sistema de combate automatizado detectado en tu instalación":
+        code=="RANKED_APPROVAL_REQUIRED"?"Ranked requiere aprobación de la cuenta durante la protección reforzada.":
+#endif
         code=="BAD_CODE"?"Enter the six-character room code again.":
         code=="UPDATE_REQUIRED"?"This is an old or incompatible version. Please update the complete BT4 launcher.":
         code=="AUTH_REQUIRED"?"Online sign-in failed. Check your connection and try again.":
@@ -553,6 +583,21 @@ void pump(){
 }
 }
 static bool nextListed=false,nextTournament=false;
+#ifdef _WIN32
+// Poll only on live battle/menu ticks. Never send offline observations.
+extern "C" int Bt4FairBlocked(void){
+    fairUntil.store(SDL_GetTicks()+1000);
+    if(!fairRunning.load()){
+        std::lock_guard<std::mutex> guard(lock);
+        ensureMatchWatcher();
+        if(rankedWatcher){
+            fairRunning.store(true);
+            fprintf(stderr,"BT4 AC04-QA: combat monitor started\n");
+        }else return 2;
+    }
+    return fairHit.load()?1:0;
+}
+#endif
 extern "C" void Bt4Discovery_CreatePrivacy(int listed,int tournament){
     std::lock_guard<std::mutex> guard(lock);
     nextListed=listed!=0;
@@ -597,6 +642,13 @@ extern "C" int Bt4Discovery_Begin(unsigned generation,int role,int protocol,uint
     }
     rankedFighterNext=-1;
     d.began=SDL_GetTicks();d.leaseAt=d.began+60000;
+#ifdef _WIN32
+    if(fairHit.load() || !fairKnownModule(true).empty()){
+        rankedActive=false;
+        error("FAIRPLAY_BLOCKED");
+        return 1;
+    }
+#endif
     if(!Bt4Signal_Open()){d.on=false;rankedActive=false;return 0;}
     // Explicit reset precedes the new admission in the single HTTP queue.
     if(!rpc("leave",Dj::object())){d.on=false;rankedActive=false;return 0;}

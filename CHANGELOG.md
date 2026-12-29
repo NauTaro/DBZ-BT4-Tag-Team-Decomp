@@ -1,37 +1,58 @@
-# BT4decomp 0.1.40.0 R5 2.1
+# BT4Decomp 1.0.0
 
-## Online obligatorio · Required for online play · Atualização obrigatória
+- Added five Daima forms for Goku (End), new music and widescreen menus.
+- Added Adaptive CPU and Ultimate Warrior for local duels.
+- Updated dodge timing during cinematics and after heavy hits.
+- Improved Z Warriors customization, online form selection and Tag Team stability.
+- Improved sign-in error handling and recovery after interrupted updates.
 
-Actualizá desde Sistema → Actualizaciones y reiniciá el juego. La versión oficial se identifica como `0.1.40.0-R5.4`. También deben actualizar quienes probaron las versiones preliminares R5.3. Los modos locales siguen disponibles.
+### Español
 
-## Cambios
+- Goku (Fin) incorpora cinco formas Daima. Nuevos menús panorámicos y música.
+- Duelos locales con CPU adaptativa y Guerrero Definitivo.
+- Ajustes al esquive durante cinemáticas y después de golpes fuertes.
+- Mejoras en Z Warriors, la selección de formas online y la sincronización de Tag Team.
+- Mensajes de conexión más precisos y recuperación de actualizaciones interrumpidas.
 
-- **Duelos online.** El juego distingue los tirones aislados de la sobrecarga sostenida. Recupera la interpolación al estabilizarse y evita que una carga del menú deje la pelea limitada a 30 FPS al elegir 60 FPS. Las esperas de red quedan fuera del cálculo.
-- **Controles.** Se actualiza la lectura del mando justo antes de tomar la entrada local, sin modificar entradas ya enviadas ni el tiempo de rollback.
-- **Música.** El selector online usa la misma elección de tema en ambos equipos cuando comparten el catálogo. La reproducción local conserva sus preferencias.
-- **Selector moderno.** Sigue disponible online y offline. Descarta vistas previas obsoletas después de un rollback y evita volver a pedir modelos durante la repetición.
-- **Acceso.** Mejor recuperación de sesiones vencidas, comprobación de identidad y mensajes más específicos para errores de red, certificados y tiempos de espera. Se mantienen las restricciones de las cuentas.
-- **Gráficos.** Comprobaciones adicionales al cargar texturas y procesar geometría interpolada.
-- **Actualizador.** Paquetes acumulativos firmados para Windows x64, Linux x64 y macOS Apple Silicon. Se verifica de nuevo la descarga guardada al reintentar una instalación y se evita descargar durante una partida online.
+### Português
 
-## English
-
-Update via System → Updates and restart before playing online, including R5.3 testers. This release improves duel frame pacing, controller sampling, synchronized selection music, model previews after rollback, session recovery, network diagnostics and signed update retries.
-
-## Português
-
-Atualize em Sistema → Atualizações e reinicie para jogar online, inclusive se você testou a R5.3. Melhoramos a fluidez dos duelos, a leitura do controle, a música do seletor, as prévias após rollback, a recuperação de sessão e a reinstalação de atualizações assinadas.
+- Goku (Fim) ganha cinco formas Daima. Novos menus panorâmicos e músicas.
+- Duelos locais com CPU adaptativa e Guerreiro Supremo.
+- Ajustes na esquiva durante cenas e após golpes fortes.
+- Melhorias no Z Warriors, na seleção de formas online e na sincronização do Tag Team.
+- Mensagens de conexão mais claras e recuperação de atualizações interrompidas.
 
 <!-- bt4-update:en
-Required for online play. Improves duel pacing, controller input, selection music, login and update recovery. R5.3 testers must also update.
+Goku (End) gains five Daima forms. Try new local CPU modes, updated dodge timing and widescreen menus.
 -->
 
 <!-- bt4-update:es
-Obligatoria para jugar online. Mejora la fluidez, los controles, la música del selector, el acceso y la recuperación de actualizaciones. También deben actualizar los testers de R5.3.
+Goku (Fin) suma cinco formas Daima. Probá los nuevos modos de CPU local, los ajustes de esquive y los menús panorámicos.
 -->
 
 <!-- bt4-update:pt
-Obrigatória para jogar online. Melhora a fluidez, os controles, a música do seletor, o acesso e as atualizações. Quem testou a R5.3 também deve atualizar.
+Goku (Fim) ganha cinco formas Daima. Experimente os novos modos de CPU local, os ajustes de esquiva e os menus panorâmicos.
+-->
+
+# BT4decomp 0.1.40.0 R5 2.1
+
+**R5 2.1 is required for online play.** Update from Settings → Updates and restart the game.
+
+- Fixed online duels getting stuck at 30 FPS when playing at 60 FPS.
+- Improved controller responsiveness and reduced stuttering after brief frame drops.
+- Synchronized music during character selection and fixed stale previews after rollback.
+- Improved sign-in reliability and fixed repeated downloads after failed updates.
+
+<!-- bt4-update:en
+R5 2.1 is required for online play. Smoother duels, more responsive controls and improved sign-in and update recovery.
+-->
+
+<!-- bt4-update:es
+R5 2.1 es obligatoria para jugar online. Mejora la fluidez de los duelos, la respuesta de los controles, el inicio de sesión y la recuperación de actualizaciones.
+-->
+
+<!-- bt4-update:pt
+A R5 2.1 é obrigatória para jogar online. Melhora a fluidez dos duelos, a resposta dos controles, o login e a recuperação de atualizações.
 -->
 
 # BT4decomp 0.1.40.0 R5 2.0 (Hotfix)

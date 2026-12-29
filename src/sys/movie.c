@@ -250,15 +250,18 @@ void Movie_Close(void) {
 #ifdef PORT
 static s32 opening60;
 extern int Port_NewOpening(void);
+extern void Port_OpeningClock(int);
 #endif
 void Movie_PlayOpening(void) {
 #ifdef PORT
     opening60=Port_NewOpening();
+    Port_OpeningClock(opening60 ? 60 : 30);
 #endif
     Movie_Open("zs4usop.pss", "zs4usop.adx");
     Movie_Run();
     Movie_Close();
 #ifdef PORT
+    Port_OpeningClock(0);
     opening60=0;
 #endif
 }

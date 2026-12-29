@@ -9,8 +9,9 @@ static const OptionsCategory kOptionsCategories[] = {
     {{"Sonido", "Audio", "Áudio"}, {"Ajusta los volúmenes, la música del menú y el chat de voz.", "Adjust volumes, menu music, and voice chat.", "Ajuste os volumes, a música do menu e o chat de voz."}, 2},
     {{"Controles", "Controls", "Controles"}, {"Configura el teclado y los mandos de ambos jugadores.", "Configure the keyboard and controllers for both players.", "Configure o teclado e os controles dos dois jogadores."}, 4},
     {{"Interfaz", "Interface", "Interface"}, {"Personaliza el HUD, los indicadores y el idioma.", "Customize the HUD, indicators, and language.", "Personalize o HUD, os indicadores e o idioma."}, 3},
-    {{"En línea", "Online", "Online"}, {"Configura el chat de texto y la vista de espectador.", "Configure text chat and the spectator view.", "Configure o chat de texto e a visão de espectador."}, 7},
+    {{"En línea", "Online", "Online"}, {"Configura el chat de texto.", "Configure text chat.", "Configure o chat de texto."}, 7},
     {{"Sistema", "System", "Sistema"}, {"Administra mods, utilidades y actualizaciones.", "Manage mods, utilities, and updates.", "Gerencie mods, utilitários e atualizações."}, 9},
+    {{"Modo foto","Photo mode","Modo foto"},{"Encuadrá la escena y elegí una pose para tu luchador.","Frame the scene and choose your fighter’s pose.","Enquadre a cena e escolha a pose do lutador."},8},
 };
 
 static constexpr ImU32 kOptionsPaper = IM_COL32(246,241,217,255);
@@ -46,7 +47,7 @@ static void options_dev_index(float scale) {
     ImGui::PopFont();
     ImGui::Dummy(ImVec2(0,23*scale));
 
-    const float row = 48*scale;
+    const float row = 41*scale;
     const float width = ImGui::GetContentRegionAvail().x - 6*scale;
     ImDrawList *draw = ImGui::GetWindowDrawList();
     ImGui::PushFont(sFontBold, 25*scale);
@@ -95,7 +96,7 @@ static void options_dev_index(float scale) {
 }
 
 static void options_dev_page_links(float scale) {
-    const char *const labels[] = {"Video", "Effects", "Audio", "UI", "Controls", "Cheats", "Misc", "Online", "Spectator", "Mods", "Tech", "Updates"};
+    const char *const labels[] = {"Video", "Effects", "Audio", "UI", "Controls", "Cheats", "Misc", "Online", "Photo mode", "Mods", "Tech", "Updates"};
     const int language = f1_language();
     const char *heading = kOptionsCategories[sOptionsCategory].title[language];
     ImGui::PushFont(sFontBold, 46*scale);

@@ -35,6 +35,7 @@ static FILE *open_loose(const char *rel, char *path, size_t n) {
     char target[256];
     FILE *fp = NULL;
     extern int R5_ModernPath(const char *,char *,int);
+    extern int Port_NetSession(void); if (!Port_NetSession() && !strcmp(rel,"pzs4us1/03379.bin")) {snprintf(path,n,"gamedata/roster/daima/Scream.bin");return fopen(path,"rb");}
     if(R5_ModernPath(rel,path,(int)n))return fopen(path,"rb");
 
     if (strncmp(rel, BT4_GOKU_COSTUME_PATH, sizeof(BT4_GOKU_COSTUME_PATH) - 1) == 0 ||

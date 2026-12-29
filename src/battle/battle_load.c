@@ -128,6 +128,7 @@ extern s32 BtlObj_CreateChara(s32 id);
 extern void BtlObj_Rebind(s32 objId, s32 id);
 extern s32 BtlObj_RequestCharaModel(s32 side, s32 chara, s32 costume, s32 variant);
 #ifdef PORT
+extern s32 BtlCharApi_GetChara(s32 objId);
 extern s32 Port_SkinFile(s32 chara, s32 code, s32 kind, s32 variant);
 extern s32 Port_SkinVoice(s32 chara, s32 code);                 /* a new fighter's own voice (plat_mods.c) */
 extern void Port_SkinVoiceSet(s32 player, s32 chara, s32 code);
@@ -364,7 +365,14 @@ s32 BtlLoad_StepObject(BtlJob *job) {
         id = job->chara + BTL_FILE_OBJECT;
         if (job->chara < 0x100) {
 #ifdef PORT
-            if (job->animChara >= 8) {
+            /* Lazo Divino uses object 240's ninth stock model. Here 8 is a
+               cinematic model index, not the first user costume code. Resolve
+               only this technique prop before looking up additional skins. */
+            if (gPortVariant && job->kind == BTL_JOB_KIND_OBJECT &&
+                job->chara == 240 && job->animChara == 8 &&
+                BtlCharApi_GetChara(BattleSide_GetObjId(job->side)) == 34) {
+                id = Bt4_ModelFile(job->chara, job->animChara, 0);
+            } else if (job->animChara >= 8) {
                 id = Port_SkinFile(job->chara, job->animChara, 0, job->unk1C != 0);
             } else if (gPortVariant != 0) {
                 id = Bt4_ModelFile(job->chara, job->animChara, job->unk1C != 0);

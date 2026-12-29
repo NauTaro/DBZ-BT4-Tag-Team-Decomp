@@ -494,8 +494,12 @@ void BtlObj_Setup(BtlObj *obj, s32 type, BtlResSlot *res, s32 id, s32 active) {
       s32 file = res->file[0].id;
       obj->chara = file >= 0x100000 && file < 0x110000 ? Port_CharaOfFile(file) : Bt4_CharaFromModelFile(file); }
 #ifdef PORT
-    if (res->file[0].id >= 0x100000) {
-        extern void Port_TransApplyFile(s32 modelFile, void *param);
+    extern void Port_TransApplyFile(s32 modelFile, void *param);
+    /* Recycled model buffers retain the last warrior's address in the form cache.
+       File zero clears both skin and fusion links without applying mod tables. */
+    if (res->file[0].id < 0x100000) {
+        Port_TransApplyFile(-1, *(void **)((u8 *)obj + 0x91C));
+    } else {
         extern void Port_SkillRewrite(s32 modelFile, u16 **script, u16 *buffer, s32 words);
         static u16 skillText[BTL_OBJ_MAX][12000];
         Port_TransApplyFile(res->file[0].id, *(void **)((u8 *)obj + 0x91C));

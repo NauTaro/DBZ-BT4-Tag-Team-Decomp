@@ -106,6 +106,7 @@ int PortSongs_SelectorTrack(const int *ids, int count) {
 #include "gs_internal.h"
 #include "music_cache.h"
 #include "adx_loop.h"
+#include "bt4_native_bgm.h"
 #include "spatial_audio.h"
 #include "game_profile.h"
 #include "../../../include/menu/bt4_title_event.h"
@@ -685,7 +686,7 @@ int PortSongs_OnlineSelection(const char *setting) {
     if (!strncmp(setting,"disc:",5)) {
         char *end;
         const long offset = strtol(setting+5,&end,10);
-        if (end != setting+5 && !*end && offset >= 0 && offset <= PORT_NATIVE_SONG_LAST && PortSongs_NativeAvailable((int)offset))
+        if (end != setting+5 && !*end && offset >= 0 && offset <= 0xFF && PortSongs_NativeAvailable((int)offset))
             return PORT_BGM_FILE((int)offset);
     } else if (!strncmp(setting,"local:",6) || !strncmp(setting,"song:",5)) {
         for (int i=0;i<PortSongs_Count();++i) {
@@ -944,7 +945,23 @@ int Port_TitleEventPlay(void *adxt, int asset, int japanese) {
     return 1;
 }
 
+#include "bt4_catalog.h"
+#include "bt4_musica_daima.h"
+char *Port_OstLabel(int id) {
+    if(MusicaDaima_Indice(id)>=0) return (char*)MusicaDaima_Nombre(id);
+    /* This one menu still uses the legacy ASCII renderer. */
+    if(id==PORT_KISEKI_ID)return "Kiseki no Hono yo Moeagare!!";
+    return (char*)Bt4_TrackLabel(id);
+}
 void ADXT_StartAfs(void *adxt, int patid, int fid) {
+    if (adxt == sPlayers && patid == 1 && (unsigned)ut_index(fid) < PORT_OST_COUNT) {
+        char bgm[512];
+        if (ut_path(ut_index(fid), bgm, sizeof bgm)) {
+            start(adxt, bgm);
+            view_start(adxt, bgm, 1);
+        }
+        return;
+    }
     if (patid == -1 && fid == BT4_TITLE_OST) {
         Port_TitleEventPlay(adxt, fid, 0);
         return;
@@ -1001,10 +1018,12 @@ void Port_Audition(const char *key){
         int id=PortSongs_OnlineSelection(key);
         if(!strcmp(key,"fukkatsu"))found=Port_TitleEventPath(BT4_TITLE_OST,0,path,sizeof path);
         else if(id>=0x20000)found=Port_FilePath(3,id-0x20000,NULL,path,sizeof path);
+        else if ((unsigned)ut_index(id-1) < PORT_OST_COUNT)
+            found=ut_path(ut_index(id-1),path,sizeof path);
         else found=Port_FilePath(1,id-1,NULL,path,sizeof path);
         if(found){
             sample->paused=0;sample->vol=-129;
-            start(sample,id<0x20000 && strcmp(key,"fukkatsu") && Port_GameProfileAnimeMusicPath(1,id-1,anime,sizeof anime)?anime:path);
+            start(sample,id<0x20000 && (unsigned)ut_index(id-1)>=PORT_OST_COUNT && strcmp(key,"fukkatsu") && Port_GameProfileAnimeMusicPath(1,id-1,anime,sizeof anime)?anime:path);
             samplingTrack=sample->stream || sample->ma;
         }
     }
@@ -1164,3 +1183,66 @@ void *Port_ActorAdx(int actor,int voice){
 void Port_ActorAdxStop(int actor,int voice){ADXT_Stop(Port_ActorAdx(actor,voice));}
 void Port_ActorAdxStopAll(void){for(int i=ACTOR_FIRST;i<ACTOR_LAST;i++)ADXT_Stop(&sPlayers[i]);}
 void Port_ActorAdxPauseAll(int paused){for(int i=ACTOR_FIRST;i<ACTOR_LAST;i++)ADXT_Pause(&sPlayers[i],paused);}
+
+/* Original US LIPS gates, sampled against line76 PCM in 1/60 s units.
+ * Indexed by decoded position less pending PCM, independent of render FPS. */
+int Port_DaimaSpeech(int side,int form,int line) {
+    static const struct {unsigned rate,total; const char *pose;} cue[5]={
+{24000,38729,"0012333333221100000334444332233200003444433344432222233333300002444444444444444334433333202210000"},
+{24000,62695,"0000000000000000000000000000000000000000000000000000000000000000000000003344440000000003333220000003444444444320000000000000233444444443000000000000000000000"},
+{24000,48275,"0000033443322222002233344444444443330000023333333344400000044433333333344444433333222100000023320034444444443322000000000"},
+{24000,77114,"0000000444444433000444044440000000000000034443003303044444444444000000000030003330303000000000000000004444000000030303300004434443300000000000000000004444433333333330000000000000000000000000000"},
+{44100,93312,"0000000003444444302002333333300300033444444434300000000330333333344044030330000000000000444444444440000300000000000000000000000"}
+    };
+    if ((unsigned)side>=2 || (unsigned)form>=5 || line!=76) return 0;
+    Player *p=&sPlayers[4+side];
+    char name[64];
+    snprintf(name,sizeof name,"TestDaima%d/voices/line76.adx",form);
+    if (!p->stream || !strstr(p->path,name) || p->rate!=cue[form].rate ||
+        !SDL_LockAudioStream(p->stream)) return 0;
+    int shape=0;
+    if (!p->paused && p->total==cue[form].total && p->stat==ADXT_STAT_PLAYING) {
+        int pos=(int)p->pos-p->stN-SDL_GetAudioStreamQueued(p->stream)/4;
+        if(pos>=0) {
+            unsigned at=(unsigned)pos*60/p->rate;
+            if(at<strlen(cue[form].pose)) shape=cue[form].pose[at]-'0';
+        }
+    }
+    SDL_UnlockAudioStream(p->stream);
+    return shape;
+}
+
+static int bt4_read_lip(Player *p,int arg,int ended){
+ int n=-1,m=0;
+ for(size_t k=0;k<sizeof p->path && p->path[k];k++){
+   unsigned x=(unsigned)(p->path[k]-'0');
+   if(x<10){if(!m)n=0;m=1;n=(n%10000)*10+(int)x;}else m=0;
+ }
+ if(n<0)return -1;
+ if(n>=100)n=(n-2)%100;
+ if(n!=arg)return -1;
+ if(p->stat!=3)return ended?5:4;
+ if(p->ma||p->lossless||!p->file||!p->channels||p->channels>2)return 2;
+ int queued=SDL_GetAudioStreamQueued(p->stream);if(queued<0)return 2;
+ int64_t start=(int64_t)p->pos-p->stN-queued/4;
+ if(start<0)start=0;
+ size_t fr=p->data+(size_t)(start/32)*18*p->channels;
+ for(int j=0;j<48 && fr+1<p->size;j++,fr+=18){
+   unsigned scale=(p->file[fr]<<8)|p->file[fr+1];
+   if(scale-201u<0x2000u)return 1;
+ }
+ return 0;
+}
+int Bt4LipVoice(int arg,int ended){
+ int fallback=2;
+ for(int i=4;i<MAX_PLAYERS;i++){
+  Player *p=&sPlayers[i];SDL_AudioStream *stream=p->stream;
+  if(!stream || !SDL_LockAudioStream(stream))continue;
+  int r=bt4_read_lip(p,arg,ended);
+  SDL_UnlockAudioStream(stream);
+  if(r<0)continue;
+  if(r>3){fallback=r==5?3:0;continue;}
+  return r;
+ }
+ return fallback;
+}

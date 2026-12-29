@@ -695,6 +695,25 @@ static int zwn_render(Mod *m){
     if(ok){m->artSet=1;m->art[2]=m->art[3]=100;write_settings(m);}
     return ok;
 }
+/* A generated Warrior normally has two raw HUD files, one per side.
+   The filesystem enumerates those files in no defined order, and both
+   rawIndex and rawPath participate in the roster fingerprint. Publish
+   the pairs in stable slot order. Keep equal-index priority, the order
+   of fighters, local mods, and every byte of every compared file intact. */
+static void zwn_order_member_files(Mod *m) {
+    for (int i = 1; i < m->rawCount; ++i) {
+        for (int j = i; j > 0 && m->rawIndex[j] < m->rawIndex[j-1]; --j) {
+            int index = m->rawIndex[j];
+            char path[sizeof m->rawPath[0]];
+            m->rawIndex[j] = m->rawIndex[j-1];
+            m->rawIndex[j-1] = index;
+            memcpy(path, m->rawPath[j], sizeof path);
+            memcpy(m->rawPath[j], m->rawPath[j-1], sizeof path);
+            memcpy(m->rawPath[j-1], path, sizeof path);
+        }
+    }
+}
+
 static void zwn_skip(int index, const char *reason) {
     fprintf(stderr, "bt3: warriors net: skipping %s: %s\n", sZnEntry[index].label, reason);
     sZnEntry[index].built = -1;
@@ -729,6 +748,7 @@ int PortZw_NetBuildStep(char *why,size_t cap){
             zwn_skip(i,"the reconstructed model files are incomplete");
             return 0;
         }
+        zwn_order_member_files(&sZnMade[i]);
         read_settings(&sZnMade[i]);sZnMade[i].problem=check_files(&sZnMade[i]);
         if(sZnMade[i].problem && sZnMade[i].problem!=PROBLEM_PORTRAIT){
             zwn_skip(i,"the reconstructed game files are invalid");

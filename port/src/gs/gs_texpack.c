@@ -133,7 +133,7 @@ static int hd_lookup(uint32_t psm, uint32_t cbp, uint32_t cpsm) {
             return -1;
         }
         sHdN++;
-        memset(&sHd[k], 0, sizeof(sHd[k]));
+        memset(&sHd[k], 0, sizeof(sHd[k])); sHd[k].archive = -1;
     }
     if (sLock != NULL) {
         SDL_LockMutex(sLock);
@@ -308,8 +308,19 @@ void TexPack_Init(void) {
         }
     }
     extern int Port_Setting(const char *,int);
-    if(!getenv("BT4_SAFE_MODE") && Port_Setting("modern_renders",0))
-        add_zip("modern_renders/Modern.zip");
+    if(!getenv("BT4_SAFE_MODE") && Port_Setting("modern_renders",0)) {
+        /* Legacy Windows clients hold Modern.zip open during update. New
+           packages use a content-specific name, checked before signing. */
+        int before = sZipCount;
+        if(Port_Setting("menus_wide",0)) add_zip("modern_renders/Wide.zip");
+#ifdef _WIN32
+        if(sZipCount==before) add_zip("modern_renders/Modern-0f748c4f1ebc9ab3.zip");
+#endif
+        if(sZipCount==before) add_zip("modern_renders/Modern.zip");
+#ifdef _WIN32
+        if(sZipCount==before) add_zip("modern_renders/Modern-70c5c23db0e2bca1.zip");
+#endif
+    }
     size_t n = strlen(root);
     char *dir = malloc(n + 2);
     uint32_t i, dup = 0;
@@ -596,7 +607,7 @@ static size_t image_bytes(const TexPackImage *img) {
 
 /* Called with sLock held: a file read, into its entry */
 static void store(uint32_t id, int ok, const TexPackImage *img) {
-    Entry *e = &sEntries[id];
+    Entry *e = ent(id);
     if (!ok) {
         e->state = 3;
         return;
@@ -642,7 +653,7 @@ static void trim(uint32_t keep) {
     while (sHeldBytes > sBudget / 4 * 3 && sHeldCount > 0) {
         uint32_t i, old = sHeldCount;
         for (i = 0; i < sHeldCount; i++) {
-            if (sHeld[i] != keep && (old == sHeldCount || sEntries[sHeld[i]].used < sEntries[sHeld[old]].used)) {
+            if (sHeld[i] != keep && (old == sHeldCount || ent(sHeld[i])->used < ent(sHeld[old])->used)) {
                 old = i;
             }
         }
@@ -650,7 +661,7 @@ static void trim(uint32_t keep) {
             return;
         }
         {
-            Entry *e = &sEntries[sHeld[old]];
+            Entry *e = ent(sHeld[old]);
             image_free(&e->img);
             sHeldBytes -= e->held;
             e->held = 0;
@@ -665,14 +676,14 @@ int TexPack_Get(int id, TexPackImage *img) {
     Entry *e;
     int r;
 
-    if (id < 0 || (uint32_t)id >= sCount) {
+    if (id < 0 || (id>=HD_BASE ? id-HD_BASE>=sHdN : (uint32_t)id>=sCount)) {
         return -1;
     }
     if (sSync < 0) {
         const char *mb = getenv("BT3_PACK_MB");
         sSync = getenv("BT3_PACK_SYNC") != NULL && atoi(getenv("BT3_PACK_SYNC")) != 0;
         sBudget = mb != NULL && atoi(mb) > 0 ? (size_t)atoi(mb) << 20 : TEXPACK_BUDGET;
-        sHeld = malloc(sCount * sizeof(uint32_t));
+        sHeld = malloc((sCount+HD_MAX) * sizeof(uint32_t));
         sLock = SDL_CreateMutex();
         sWake = SDL_CreateCondition();
         if (!sSync && sLock != NULL && sWake != NULL) {
@@ -682,13 +693,14 @@ int TexPack_Get(int id, TexPackImage *img) {
             sSync = 1;
         }
     }
-    e = &sEntries[id];
+    if(!sHeld || !sLock) return -1;
+    e = ent(id);
     SDL_LockMutex(sLock);
     /* Pending requests must also let a budget-blocked reader make progress.
        Keep the requested image; no other TexPack_Get borrow is live here. */
     trim((uint32_t)id);
     e->used = ++sTick;
-    if (e->state == 0 && sSync) {
+    if (e->state == 0 && (sSync || id>=HD_BASE)) {
         TexPackImage read;
         int ok = load(e, &read);
         store((uint32_t)id, ok, &read);

@@ -1,3 +1,4 @@
+#include "bt4_version.h"
 /*
  * Graphics Synthesizer, the capture side of the GPU back ends (gs_gpu.c: Vulkan, gs_gl.c: OpenGL).
  *
@@ -24,6 +25,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include "../ac_local.h"
 #undef near
 #undef far
 #endif
@@ -142,7 +144,7 @@ void GsGpu_TitlePoll(void) {
     extern int Port_DataState(void);
     static int done;
     if (!done && sWindow != NULL && Port_DataState() == 2) {
-        SDL_SetWindowTitle(sWindow, "BT4decomp [modified game data]");
+        SDL_SetWindowTitle(sWindow, "BT4Decomp " BT4_DISPLAY_VERSION " [modified game data]");
         done = 1;
     }
 }
@@ -677,7 +679,7 @@ static GsTex tbo_texture(uint32_t id) {
     SDL_Surface *png = NULL, *rgba = NULL;
     uint8_t *native = NULL;
     int nativeW = 0, nativeH = 0;
-    uint32_t *px, w=0, h=0, x, y;
+    uint32_t *px, w, h, x, y;
     GsTex tex;
     const char *base;
     const int tagEmblem=id==TBO_MAIN_TAG_EMBLEM;
@@ -858,11 +860,6 @@ static GsTex tbo_texture(uint32_t id) {
     if (rgba != NULL) {
         w = (uint32_t)rgba->w;
         h = (uint32_t)rgba->h;
-    }
-    if (!w || !h || w > UINT32_MAX / 4 / h) {
-        free(native);
-        if (rgba) SDL_DestroySurface(rgba);
-        return gsWhite;
     }
     px = malloc((size_t)w * h * 4);
     for (y = 0; px != NULL && y < h; y++) {
@@ -1378,7 +1375,7 @@ static GsTex texture_get(int ctx, int menuHd) {
     }else if (usePack) {
         int id = TexPack_Lookup(tbp, tbw, psm, tw, th, (uint32_t)((t0 >> 34) & 1), cbp, cpsm, &packMaxAlpha);
         int got = id >= 0 ? TexPack_Get(id, &pack) : -1;
-        if (got > 0 && sBackend->texSlotsLeft() >= pack.levels && pack_budget_take(&pack)) {
+        if (got > 0 && sBackend->texSlotsLeft() >= pack.levels && (TexPack_IsHd(id) || pack_budget_take(&pack))) {
             replaced = 1;
             gGpuTexReplaced++;
             rw = pack.w;
@@ -3199,6 +3196,14 @@ static int sGameDragging;
 static LRESULT CALLBACK game_window_proc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam){
     extern int Port_NetSession(void),Port_TagBattleRenderActive(void);
     const int online=Port_NetSession()||Port_TagBattleRenderActive();
+    if(message==WM_KEYDOWN || message==WM_SYSKEYDOWN){
+        extern int PortMods_InBattle(void),gPortOverlayOpen,gPortChatTyping,gPortTboTyping;
+        if(ac_keyboard(message,PortMods_InBattle(),gPortOverlayOpen||gPortChatTyping||gPortTboTyping)){
+            static int reported;
+            if(!reported){reported=1;fprintf(stderr,"bt4 local guard: synthetic keyboard down rejected\n");}
+            return 0;
+        }
+    }
     if(message==WM_NCLBUTTONDOWN&&wparam==HTCAPTION&&online&&!IsZoomed(hwnd)){
         if(GetCursorPos(&sGameDragStart)&&GetWindowRect(hwnd,&sGameDragRect)){
             sGameDragging=1;
@@ -3263,7 +3268,7 @@ SDL_Window *GsDraw_WindowCreate(int opengl) {
         }
     }
     sWantAspect = want;
-    SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "BT4decomp");
+    SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "BT4Decomp " BT4_DISPLAY_VERSION);
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, w);
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, h);
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
@@ -4817,8 +4822,6 @@ static void interp_place_piece(const Vtx *current, Vtx *out, const InterpEndpoin
 static int sInterpTrust; /* the piece is of a kind known to stand still in the world: no further questions */
 /* Moves a piece by the camera's change. 0 = not possible (it keeps this picture's place). */
 static int interp_piece_camera(const InterpPrim *c, float t) {
-    if (!c->tris || c->tris > INTERP_PIECE_MAX ||
-        c->first > gsVertCount || 3u*c->tris > gsVertCount-c->first) return 0;
     const Vtx *cv = &gsVerts[c->first];
     Vtx *ov = &sInterpBlendVerts[c->first];
     float x[INTERP_PIECE_MAX * 3], y[INTERP_PIECE_MAX * 3], z[INTERP_PIECE_MAX * 3];
@@ -6155,7 +6158,7 @@ void GsDraw_FrameSkipSet(int on) {
 }
 
 #include "duel_pace.h"
-static int sDuelActive, sDuelMode, sDuelBattle;
+static int sDuelActive, sDuelMode;
 void GsGpu_DuelBegin(uint64_t now, unsigned live, uint64_t waited, int replay) {
     extern int Port_NetActive(void), Port_NetWarp(void), Port_NetSpectating(void);
     extern int Port_PaceBehindUs(void), gPortOverlayOpen;
@@ -6177,7 +6180,6 @@ void GsGpu_DuelBegin(uint64_t now, unsigned live, uint64_t waited, int replay) {
     }
     const int prev=sDuelMode;
     sDuelActive=active;
-    sDuelBattle=active && wasBattle && !gArenaViewer && !gPortOverlayOpen && !replay;
     sDuelMode=DuelPace_Step(&pace,active && wasBattle && !gArenaViewer && !gPortOverlayOpen,replay,now,live,
                              Port_BlankNs(),waited,(uint64_t)Port_PaceBehindUs()*1000ull);
     gsSkipFrame=sDuelMode==DUEL_SKIP;
@@ -6300,10 +6302,6 @@ void GsGpu_FrameEnd(void) {
             __atomic_store_n(&sInterpUnlimited,gsInterp == 4 && sDuelMode==DUEL_FULL,__ATOMIC_RELEASE);
             sInterpSteps = sInterpUnlimited ? 0x7fffffff :
                 (interp_steps() < sInterpCap ? interp_steps() : sInterpCap) * (int)blanks / 2;
-            /* At fixed 60 in a live duel, use the live cadence controller.
-               A menu/load cost estimate must not silently pin battles to 30. */
-            if (sDuelBattle && gsInterp==1 && sDuelMode==DUEL_FULL)
-                sInterpSteps=(int)blanks;
             if (!getenv("BT4_RENDER_TEST") && sWindow &&
                 (SDL_GetWindowFlags(sWindow) & (SDL_WINDOW_HIDDEN|SDL_WINDOW_MINIMIZED))) {
                 sInterpSteps=1; /* Nothing visible needs extra presentation; simulation continues normally. */

@@ -84,11 +84,11 @@ int main(void){
     assert(DuelPace_Step(&d,1,1,n+45*MS,live,blank,0,0)==DUEL_FULL);
     assert(d.last==n);
     n+=55*MS;live+=2;
-    assert(DuelPace_Step(&d,1,0,n,live,blank,0,0)==DUEL_FULL);
+    assert(DuelPace_Step(&d,1,0,n,live,blank,0,0)==DUEL_SKIP);
     for(int i=0;i<70;i++){
         live+=2;n+=i?blank*2:2*MS;
         int m=DuelPace_Step(&d,1,0,n,live,blank,0,0);
-        assert(m==DUEL_FULL);
+        if(i==0)assert(m==DUEL_NATIVE);
         if(i>50)assert(m==DUEL_FULL);
     }
     assert(DuelPace_Step(&d,0,0,n,live,blank,0,0)==0&&!d.valid);

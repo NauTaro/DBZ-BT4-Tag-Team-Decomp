@@ -337,6 +337,10 @@ void Voice_PlayCharaEx(s32 voice, s32 chara, s32 line, s32 vol, s32 pan) {
 
 #ifdef PORT
     extern s32 Port_SkinVoiceOf(s32 player, s32 chara);
+    extern s32 Port_ExpansionVoice(s32,s32,s32,s32,s32);
+    extern int Port_GameProfileEnglish(void);
+    if ((gSaveData->flags & SAVE_FLAG_ALT_VOICE) && Port_GameProfileEnglish() &&
+        Port_ExpansionVoice(voice,chara,line,vol,pan)) return;
     chara = Port_SkinVoiceOf(voice, chara);
 #endif
     if (gSaveData->flags & SAVE_FLAG_ALT_VOICE) {

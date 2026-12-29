@@ -165,6 +165,9 @@ const uint8_t *Zwt_Incoming(const ZwTransfer *t,uint32_t *size){
 }
 int Zwt_Sent(const ZwTransfer *t){return t && t->sent && !t->failed;}
 int Zwt_Failed(const ZwTransfer *t){return !t || t->failed;}
+unsigned Zwt_ConfirmedChunks(const ZwTransfer *t){
+    return t ? t->rxHave + t->txAcked : 0;
+}
 unsigned Zwt_Progress(const ZwTransfer *t){
     if(!t)return 0;
     if(t->rxChunks)return (unsigned)((uint64_t)t->rxHave*100/t->rxChunks);

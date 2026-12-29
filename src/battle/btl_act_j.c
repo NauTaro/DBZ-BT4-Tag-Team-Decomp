@@ -233,6 +233,8 @@ s32 BtlAct_CanTransform(BtlActJChr *chr, u32 index, s32 needBlast, s32 needAllow
     if (kind == 3 && !BtlStage_HasMoon()) {
         return 0;
     }
+    extern s32 Bt4Balance_UsesOnlineRules(void);
+    if (Bt4Balance_UsesOnlineRules() && index == 3 && BtlParam_GetSlotA0(chr, index) == 1) cost = 0;
     if (needBlast && !BtlMember_HasKi(chr, cost)) {
         return 0;
     }
@@ -285,7 +287,8 @@ s32 BtlAct_QueueTransform(BtlActJChr *chr, s32 index) {
 #ifdef PORT
     extern s32 Port_FormSkin(void *param, s32 kind, s32 index);
     extern void *BtlParam_Block(void *chr);
-    s32 skin = Port_FormSkin(BtlParam_Block(chr), 0, index);
+    s32 skin = Battle_GetMode() != 1 && BtlMember_GetActive(chr)->costume >= 8 ?
+        Port_FormSkin(BtlParam_Block(chr), 0, index) : -1;
 #endif
 #ifdef BT4_TAG_TEAM_EXPANDED
     s32 customOutfit = 0;
@@ -361,7 +364,10 @@ s32 BtlAct_QueueTransform(BtlActJChr *chr, s32 index) {
         u8 *param = *(u8 **)((u8 *)BtlChar_GetObj(chr) + 0x91C);
         s32 sourceCostume = BtlMember_GetActive(chr)->costume;
 #ifdef PORT
-        s32 targetCostume = param[0xD4 + index * 4 + (sourceCostume >= 8 ? (sourceCostume - 8) % 4 : sourceCostume)];
+        /* The legacy map has four columns. Extra stock outfits keep their
+           own ID instead of reading the next transformation's row. */
+        s32 targetCostume = (sourceCostume >= 4 && sourceCostume < 8) ? sourceCostume :
+            param[0xD4 + index * 4 + ((u32)sourceCostume & 3)];
         if (sourceCostume >= 8) chr->form.costume = targetCostume;
 #else
         s32 targetCostume = param[0xD4 + index * 4 + sourceCostume];
@@ -434,7 +440,7 @@ s32 BtlAct_CanFuse(BtlActJChr *chr, s32 index, s32 needBlast, s32 needAllowed, s
         extern void *BtlParam_Block(void *);
         extern s32 BtlMember_FindFusionPartner(BtlActJChr *, s32, s32);
         extern s32 BtlMember_HasKi(BtlActJChr *, s32);
-        s32 skin = Port_WarriorFusionPartner(BtlParam_Block(chr), index);
+        s32 skin = Battle_GetMode() == 1 ? -2 : Port_WarriorFusionPartner(BtlParam_Block(chr), index);
         if (skin >= -1) {
             if (needBlast && !BtlMember_HasKi(chr, cost / 5)) return 0;
             member = BtlMember_FindFusionPartner(chr, BtlParam_GetUnkBA(chr, index, 0), skin);
@@ -544,7 +550,7 @@ s32 BtlAct_QueueFusion(BtlActJChr *chr, s32 index, s32 partner) {
     chr->form.unk28 = BtlMember_Get(chr, partner)->costume;
 #ifdef PORT
     {
-        s32 skin = Port_FormSkin(param, 1, index);
+        s32 skin = Battle_GetMode() == 1 ? -1 : Port_FormSkin(param, 1, index);
         if (skin >= 0) chr->form.costume = 8 + skin * 4;
         if (warrior) {
             chr->form.unk24 = BtlMember_Get(chr, partner)->chara;
@@ -700,7 +706,9 @@ s32 BtlAct_QueueTechnique(BtlActJChr *chr, s32 slot) {
         flags = BtlSuper_GetFlags(chr, slot) & 0x200;
         kind = BtlSuper_GetType(chr, slot);
         pre = flags == 0;
-        if (kind == 10) {
+        extern s32 Bt4Balance_UsesOnlineRules(void);
+        extern s32 Bt4V3_NoRetreat(s32, s32);
+        if (kind == 10 || (Bt4Balance_UsesOnlineRules() && Bt4V3_NoRetreat(BtlMember_GetActive(chr)->chara, slot))) {
             pre = 0;
         }
         if (pre) {

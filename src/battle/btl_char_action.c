@@ -136,7 +136,7 @@ extern s32 BtlParam_GetKiRegenRate(BtlActChr *chr);
 extern s32 BtlParam_GetKiRecoverRate(BtlActChr *chr);
 extern s32 BtlParam_GetBlastGainRate(BtlActChr *chr);
 extern s32 BtlParam_GetMaxPowerDrain(BtlActChr *chr);
-extern f32 BtlParam_GetGauge99CTime(BtlActChr *chr);
+extern s32 Bt4Switch_Next(BtlActChr *chr, s32 gauge);
 extern s32 BtlParam_GetDashSound(BtlActChr *chr);
 extern s32 BtlParam_GetChargeLoopSound(BtlActChr *chr);
 extern s32 BtlParam_GetMaxPowerSound(BtlActChr *chr);
@@ -728,10 +728,13 @@ void BtlAct_CheckForced(BtlActChr *chr) {
     if (BtlChar_TestFlag(chr, 0x7C)) {
         BtlDecide_QueueAttack(chr, BtlAct_GetEvasionAttack(chr));
         BtlAct_Request(chr, BtlAct_GetQueued_(chr));
-        /* BT4 0x19BEDC: three exchanges promote the contact into the aerial clash. */
-        if (chr->unkD88 >= 3 && (TagBattle_Active() || chr == BtlChar_Get(0))) {
+        /* The response being queued is the next vanish. Count both fighters. */
+        extern s32 BtlOpp_GetUnkD88(void *);
+        extern s32 Bt4Balance_UsesOnlineRules(void);
+        if (Bt4Balance_UsesOnlineRules() ? (chr->unkD88 + BtlOpp_GetUnkD88(chr) >= 4) :
+            (chr->unkD88 >= 3 && (TagBattle_Active() || chr == BtlChar_Get(0)))) {
             extern s32 TagBattle_Target(s32),TagClash_BeginVanish(s32,s32);
-            s32 peer=TagBattle_Active()?TagBattle_Target(chr->player):1;
+            s32 peer=TagBattle_Active()?TagBattle_Target(chr->player):1-chr->player;
             if(TagClash_BeginVanish(chr->player,peer)){
                 BtlChar_SetFlag(chr, 0x62);
                 BtlChar_SetFlag(BtlChar_Get(peer), 0x62);
@@ -901,7 +904,13 @@ void BtlAct_UpdateGauges(BtlActChr *chr) {
             }
         } else if (!BtlChar_TestFlag(chr, 0x98)) {
             if (!BtlMember_HasKi(chr, BtlParam_GetKiRegenLimit(chr))) {
-                BtlMember_AddKi(chr, BtlParam_GetKiRegenRate(chr));
+                s32 increment = BtlParam_GetKiRegenRate(chr);
+                extern s32 Bt4Balance_UsesOnlineRules(void);
+                if (Bt4Balance_UsesOnlineRules()) {
+                    s32 left = BtlParam_GetKiRegenLimit(chr) - BtlMember_GetActiveGauge(chr)->gaugeB;
+                    if (increment > left) increment = left;
+                }
+                BtlMember_AddKi(chr, increment);
             }
             if (Battle_GetMode() == 5 || Battle_GetMode() == 6) {
                 BtlMember_AddKi(chr, 1000);
@@ -942,7 +951,7 @@ void BtlAct_UpdateGauges(BtlActChr *chr) {
         chr->unkD80 = floor;
     }
     if (BattleSide_GetUnk200(chr->player)) {
-        chr->unk99C += (s32)(100000.0f / (BtlParam_GetGauge99CTime(chr) * 30.0f));
+        chr->unk99C = Bt4Switch_Next(chr, chr->unk99C);
         if (Battle_GetMode() == 5 || Battle_GetMode() == 6) {
             chr->unk99C += 0x457;
         }
@@ -1193,7 +1202,37 @@ void BtlAct_UpdateTimers(BtlActChr *chr) {
  *             pop the queue, enter the new one; otherwise three motion-layer steps;
  *   stage 5:  run phase of the (possibly new) action, then gauges and timers.
  */
+#ifdef PORT
+static BtlActChr *daimaOwner;
+static int daimaTick;
+extern s32 Bt4DaimaForm(void *);
+extern s32 Port_NetSession(void);
+extern void BtlActChange_SetFlags(void *);
+extern int DaimaArtReady(void);
+int DaimaCutFrame(void){return daimaTick;}
+void DaimaCutReset(void){daimaOwner=0;daimaTick=0;}
+/* Slot zero on TestDaima3 is the forward link to TestDaima4.
+   Hold only the lead-in. Native RUN still starts at actionFrame zero. */
+static int DaimaHold(BtlActChr *chr,int entered){
+    int id=chr->act.current;
+    if(entered && !daimaOwner && id>=0xec && id<=0xf0 && chr->form.unk0==0 &&
+       chr->form.costume>=8 && Bt4DaimaForm(BtlChar_GetObj(chr))==3 &&
+       !Port_NetSession() && DaimaArtReady()) daimaOwner=chr;
+    if(daimaOwner!=chr)return 0;
+    if(id<0xec || id>0xf0 || daimaTick>=60 || Port_NetSession()){
+        DaimaCutReset();return 0;
+    }
+    ++daimaTick;
+    BtlChar_SetStage(chr,5);
+    BtlActChange_SetFlags(chr);
+    return 1;
+}
+#endif
+
 void BtlAct_Update(BtlActChr *chr) {
+#ifdef PORT
+    if(DaimaHold(chr,0))return;
+#endif
     BtlActState *act = &chr->act;
     BtlActHandler *tbl = gBtlActHandlers;
 
@@ -1242,6 +1281,9 @@ void BtlAct_Update(BtlActChr *chr) {
         BtlAct_ApplyFlag94(chr);
         if (tbl[act->current] != NULL) {
             tbl[act->current](chr, BTLACT_PHASE_ENTER);
+#ifdef PORT
+            if(DaimaHold(chr,1))return;
+#endif
         }
     } else {
         BtlAnim_FlushRequest(chr);

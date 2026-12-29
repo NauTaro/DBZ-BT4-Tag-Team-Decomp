@@ -1093,7 +1093,7 @@ void BtlAct_SuperChargeHandler(BtlSuperChr *chr, s32 phase) {
 
     if (phase == 0) {
         s32 delay = BtlSuper_GetReleaseDelayFrames(chr, BtlAct_GetCurrentClass(chr));
-        *releaseDelay = delay > 0 ? delay : -1;
+        *releaseDelay = delay != 0 ? delay : -1;
     }
 #endif
     s32 *timer = &chr->work[2];
@@ -1134,7 +1134,10 @@ void BtlAct_SuperChargeHandler(BtlSuperChr *chr, s32 phase) {
             BtlSuper_SetClass(chr, cls);
             BtlChar_SetFlag(chr, 0x53);
 #ifdef BT4_TAG_TEAM_EXPANDED
-            if (!(chr->work[0] & 1) || *releaseDelay < 0)
+            if (*releaseDelay == -2) {
+                *timer = (limit + 1) / 2;
+                chr->work[0] |= 1;
+            } else if (!(chr->work[0] & 1) || *releaseDelay < 0)
 #endif
             {
                 if (++*timer >= limit) {
@@ -2169,6 +2172,23 @@ void BtlAct_SuperRushStrikeHandler(ActGChr *chr, s32 phase) {
  * leave: flags 0x37 and 0xCD; the attacker also runs BtlSuper_Leave, lands or goes airborne (held flag 0xE),
  * releases the partner object and adds 3 s to the stage timer.
  */
+static void Bt4RushVictimRelease(ActGChr *chr, s32 slot) {
+#ifdef PORT
+    /* Allow both native recovery inputs, but only once the cinematic ends. */
+    extern s32 Bt4DaimaForm(void *);
+    if (slot == 3 && chr->thr.tech == 486) {
+        ActGChr *owner = BtlChar_Get(BtlOpp_GetPlayer(chr));
+        if (owner && Bt4DaimaForm(BtlChar_GetObj(owner)) == 4) {
+            BtlChar_ClearFlag(chr, 0x1D);
+            BtlChar_ClearFlag(chr, 0x1E);
+            return;
+        }
+    }
+#endif
+    BtlChar_SetHeldFlag(chr, 0x1D);
+    BtlChar_SetHeldFlag(chr, 0x1E);
+}
+
 void BtlAct_SuperRushSequenceHandler(ActGChr *chr, s32 phase) {
     s32 *stepA = &chr->work[3];
     s32 *stepB = &chr->work[2];
@@ -2454,8 +2474,7 @@ void BtlAct_SuperRushSequenceHandler(ActGChr *chr, s32 phase) {
                 } else {
                     s32 next;
 
-                    BtlChar_SetHeldFlag(chr, 0x1D);
-                    BtlChar_SetHeldFlag(chr, 0x1E);
+                    Bt4RushVictimRelease(chr, slot);
                     next = BtlAct_GetLandingAction(chr, slot, chr->thr.unk14);
                     if (chr->thr.unk30 != 0) {
                         f32 yaw;
@@ -2931,8 +2950,7 @@ void BtlAct_SuperRushCaughtHandler(ActGChr *chr, s32 phase) {
         if (chr->work[1] != 0) {
             s32 next;
 
-            BtlChar_SetHeldFlag(chr, 0x1D);
-            BtlChar_SetHeldFlag(chr, 0x1E);
+            Bt4RushVictimRelease(chr, slot);
             next = BtlAct_GetLandingAction(chr, slot, chr->thr.unk14);
             if (chr->thr.unk30 != 0) {
                 f32 yaw;

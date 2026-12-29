@@ -714,6 +714,13 @@ void BtlPartner_HandleEvents(FxObj *obj, FxChr *chr) {
             BtlObj_SetSubState(obj, 2, on + 1);
         }
     }
+#ifdef PORT
+    if(BtlObjAnim_TestEvent(obj,1ULL<<61)){
+        u32 *eyes=*(u32**)((u8*)obj+0x4c);
+        if(eyes && eyes[0]>=3) BtlObj_SetEyeFrame(obj,3);
+    }
+    if(BtlObjAnim_TestEvent(obj,1ULL<<62)) BtlObj_SetSubState(obj,2,0x5c);
+#endif
 }
 
 /* Whether the fighter has a partner object. */
@@ -728,6 +735,11 @@ void BtlPartner_Attach(FxChr *chr, s32 res, s32 objId) {
     if (!p->active) {
         p->res = res;
         p->objId = objId;
+#ifdef PORT
+        /* Loading can finish before the first scene keyframe. Do not draw
+         * the auxiliary model in its default pose during this interval. */
+        BtlObj_Get(objId)->flags &= ~2;
+#endif
         p->active = 1;
     }
 }
@@ -793,7 +805,12 @@ void BtlPartner_PlayTechniqueAnim(FxChr *chr, s32 anim, s32 move) {
     }
     obj = BtlObj_Get(p->objId);
 #ifdef PORT
+    /* Restore the initial visibility only on the first valid motion.
+     * Subsequent cuts keep their authored hide/show events. */
+    s32 firstMotion = !obj->anim.head || !obj->anim.head->unk2;
     BtlObjAnim_PlayTechniqueModel(obj, anim - 0x19E, move);
+    if (firstMotion && obj->anim.head && obj->anim.head->unk2)
+        obj->flags |= 2;
 #else
     (void)move;
     BtlObjAnim_PlayModel(obj, anim - 0x19E, 0);

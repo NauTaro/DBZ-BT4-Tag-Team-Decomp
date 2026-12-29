@@ -931,6 +931,18 @@ void EftChargeMgr_Init(EftRTask *task, s32 *arg) {
     set->pack = pack;
     if (pack != NULL) {
         EftEmit_LoadSet(NULL, set, 0, pack, 2, 1);
+#ifdef PORT
+        /* A custom aura can advertise a group omitted from the directory
+         * (Daima base advertises 18, but only has 5,9,14,16). The loader
+         * indexed those definitions into a zero-initialized private set.
+         * Remove only unavailable bits before any charge task is created. */
+        if (set->set.mask) {
+            for (s32 n=0;n<0x13;n++) {
+                if ((*set->set.mask & (1u<<n)) && !set->set.part[n].def)
+                    *set->set.mask &= ~(1u<<n);
+            }
+        }
+#endif
     }
     list = BtlTask_CreateChildList(task, 4, sizeof(EftCharge));
     EftChar_SetList(arg[0], arg[1], list);

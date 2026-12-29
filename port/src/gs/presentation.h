@@ -6,6 +6,8 @@ extern "C" {
 int PortHud_Hidden(void);
 void PortHud_Toggle(void);
 void PortHud_SetHidden(int hidden);
+int Photo_Active(void),Photo_Play(void),Photo_Hide(void),Photo_Pad(void),Photo_Local(void),Photo_Pose(void),Photo_Motion(void);
+void Photo_Action(int,int),Photo_Mouse(int,int,int);
 int PortSpectator_Mode(void);
 void PortSpectator_SetMode(int mode);
 int PortSpectator_Target(void);

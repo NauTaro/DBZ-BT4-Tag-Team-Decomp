@@ -426,6 +426,17 @@ s32 BtlAct_RushHandler(BtlActAChr *chr, s32 phase) {
                             *cancelAt = 0.5f;
                         }
                     }
+                    /* Keep Triangle pressed on the confirmed fifth hit even if
+                       it precedes the first dash tick. Retain the normal cancel time. */
+                    if (BtlAct_GetQueued(chr) == 0x1F) {
+                        extern s32 Bt4Balance_UsesOnlineRules(void);
+                        extern s32 BtlParam_GetUnk8A(BtlActAChr *, u32);
+                        if (Bt4Balance_UsesOnlineRules() && BtlInput_TestAction(chr,0x42,1)) {
+                            s32 entry = BtlParam_GetUnk8A(chr,3);
+                            if (entry == 2 || entry == 4)
+                                BtlAct_SetQueue(chr,1,entry == 2 ? 0x61 : 0x62);
+                        }
+                    }
                     if (*cancelAt < BtlAnim_GetProgress(chr)) {
                         BtlAct_Request(chr, BtlAct_GetQueued(chr));
                     }
